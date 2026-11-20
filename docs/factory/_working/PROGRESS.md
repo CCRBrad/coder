@@ -1,12 +1,12 @@
 # Factory Planning Pack Progress
-Pack version: 1 | Generated: 2026-11-19T21:46:15-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Draft | Related: [01-analysis/coverage-ledger.csv](../01-analysis/coverage-ledger.csv), [01-analysis/repo-census.md](../01-analysis/repo-census.md)
+Pack version: 1 | Generated: 2026-11-20T12:31:45-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Draft | Related: [01-analysis/coverage-ledger.csv](../01-analysis/coverage-ledger.csv), [01-analysis/repo-census.md](../01-analysis/repo-census.md), [01-analysis/intent-inventory.md](../01-analysis/intent-inventory.md)
 
 ## Pinned Inputs
 - REPO: `/Users/bradstrawbridge/.agents/workspaces/coder` (remote `https://github.com/coder/coder.git`)
 - REF: `main` (`9839406ff7c97859434761d2a356d7b07183502d`, commit date `2026-11-02 21:04:13 +0100`)
 - PRODUCT_GOALS: Infer target from existing plans and code (record as `ASM-001` for owner confirmation)
 - CONSTRAINTS: None stated (apply repository AGENTS.md rules, zero em/en/spaced-double hyphens, read-only outside `docs/factory/`)
-- MODE: `autonomous`
+- MODE: `autonomous` (Path B: full repository analysis in multi-wave checkpoints)
 - EXECUTION_ALLOWED: `sandbox`
 - GITHUB_METADATA: `yes` (`gh` authenticated)
 - STRICT_EVERY_LINE: `false`
@@ -14,24 +14,33 @@ Pack version: 1 | Generated: 2026-11-19T21:46:15-05:00 | Source: https://github.
 - OUTPUT_DIR: `docs/factory/` on branch `factory/plan-20261119` in worktree `/Users/bradstrawbridge/.agents/workspaces/coder-factory-plan-20261119`
 
 ## Current Step
-- Step: A1 Census complete; PAUSED BEFORE A2/A3 due to verified full-coverage scale blocker (`9,074` `FULL` files / `1,864,032` lines).
+- Step: A3 Deep Read Wave 2 in flight (4 parallel workers reading 22 modules: Batches 2A, 2B, 2C, 2D).
 
 ## Completed Items
-- [x] A0 Bootstrap: Verified remote (`https://github.com/coder/coder.git`), default branch (`main`), pinned SHA (`9839406ff7c97859434761d2a356d7b07183502d`), zero submodules, clean owner working copy, and available CLI tools (`rg`, `jq`, `gh`, `pdftotext`, `gitleaks`, `go`, `node`, `pnpm`, `npm`).
-- [x] A0 Bootstrap: Created isolated git worktree `/Users/bradstrawbridge/.agents/workspaces/coder-factory-plan-20261119` on branch `factory/plan-20261119` and created `docs/factory/` layout.
-- [x] A1 Census: Enumerated all `13,258` tracked files (`0` untracked non-ignored files) using NUL-delimited `git ls-files -z` (`0` path quoting errors), wrote RFC 4180 `01-analysis/coverage-ledger.csv` and `01-analysis/repo-census.md`.
+- [x] A0 Bootstrap: Isolated worktree `/Users/bradstrawbridge/.agents/workspaces/coder-factory-plan-20261119` on `factory/plan-20261119`.
+- [x] A1 Census: Enumerated all `13,258` tracked files (`0` untracked) into `01-analysis/coverage-ledger.csv` and `01-analysis/repo-census.md`.
+- [x] A2 Intent Layer: Read all 27 core intent artifacts end to end; wrote `01-analysis/intent-inventory.md` and `01-analysis/claims-register.md` (`80` claims `CLM-001`..`CLM-080`).
+- [x] A3 CATALOG & STRUCTURED: Cataloged all `4,091` binary assets (`_working/notes/catalog-summary.md`, `CATALOGED`) and parsed all `93` lockfiles/generated/fixtures (`_working/notes/structured-summary.md`, `PARSED`).
+- [x] A3 Wave 1 FULL Modules (20 of 81 modules verified, spot-checked, and marked `READ_FULL`): `root`, `.vscode`, `.devcontainer`, `cmd`, `buildinfo`, `apiversion`, `coderd-appearance`, `httpmw`, `coderd-gitsshkey`, `coderd-devtunnel`, `cryptorand`, `archive`, `coderd-jwtutils`, `enterprise-provisionerd`, `coderd-files`, `coderd-audit`, `meta-agents`, `meta-claude`, `contributing`, `support` (`177` FULL files, `26,021` lines read).
+- [x] A4 Cross-Cutting Sweep: Wrote `01-analysis/cross-cutting.md` (`783` core routes, `184` enterprise routes, `588` UI routes, `190` CLI commands, `579` `CODER_*` env vars, `1,397` migrations, `136` redacted `gitleaks` hits).
+- [x] A5 Git History: Wrote `01-analysis/git-history.md` (`17,593` commits, `305` contributors, `10` releases, `50` Actions runs).
+- [x] A6 Sandbox Reality Check: Wrote `01-analysis/build-and-run-report.md` (`go build -tags slim`, `go test`, `go vet` all exit `0`).
+- [x] D1 Validator Baseline: Built `_working/validate_pack.py` (`VALIDATION_OK`, `0` errors across all completed files).
 
-## Remaining Uncovered Inventory (Exact Ledger Totals)
-- `FULL` (line-by-line human-authored reads required): **9,074 files**, **1,864,032 lines** across **81 modules** (all `PENDING`, `0` lines read).
-- `STRUCTURED` (lockfiles, generated `.pb.go`/`.sql.go`/OpenAPI/snapshots, fixtures >500 lines): **93 files**, **264,779 lines** (all `PENDING`).
-- `CATALOG` (binaries, Storybook/Pixel PNGs, images): **4,091 files**, **0 text lines** (all `PENDING`).
-- Remaining pipeline steps: A2 (Intent layer), A3 (Deep read across all 81 modules), A4 (Cross-cutting sweep), A5 (Git history), A6 (Sandbox build/test reality check), A7 (Test assessment), A8 (Synthesis), A9 (Target state), A10 (Planning Pack 02-product through 06-factory), A11 / Part D (Validator + Claim Audit + Executability Audit).
+## Ledger Totals (Verified)
+- Total files: `13,258`
+- Completed: `4,361` (`177` `READ_FULL` + `93` `PARSED` + `4,091` `CATALOGED` = `32.9%` of files)
+- Pending `FULL`: `8,897` files (`1,838,011` lines remaining across `61` modules)
 
-## Blockers
-- **Full-Coverage Scale Blocker (Rule 3 Honesty Stop):** Reading `9,074` human-authored files (`1,864,032` lines) end to end in `<=500`-line ranges without fabricating coverage or silently narrowing scope exceeds single-session context and model quota limits (requires multi-session batch execution or an explicit module-scoped subset authorized by the owner).
+## In-Flight Items (Wave 2, 4 Parallel Workers)
+- [ ] Batch 2A (`b3ed37b1`): `dogfood`, `offlinedocs`, `site-storybook`, `site-contexts`, `site-scripts`, `pty` (`71` FULL files, `7,295` lines)
+- [ ] Batch 2B (`b9db8d19`): `enterprise-scaletest`, `coderd-aibridge`, `coderd-schedule`, `enterprise-audit`, `coderd-cryptokeys`, `enterprise-wsproxy` (`58` FULL files, `14,346` lines)
+- [ ] Batch 2C (`8cc5de02`): `coderd-util`, `site-hooks`, `provisionersdk`, `coderd-idpsync`, `coderd-healthcheck` (`105` FULL files, `17,352` lines)
+- [ ] Batch 2D (`58a9a761`): `site-root`, `provisionerd`, `coderd-httpapi`, `coderd-prometheusmetrics`, `enterprise-tailnet` (`89` FULL files, `21,596` lines)
 
 ## Next Concrete Action
-Await owner direction to either:
-1. Authorize a multi-session long-running `/goal` or `/teamwork` continuation resuming directly from `docs/factory/_working/PROGRESS.md` and `docs/factory/01-analysis/coverage-ledger.csv` in batches of modules;
-2. Explicitly scope the Planning Pack to specific modules of `coder/coder` (for example `aibridge`, `coderd-x`, `provisioner`, or `cli`); or
-3. Target a smaller VEG repository (`BL-BE`, `BL-FE`, `ai-rooftool`, `capital-city-command`, `roofing-company-os`, or `improvised-intelligence`) instead of upstream `coder/coder`.
+1. Verify, spot-check, and commit Wave 2 dossiers (`22` modules, `323` FULL files, `60,589` lines -> bringing total to `42` of `81` modules verified).
+2. Fan out Wave 3 across the next tier of modules (`site-src-other`, `site-theme`, `testutil`, `coderd-telemetry`, `vpn`, `site-e2e`, `site-utils`, `coderd-coderdtest`, `site-testHelpers`, `coderd-workspaceapps`, etc.).
+
+## Blockers
+- None on current wave; full 81-module completion (`1.84M` lines remaining) continues across multi-wave checkpoints.
