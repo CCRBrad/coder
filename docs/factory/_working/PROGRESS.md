@@ -1,5 +1,5 @@
 # Factory Planning Pack Progress
-Pack version: 1 | Generated: 2026-11-20T12:41:10-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Draft | Related: [01-analysis/coverage-ledger.csv](../01-analysis/coverage-ledger.csv), [01-analysis/repo-census.md](../01-analysis/repo-census.md), [01-analysis/intent-inventory.md](../01-analysis/intent-inventory.md)
+Pack version: 1 | Generated: 2026-11-20T12:48:20-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Draft | Related: [01-analysis/coverage-ledger.csv](../01-analysis/coverage-ledger.csv), [01-analysis/repo-census.md](../01-analysis/repo-census.md), [01-analysis/intent-inventory.md](../01-analysis/intent-inventory.md)
 
 ## Pinned Inputs
 - REPO: `/Users/bradstrawbridge/.agents/workspaces/coder` (remote `https://github.com/coder/coder.git`)
@@ -14,33 +14,35 @@ Pack version: 1 | Generated: 2026-11-20T12:41:10-05:00 | Source: https://github.
 - OUTPUT_DIR: `docs/factory/` on branch `factory/plan-20261119` in worktree `/Users/bradstrawbridge/.agents/workspaces/coder-factory-plan-20261119`
 
 ## Current Step
-- Step: A3 Deep Read Wave 4 in flight (`50 of 81` modules verified and committed; Batches 4A, 4B, 4C, 4D active on `Model: inherit`).
+- Step: A3 Deep Read Wave 5 in flight (`55 of 80` modules verified and committed; Batches 5A, 5B, 5C, 5D active on `Model: inherit`).
 
 ## Completed Items
 - [x] A0 Bootstrap: Isolated worktree `/Users/bradstrawbridge/.agents/workspaces/coder-factory-plan-20261119` on `factory/plan-20261119`.
-- [x] A1 Census: Enumerated all `13,258` tracked files (`0` untracked) into `01-analysis/coverage-ledger.csv` and `01-analysis/repo-census.md`.
+- [x] A1 Census: Enumerated all `13,258` tracked files (`0` untracked) across `80` modules into `01-analysis/coverage-ledger.csv` and `01-analysis/repo-census.md`.
 - [x] A2 Intent Layer: Read all 27 core intent artifacts end to end; wrote `01-analysis/intent-inventory.md` and `01-analysis/claims-register.md` (`80` claims `CLM-001`..`CLM-080`).
 - [x] A3 CATALOG & STRUCTURED: Cataloged all `4,091` binary assets (`_working/notes/catalog-summary.md`, `CATALOGED`) and parsed all `93` lockfiles/generated/fixtures (`_working/notes/structured-summary.md`, `PARSED`).
-- [x] A3 Waves 1-3 FULL Modules (`50 of 81` modules verified, spot-checked, and marked `READ_FULL`): `787` FULL files (`128,922` lines read), including `site-e2e`, `site-utils`, and `coderd-workspaceapps`.
-- [x] A4 Cross-Cutting Sweep: Wrote `01-analysis/cross-cutting.md` (`783` core routes, `184` enterprise routes, `588` UI routes, `190` CLI commands, `579` `CODER_*` env vars, `1,397` migrations, `136` redacted `gitleaks` hits).
-- [x] A5 Git History: Wrote `01-analysis/git-history.md` (`17,593` commits, `305` contributors, `10` releases, `50` Actions runs).
-- [x] A6 Sandbox Reality Check: Wrote `01-analysis/build-and-run-report.md` (`go build -tags slim`, `go test`, `go vet` all exit `0`).
-- [x] D1 Validator Baseline: Built `_working/validate_pack.py` (`VALIDATION_OK`, `0` errors across all completed files).
+- [x] A3 Waves 1-4 FULL Modules (`55 of 80` modules verified, spot-checked, and marked `READ_FULL`): `927` FULL files (`180,289` lines read), including Wave 4 (`coderd-provisionerdserver`, `coderd-externalauth`, `meta-github`, `coderd-coderdtest`, `site-testHelpers`).
+- [x] A4 Cross-Cutting Sweep: Wrote `01-analysis/cross-cutting.md`.
+- [x] A5 Git History: Wrote `01-analysis/git-history.md`.
+- [x] A6 Sandbox Reality Check: Wrote `01-analysis/build-and-run-report.md`.
+- [x] A7 Pre-Synthesis Test Inventory: Wrote `_working/notes/a7-test-inventory.md`.
+- [x] Shard Tooling: Built `_working/shards.json` (`145` shards for remaining `25` modules) and `_working/compile_sharded_dossier.py`.
+- [x] D1 Validator Baseline: `_working/validate_pack.py` (`VALIDATION_OK`, `0` errors).
 
 ## Ledger Totals (Verified)
 - Total files: `13,258`
-- Completed: `4,971` (`787` `READ_FULL` + `93` `PARSED` + `4,091` `CATALOGED` = `37.5%` of files; `50 of 81` modules verified)
-- Pending `FULL`: `8,287` files (`1,735,110` lines remaining across `31` modules)
+- Completed: `5,111` (`927` `READ_FULL` + `93` `PARSED` + `4,091` `CATALOGED` = `38.6%` of files; `55 of 80` modules verified = `68.8%`)
+- Pending `FULL`: `8,147` files (`1,683,743` lines remaining across `25` modules)
 
-## In-Flight Items (Wave 4, `Model: inherit`, <=16k lines per worker)
-- [ ] Batch 4A: `coderd-coderdtest` (`22` FULL / `6,831` lines) + `site-testHelpers` (`21` FULL / `9,114` lines)
-- [ ] Batch 4B: `coderd-externalauth` (`25` FULL / `10,866` lines)
-- [ ] Batch 4C: `meta-github` (`60` FULL / `12,151` lines)
-- [ ] Batch 4D: `coderd-provisionerdserver` (`12` FULL / `12,405` lines)
+## In-Flight Items (Wave 5, `Model: inherit`, 4 Single-Shard Modules)
+- [ ] Batch 5A (`19cb5bb6`): `examples` (`82` FULL / `10,132` lines)
+- [ ] Batch 5B (`c3328622`): `coderd-httpmw` (`78` FULL / `14,331` lines)
+- [ ] Batch 5C (`300d818e`): `enterprise-core` (`29` FULL / `14,872` lines)
+- [ ] Batch 5D (`14210cfa`): `coderd-rbac` (`52` FULL / `14,873` lines)
 
 ## Next Concrete Action
-1. Commit Checkpoint 3 (`site-e2e`, `site-utils`, `coderd-workspaceapps` -> `50/81` modules verified).
-2. As Batches 4A-4D return, spot-check `>=2` files each, validate with `validate_pack.py --apply-verified` (`55/81` modules verified), and immediately fan out Wave 5 (`site-static`, `examples`, `coderd-httpmw`, `enterprise-core`, `coderd-rbac`, `coderd-notifications`, `enterprise-cli`, `tailnet`, `scaletest`).
+1. Commit Checkpoint 4 (`55 of 80` modules verified).
+2. As Batches 5A-5D return (`59 of 80` modules verified), spot-check, validate, commit Checkpoint 5, and roll immediately into multi-part sharded modules starting with `site-static` (2 shards) + `coderd-notifications` (2 shards), then `enterprise-cli` (2) + `tailnet` (2), `scaletest` (2) + `site-api` (2), etc.
 
 ## Blockers
-- `flash` subagent model hit HTTP 429 (`RESOURCE_EXHAUSTED`); switched workers to `Model: inherit` with smaller `<=16k`-line slices to prevent context summarization.
+- None on `Model: inherit`; full 80-module coverage continues across multi-wave checkpoints.
