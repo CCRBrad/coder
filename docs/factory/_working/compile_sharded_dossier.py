@@ -3,6 +3,7 @@
 into a single canonical 01-analysis/modules/<module>.md dossier."""
 
 import argparse
+import csv
 import datetime
 import json
 import re
@@ -11,6 +12,7 @@ from pathlib import Path
 
 WT = Path("/Users/bradstrawbridge/.agents/workspaces/coder-factory-plan-20261119")
 SHARDS_PATH = WT / "docs/factory/_working/shards.json"
+LEDGER_PATH = WT / "docs/factory/01-analysis/coverage-ledger.csv"
 SPACED_DOUBLE_HYPHEN = " " + "-" * 2 + " "
 S5_PATTERNS = [("\u2014", "em-dash"), ("\u2013", "en-dash"), (SPACED_DOUBLE_HYPHEN, "spaced-double-hyphen")]
 
@@ -129,6 +131,13 @@ def compile_module(module: str, shards: list[dict]) -> Path:
         part_sections.append(
             f"## Part {s['part']} of {s['total_parts']} ({s['file_count']} FULL files, {s['line_count']} lines)\n\n{body}"
         )
+
+    # Append any non-FULL (STRUCTURED/CATALOG) rows for this module from coverage-ledger.csv
+    with LEDGER_PATH.open(encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            if r["module"] == module and r["read_policy"] != "FULL" and r["path"] not in all_rows:
+                note = r["notes"] or f"{r['read_policy']} asset covered in structured/catalog summary"
+                all_rows[r["path"]] = (int(r["lines"]), int(r["lines_read"]), r["category"], r["read_policy"], note)
 
     now = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     header = (
