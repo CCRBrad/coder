@@ -1,5 +1,5 @@
 # Factory Planning Pack Progress
-Pack version: 1 | Generated: 2026-11-20T13:11:20-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Draft | Related: [01-analysis/coverage-ledger.csv](../01-analysis/coverage-ledger.csv), [01-analysis/repo-census.md](../01-analysis/repo-census.md), [01-analysis/intent-inventory.md](../01-analysis/intent-inventory.md)
+Pack version: 1 | Generated: 2026-11-20T13:15:20-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Draft | Related: [01-analysis/coverage-ledger.csv](../01-analysis/coverage-ledger.csv), [01-analysis/repo-census.md](../01-analysis/repo-census.md), [01-analysis/intent-inventory.md](../01-analysis/intent-inventory.md)
 
 ## Pinned Inputs
 - REPO: `/Users/bradstrawbridge/.agents/workspaces/coder` (remote `https://github.com/coder/coder.git`)
@@ -14,27 +14,27 @@ Pack version: 1 | Generated: 2026-11-20T13:11:20-05:00 | Source: https://github.
 - OUTPUT_DIR: `docs/factory/` on branch `factory/plan-20261119` in worktree `/Users/bradstrawbridge/.agents/workspaces/coder-factory-plan-20261119`
 
 ## Current Step
-- Step: A3 Deep Read Wave 11 in flight (`67 of 80` modules verified and committed; `scripts` Parts 1-3 + `site-modules` Part 1 running across 4 parallel `inherit` workers).
+- Step: A3 Deep Read Wave 12 in flight (`68 of 80` modules verified and committed; crossed 50% of all repository files; all 4 shards of `site-modules` running in parallel on `Model: inherit`).
 
 ## Completed Items
 - [x] A0 Bootstrap, A1 Census (`13,258` files, `80` modules), A2 Intent Layer (`27` docs, `80` claims), A3 CATALOG (`4,091`), A3 STRUCTURED (`93`), A4 Cross-Cutting, A5 Git History, A6 Sandbox Reality Check, A7 Pre-Synthesis Test Inventory.
-- [x] A3 Waves 1-10 FULL Modules (`67 of 80` modules = `83.8%` verified, spot-checked, compiled, and marked `READ_FULL`): `2,279` FULL files (`385,350` lines read), including Wave 10 sharded module `site-components` (`254` FULL files, `32,260` lines).
+- [x] A3 Waves 1-11 FULL Modules (`68 of 80` modules = `85.0%` verified, spot-checked, compiled, and marked `READ_FULL`): `2,528` FULL files (`424,247` lines read), including Wave 11 sharded module `scripts` (`249` FULL files, `38,897` lines).
 - [x] D1 Validator Baseline + Sharded Compiler: `_working/validate_pack.py` (`VALIDATION_OK`, `0` errors), `_working/shards.json`, `_working/compile_sharded_dossier.py`.
 
 ## Ledger Totals (Verified)
 - Total files: `13,258`
-- Completed: `6,463` (`2,279` `READ_FULL` + `93` `PARSED` + `4,091` `CATALOGED` = `48.7%` of files; `67 of 80` modules verified = `83.8%`)
-- Pending `FULL`: `6,795` files (`1,478,682` lines remaining across `13` multi-part modules, `123` shards)
+- Completed: `6,712` (`2,528` `READ_FULL` + `93` `PARSED` + `4,091` `CATALOGED` = `50.6%` of files; `68 of 80` modules verified = `85.0%`)
+- Pending `FULL`: `6,546` files (`1,439,785` lines remaining across `12` multi-part modules, `120` shards)
 
-## In-Flight Items (Wave 11, `Model: inherit`, `scripts` Parts 1-3 + `site-modules` Part 1)
-- [ ] Batch 10C (`405874ef`): `scripts__part01of03` (`90` FULL / `13,039` lines)
-- [ ] Batch 10D (`0eb1449b`): `scripts__part02of03` (`90` FULL / `14,735` lines)
-- [ ] Batch 11A (`0fa009b9`): `scripts__part03of03` (`69` FULL / `11,123` lines)
+## In-Flight Items (Wave 12, `Model: inherit`, All 4 Shards of `site-modules`)
 - [ ] Batch 11B (`420393cb`): `site-modules__part01of04` (`90` FULL / `14,499` lines)
+- [ ] Batch 11C (`b8102934`): `site-modules__part02of04` (`90` FULL / `11,644` lines)
+- [ ] Batch 11D (`af7bd906`): `site-modules__part03of04` (`90` FULL / `11,739` lines)
+- [ ] Batch 12A (`65b3fd06`): `site-modules__part04of04` (`14` FULL / `2,769` lines)
 
 ## Next Concrete Action
-1. Commit Checkpoint 10 (`site-components` -> `67 of 80` modules verified).
-2. As Wave 11 shards return, spot-check source code, compile `scripts.md` (`68/80`, crossing 50% of all repository files!), commit Checkpoint 11, and immediately backfill freed slots with `site-modules` Parts 2-4 (`11C`, `11D`, `12A`) and `aibridge` Parts 1-4.
+1. Commit Checkpoint 11 (`scripts` -> `68 of 80` modules verified, `50.6%` of all files!).
+2. As `site-modules` shards return, spot-check source code, compile `site-modules.md` (`69/80`), commit Checkpoint 12, and immediately backfill freed slots with `aibridge` Parts 1-4 (`12B`-`13A`, manifests already staged).
 
 ## Blockers
 - None on `Model: inherit`; full 80-module coverage continues across multi-wave checkpoints.
