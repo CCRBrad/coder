@@ -1,5 +1,5 @@
 # Factory Planning Pack Progress
-Pack version: 1 | Generated: 2026-11-20T12:31:45-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Draft | Related: [01-analysis/coverage-ledger.csv](../01-analysis/coverage-ledger.csv), [01-analysis/repo-census.md](../01-analysis/repo-census.md), [01-analysis/intent-inventory.md](../01-analysis/intent-inventory.md)
+Pack version: 1 | Generated: 2026-11-20T12:38:20-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Draft | Related: [01-analysis/coverage-ledger.csv](../01-analysis/coverage-ledger.csv), [01-analysis/repo-census.md](../01-analysis/repo-census.md), [01-analysis/intent-inventory.md](../01-analysis/intent-inventory.md)
 
 ## Pinned Inputs
 - REPO: `/Users/bradstrawbridge/.agents/workspaces/coder` (remote `https://github.com/coder/coder.git`)
@@ -14,7 +14,7 @@ Pack version: 1 | Generated: 2026-11-20T12:31:45-05:00 | Source: https://github.
 - OUTPUT_DIR: `docs/factory/` on branch `factory/plan-20261119` in worktree `/Users/bradstrawbridge/.agents/workspaces/coder-factory-plan-20261119`
 
 ## Current Step
-- Step: A3 Deep Read Wave 2 in flight (4 parallel workers reading 22 modules: Batches 2A, 2B, 2C, 2D).
+- Step: A3 Deep Read Wave 3 in flight (`47 of 81` modules verified and committed; Batches 3B, 3C, 3D active).
 
 ## Completed Items
 - [x] A0 Bootstrap: Isolated worktree `/Users/bradstrawbridge/.agents/workspaces/coder-factory-plan-20261119` on `factory/plan-20261119`.
@@ -22,6 +22,7 @@ Pack version: 1 | Generated: 2026-11-20T12:31:45-05:00 | Source: https://github.
 - [x] A2 Intent Layer: Read all 27 core intent artifacts end to end; wrote `01-analysis/intent-inventory.md` and `01-analysis/claims-register.md` (`80` claims `CLM-001`..`CLM-080`).
 - [x] A3 CATALOG & STRUCTURED: Cataloged all `4,091` binary assets (`_working/notes/catalog-summary.md`, `CATALOGED`) and parsed all `93` lockfiles/generated/fixtures (`_working/notes/structured-summary.md`, `PARSED`).
 - [x] A3 Wave 1 FULL Modules (20 of 81 modules verified, spot-checked, and marked `READ_FULL`): `root`, `.vscode`, `.devcontainer`, `cmd`, `buildinfo`, `apiversion`, `coderd-appearance`, `httpmw`, `coderd-gitsshkey`, `coderd-devtunnel`, `cryptorand`, `archive`, `coderd-jwtutils`, `enterprise-provisionerd`, `coderd-files`, `coderd-audit`, `meta-agents`, `meta-claude`, `contributing`, `support` (`177` FULL files, `26,021` lines read).
+- [x] A3 Wave 2 + Batch 3A FULL Modules (27 more modules verified, spot-checked, and marked `READ_FULL` -> `47 of 81` total): `dogfood`, `offlinedocs`, `site-storybook`, `site-contexts`, `site-scripts`, `pty`, `enterprise-scaletest`, `coderd-aibridge`, `coderd-schedule`, `enterprise-audit`, `coderd-cryptokeys`, `enterprise-wsproxy`, `coderd-util`, `site-hooks`, `provisionersdk`, `coderd-idpsync`, `coderd-healthcheck`, `site-root`, `provisionerd`, `coderd-httpapi`, `coderd-prometheusmetrics`, `enterprise-tailnet`, `site-src-other`, `site-theme`, `testutil`, `coderd-telemetry`, `vpn` (`466` FULL files, `80,597` lines read).
 - [x] A4 Cross-Cutting Sweep: Wrote `01-analysis/cross-cutting.md` (`783` core routes, `184` enterprise routes, `588` UI routes, `190` CLI commands, `579` `CODER_*` env vars, `1,397` migrations, `136` redacted `gitleaks` hits).
 - [x] A5 Git History: Wrote `01-analysis/git-history.md` (`17,593` commits, `305` contributors, `10` releases, `50` Actions runs).
 - [x] A6 Sandbox Reality Check: Wrote `01-analysis/build-and-run-report.md` (`go build -tags slim`, `go test`, `go vet` all exit `0`).
@@ -29,18 +30,17 @@ Pack version: 1 | Generated: 2026-11-20T12:31:45-05:00 | Source: https://github.
 
 ## Ledger Totals (Verified)
 - Total files: `13,258`
-- Completed: `4,361` (`177` `READ_FULL` + `93` `PARSED` + `4,091` `CATALOGED` = `32.9%` of files)
-- Pending `FULL`: `8,897` files (`1,838,011` lines remaining across `61` modules)
+- Completed: `4,827` (`643` `READ_FULL` + `93` `PARSED` + `4,091` `CATALOGED` = `36.4%` of files; `47 of 81` modules verified)
+- Pending `FULL`: `8,431` files (`1,757,414` lines remaining across `34` modules)
 
-## In-Flight Items (Wave 2, 4 Parallel Workers)
-- [ ] Batch 2A (`b3ed37b1`): `dogfood`, `offlinedocs`, `site-storybook`, `site-contexts`, `site-scripts`, `pty` (`71` FULL files, `7,295` lines)
-- [ ] Batch 2B (`b9db8d19`): `enterprise-scaletest`, `coderd-aibridge`, `coderd-schedule`, `enterprise-audit`, `coderd-cryptokeys`, `enterprise-wsproxy` (`58` FULL files, `14,346` lines)
-- [ ] Batch 2C (`8cc5de02`): `coderd-util`, `site-hooks`, `provisionersdk`, `coderd-idpsync`, `coderd-healthcheck` (`105` FULL files, `17,352` lines)
-- [ ] Batch 2D (`58a9a761`): `site-root`, `provisionerd`, `coderd-httpapi`, `coderd-prometheusmetrics`, `enterprise-tailnet` (`89` FULL files, `21,596` lines)
+## In-Flight Items
+- [ ] Batch 3B (`af9c65b5`): `site-e2e`, `site-utils`, `coderd-coderdtest`, `site-testHelpers` (`166` FULL files, `28,424` lines)
+- [ ] Batch 3C (`02765fbc`): `coderd-workspaceapps`, `coderd-externalauth` (`46` FULL files, `20,691` lines)
+- [ ] Batch 3D (launching on `inherit`): `meta-github`, `coderd-provisionerdserver` (`72` FULL files, `24,556` lines)
 
 ## Next Concrete Action
-1. Verify, spot-check, and commit Wave 2 dossiers (`22` modules, `323` FULL files, `60,589` lines -> bringing total to `42` of `81` modules verified).
-2. Fan out Wave 3 across the next tier of modules (`site-src-other`, `site-theme`, `testutil`, `coderd-telemetry`, `vpn`, `site-e2e`, `site-utils`, `coderd-coderdtest`, `site-testHelpers`, `coderd-workspaceapps`, etc.).
+1. Verify, spot-check, and commit Batches 3B, 3C, 3D (`8` modules, `284` FULL files, `73,671` lines -> `55 of 81` modules verified).
+2. Fan out Wave 4 (`site-static`, `examples`, `coderd-httpmw`, `enterprise-core`, `coderd-rbac`, `coderd-notifications`, `enterprise-cli`, `tailnet`, `scaletest`, `site-api`, `helm`) and shard the remaining 14 large modules (>30k lines each).
 
 ## Blockers
-- None on current wave; full 81-module completion (`1.84M` lines remaining) continues across multi-wave checkpoints.
+- `flash` subagent model hit HTTP 429 (`RESOURCE_EXHAUSTED`) at `2026-11-20T17:37:40Z`; routing new workers to `inherit` (Gemini 4 Neon) / `flash_lite` as quota permits.
