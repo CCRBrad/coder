@@ -1,0 +1,14 @@
+- `docs/reference/api/enterprise.md` | 5786 | DOCS | FULL
+- `docs/reference/api/files.md` | 81 | DOCS | FULL
+- `docs/reference/api/general.md` | 1000 | DOCS | FULL
+- `docs/reference/api/git.md` | 210 | DOCS | FULL
+- `docs/reference/api/index.md` | 57 | DOCS | FULL
+- `docs/reference/api/initscript.md` | 31 | DOCS | FULL
+- `docs/reference/api/insights.md` | 319 | DOCS | FULL
+- `docs/reference/api/mcp.md` | 6 | DOCS | FULL
+- `docs/reference/api/members.md` | 973 | DOCS | FULL
+- `docs/reference/api/notifications.md` | 634 | DOCS | FULL
+- `docs/reference/api/organizations.md` | 493 | DOCS | FULL
+- `docs/reference/api/portsharing.md` | 142 | DOCS | FULL
+- `docs/reference/api/prebuilds.md` | 84 | DOCS | FULL
+- `docs/reference/api/provisioning.md` | 119 | DOCS | FULL

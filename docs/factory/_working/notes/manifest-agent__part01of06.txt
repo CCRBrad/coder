@@ -1,0 +1,12 @@
+- `agent/agent.go` | 2663 | SOURCE | FULL
+- `agent/agent_acp_test.go` | 223 | TEST | FULL
+- `agent/agent_context_test.go` | 70 | TEST | FULL
+- `agent/agent_internal_test.go` | 108 | TEST | FULL
+- `agent/agent_test.go` | 5036 | TEST | FULL
+- `agent/agentchat/headers.go` | 40 | SOURCE | FULL
+- `agent/agentchat/headers_test.go` | 161 | TEST | FULL
+- `agent/agentchat/log.go` | 88 | SOURCE | FULL
+- `agent/agentchat/log_test.go` | 106 | TEST | FULL
+- `agent/agentcontainers/acmock/doc.go` | 4 | SOURCE | FULL
+- `agent/agentcontainers/api.go` | 2237 | SOURCE | FULL
+- `agent/agentcontainers/api_internal_test.go` | 358 | TEST | FULL

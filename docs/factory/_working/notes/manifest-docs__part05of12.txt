@@ -1,0 +1,8 @@
+- `docs/images/oidc-sequence-diagram.svg` | 15136 | DOCS | FULL
+- `docs/images/templates/open-in-coder.svg` | 11 | DOCS | FULL
+- `docs/install/index.md` | 129 | DOCS | FULL
+- `docs/install/operate/index.md` | 19 | DOCS | FULL
+- `docs/install/operate/provisioners/index.md` | 348 | DOCS | FULL
+- `docs/install/operate/provisioners/manage-provisioner-jobs.md` | 88 | DOCS | FULL
+- `docs/install/operate/uninstall.md` | 96 | DOCS | FULL
+- `docs/install/operate/upgrade.md` | 72 | DOCS | FULL

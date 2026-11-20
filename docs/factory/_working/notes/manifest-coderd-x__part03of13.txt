@@ -1,0 +1,7 @@
+- `coderd/x/chatd/chatd_test.go` | 15068 | TEST | FULL
+- `coderd/x/chatd/chatdebug/bench_internal_test.go` | 345 | TEST | FULL
+- `coderd/x/chatd/chatdebug/context.go` | 48 | SOURCE | FULL
+- `coderd/x/chatd/chatdebug/context_internal_test.go` | 21 | TEST | FULL
+- `coderd/x/chatd/chatdebug/context_test.go` | 49 | TEST | FULL
+- `coderd/x/chatd/chatdebug/export_test.go` | 23 | TEST | FULL
+- `coderd/x/chatd/chatdebug/main_test.go` | 13 | TEST | FULL

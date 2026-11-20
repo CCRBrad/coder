@@ -1,0 +1,15 @@
+- `coderd/database/.gitignore` | 1 | CONFIG | FULL
+- `coderd/database/awsiamrds/awsiamrds.go` | 134 | SOURCE | FULL
+- `coderd/database/awsiamrds/awsiamrds_test.go` | 72 | TEST | FULL
+- `coderd/database/chatfiles.go` | 59 | SOURCE | FULL
+- `coderd/database/chatfiles_test.go` | 41 | TEST | FULL
+- `coderd/database/chatmodelconfigs.go` | 21 | SOURCE | FULL
+- `coderd/database/connector.go` | 19 | SOURCE | FULL
+- `coderd/database/constants.go` | 32 | SOURCE | FULL
+- `coderd/database/db.go` | 252 | SOURCE | FULL
+- `coderd/database/db2sdk/db2sdk.go` | 2577 | SOURCE | FULL
+- `coderd/database/db2sdk/db2sdk_internal_test.go` | 672 | TEST | FULL
+- `coderd/database/db2sdk/db2sdk_test.go` | 1270 | TEST | FULL
+- `coderd/database/db_test.go` | 200 | TEST | FULL
+- `coderd/database/dbauthz/accesscontrol.go` | 69 | SOURCE | FULL
+- `coderd/database/dbauthz/customroles_test.go` | 491 | TEST | FULL

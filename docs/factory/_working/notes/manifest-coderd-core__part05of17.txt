@@ -1,0 +1,14 @@
+- `coderd/exp_chats.go` | 9710 | SOURCE | FULL
+- `coderd/exp_chats_acl.go` | 322 | SOURCE | FULL
+- `coderd/exp_chats_acl_test.go` | 812 | TEST | FULL
+- `coderd/exp_chats_chatstate_test.go` | 618 | TEST | FULL
+- `coderd/exp_chats_hooks_test.go` | 621 | TEST | FULL
+- `coderd/exp_chats_internal_test.go` | 842 | TEST | FULL
+- `coderd/exp_chats_model_acl.go` | 214 | SOURCE | FULL
+- `coderd/exp_chats_model_acl_test.go` | 796 | TEST | FULL
+- `coderd/exp_chats_model_audit_test.go` | 206 | TEST | FULL
+- `coderd/exp_chats_model_config_list_test.go` | 309 | TEST | FULL
+- `coderd/exp_chats_queue_edit_test.go` | 255 | TEST | FULL
+- `coderd/exp_chats_reasoning_mode_test.go` | 184 | TEST | FULL
+- `coderd/exp_chats_skill_invocation_test.go` | 126 | TEST | FULL
+- `coderd/exp_chats_template_parameters_test.go` | 75 | TEST | FULL

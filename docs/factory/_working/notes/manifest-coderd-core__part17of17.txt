@@ -1,0 +1,6 @@
+- `coderd/wsbuilder/wsbuilder_test.go` | 1602 | TEST | FULL
+- `coderd/wsbuildorchestrator/doc.go` | 4 | SOURCE | FULL
+- `coderd/wsbuildorchestrator/wsbuildorchestrator.go` | 567 | SOURCE | FULL
+- `coderd/wsbuildorchestrator/wsbuildorchestrator_internal_test.go` | 427 | TEST | FULL
+- `coderd/wspubsub/wspubsub.go` | 141 | SOURCE | FULL
+- `coderd/wsrelateddata_internal_test.go` | 334 | TEST | FULL

@@ -1,0 +1,5 @@
+- `coderd/x/chatd/chatd.go` | 2969 | SOURCE | FULL
+- `coderd/x/chatd/chatd_debug.go` | 107 | SOURCE | FULL
+- `coderd/x/chatd/chatd_helpers_test.go` | 224 | TEST | FULL
+- `coderd/x/chatd/chatd_internal_test.go` | 4165 | TEST | FULL
+- `coderd/x/chatd/chatd_retry_test.go` | 339 | TEST | FULL

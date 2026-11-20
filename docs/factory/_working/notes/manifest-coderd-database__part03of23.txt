@@ -1,0 +1,15 @@
+- `coderd/database/dbauthz/dbauthz_test.go` | 8522 | TEST | FULL
+- `coderd/database/dbauthz/doc.go` | 17 | SOURCE | FULL
+- `coderd/database/dbauthz/groupsauth_test.go` | 166 | TEST | FULL
+- `coderd/database/dbauthz/mcptokensauth_test.go` | 182 | TEST | FULL
+- `coderd/database/dbauthz/setup_test.go` | 600 | TEST | FULL
+- `coderd/database/dbauthz/workspace_rbac_context.go` | 41 | SOURCE | FULL
+- `coderd/database/dbfake/builder.go` | 140 | SOURCE | FULL
+- `coderd/database/dbfake/dbfake.go` | 806 | SOURCE | FULL
+- `coderd/database/dbgen/dbgen.go` | 2365 | SOURCE | FULL
+- `coderd/database/dbgen/dbgen_test.go` | 453 | TEST | FULL
+- `coderd/database/dbmetrics/dbmetrics.go` | 122 | SOURCE | FULL
+- `coderd/database/dbmetrics/dbmetrics_test.go` | 110 | TEST | FULL
+- `coderd/database/dbmock/doc.go` | 4 | SOURCE | FULL
+- `coderd/database/dbpurge/dbpurge.go` | 485 | SOURCE | FULL
+- `coderd/database/dbpurge/dbpurge_internal_test.go` | 45 | TEST | FULL

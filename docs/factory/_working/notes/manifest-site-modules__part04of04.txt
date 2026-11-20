@@ -1,0 +1,14 @@
+- `site/src/modules/workspaces/WorkspaceTiming/ScriptsChart.tsx` | 216 | SOURCE | FULL
+- `site/src/modules/workspaces/WorkspaceTiming/StagesChart.tsx` | 266 | SOURCE | FULL
+- `site/src/modules/workspaces/WorkspaceTiming/WorkspaceTimings.stories.tsx` | 588 | TEST | FULL
+- `site/src/modules/workspaces/WorkspaceTiming/WorkspaceTimings.tsx` | 246 | SOURCE | FULL
+- `site/src/modules/workspaces/WorkspaceTiming/storybookData.ts` | 459 | SOURCE | FULL
+- `site/src/modules/workspaces/WorkspaceUpdateDialogs.tsx` | 191 | SOURCE | FULL
+- `site/src/modules/workspaces/actions.ts` | 195 | SOURCE | FULL
+- `site/src/modules/workspaces/activity.ts` | 45 | SOURCE | FULL
+- `site/src/modules/workspaces/generateWorkspaceName.ts` | 20 | SOURCE | FULL
+- `site/src/modules/workspaces/health.test.ts` | 289 | TEST | FULL
+- `site/src/modules/workspaces/health.ts` | 181 | SOURCE | FULL
+- `site/src/modules/workspaces/permissions.ts` | 50 | SOURCE | FULL
+- `site/src/modules/workspaces/status.ts` | 14 | SOURCE | FULL
+- `site/src/modules/workspaces/workspaceBuildDebugLink.ts` | 9 | SOURCE | FULL

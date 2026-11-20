@@ -1,0 +1,17 @@
+- `coderd/workspaceagents_test.go` | 4412 | TEST | FULL
+- `coderd/workspaceagentsrpc.go` | 598 | SOURCE | FULL
+- `coderd/workspaceagentsrpc_internal_test.go` | 626 | TEST | FULL
+- `coderd/workspaceagentsrpc_test.go` | 396 | TEST | FULL
+- `coderd/workspaceapps.go` | 213 | SOURCE | FULL
+- `coderd/workspaceapps_test.go` | 330 | TEST | FULL
+- `coderd/workspacebuilddebug_test.go` | 166 | TEST | FULL
+- `coderd/workspacebuilds.go` | 1740 | SOURCE | FULL
+- `coderd/workspacebuilds_internal_test.go` | 301 | TEST | FULL
+- `coderd/workspacebuilds_on_success_test.go` | 840 | TEST | FULL
+- `coderd/workspacebuilds_test.go` | 2384 | TEST | FULL
+- `coderd/workspaceconnwatcher/watcher.go` | 333 | SOURCE | FULL
+- `coderd/workspaceconnwatcher/watcher_test.go` | 506 | TEST | FULL
+- `coderd/workspaceproxies.go` | 94 | SOURCE | FULL
+- `coderd/workspaceproxies_test.go` | 68 | TEST | FULL
+- `coderd/workspaceresourceauth.go` | 213 | SOURCE | FULL
+- `coderd/workspaceresourceauth_test.go` | 530 | TEST | FULL

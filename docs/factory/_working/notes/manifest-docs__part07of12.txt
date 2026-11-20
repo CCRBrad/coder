@@ -1,0 +1,12 @@
+- `docs/reference/agent-api/schemas.md` | 126 | DOCS | FULL
+- `docs/reference/api-key-scopes.md` | 216 | DOCS | FULL
+- `docs/reference/api/agents.md` | 1314 | DOCS | FULL
+- `docs/reference/api/aigateway.md` | 405 | DOCS | FULL
+- `docs/reference/api/aiproviders.md` | 328 | DOCS | FULL
+- `docs/reference/api/applications.md` | 63 | DOCS | FULL
+- `docs/reference/api/audit.md` | 109 | DOCS | FULL
+- `docs/reference/api/authentication.md` | 19 | DOCS | FULL
+- `docs/reference/api/authorization.md` | 312 | DOCS | FULL
+- `docs/reference/api/builds.md` | 2269 | DOCS | FULL
+- `docs/reference/api/chats.md` | 5694 | DOCS | FULL
+- `docs/reference/api/debug.md` | 531 | DOCS | FULL

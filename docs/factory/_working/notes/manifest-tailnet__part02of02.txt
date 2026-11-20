@@ -1,0 +1,9 @@
+- `tailnet/test/integration/integration_test.go` | 430 | TEST | FULL
+- `tailnet/test/integration/network.go` | 895 | SOURCE | FULL
+- `tailnet/test/integration/remove_test_ns.sh` | 24 | SOURCE | FULL
+- `tailnet/test/integration/suite.go` | 120 | SOURCE | FULL
+- `tailnet/test/peer.go` | 418 | SOURCE | FULL
+- `tailnet/test/requests.go` | 116 | SOURCE | FULL
+- `tailnet/testdata/debug.golden.html` | 62 | DATA_FIXTURE | FULL
+- `tailnet/tunnel.go` | 264 | SOURCE | FULL
+- `tailnet/tunnel_internal_test.go` | 60 | TEST | FULL
