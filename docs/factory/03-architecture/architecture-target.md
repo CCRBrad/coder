@@ -24,7 +24,7 @@ flowchart TB
 
     subgraph INFRA["Provisioning & Persistence"]
         PROV_H["provisionerd + SafeEnviron<br/>(strings.Cut Strips CODER_DONT_PASS)"]
-        PG_H[("PostgreSQL 13+ (Migration 000602)<br/>(Passwordless Views, Active Prebuilds Trigger,<br/>Corrected SQLC Predicates, Isolated dbpurge Txs)")]
+        PG_H[("PostgreSQL 13+ (Migration 000639)<br/>(Passwordless Views, Active Prebuilds Trigger,<br/>Corrected SQLC Predicates, Isolated dbpurge Txs)")]
     end
 
     UI -->|"HTTPS / WSS"| AUTH_MW
@@ -46,14 +46,14 @@ flowchart TB
 | **Outbound HTTP & Child Env** | `SafeEnviron` `SplitN(..., 1)` leaves `CODER_DONT_PASS` intact; `exchangeWithClientSecret` mutates global `http.DefaultClient.Transport`. | `strings.Cut(env, "=")` strips canaries; per-call shallow copy of `*http.Client` isolates `Bearer <ClientSecret>` headers. | `ADR-0001` / `T-0003` |
 | **AI Gateway Delegated Auth & Binary** | `IsAuthorized` skips hash check whenever `KeyId != ""` (even over `/ai-gateway/serve`); `testhooks.go` imports `"testing"` in prod. | `KeyId`-only delegation restricted to trusted in-memory `coderd` channel; standalone gateways validate full secret, scope, and idle lifetime; zero `"testing"` in prod binary. | `ADR-0005` / `T-0005`, `T-0021`, `T-0023` |
 | **`dbauthz` & `regosql` Engine** | `subjectCryptoKeyReader` has `*` CRUD; `||` masks OPA errors as `context.Canceled`; 7 `*Authorized*` methods skip actor checks; `regosql` ignores `e.Negated`. | Read-only `AsKeyReader`; `&&` on `CancelErr`; 18/18 `*Authorized*` methods re-prepare from `ActorFromContext`; SQL string/UUID escaping + fail-closed `e.Negated`; per-org `any_org` voting. | `ADR-0002` / `T-0004`, `T-0011` |
-| **Multi-Tenant Schema & SQL** | Uncodified deployment-wide AI tables (`DRF-001`); `group_members_expanded` projects `hashed_password`; `PrebuildsSystemUserID` trigger disabled; 3 inverted SQLC predicates. | Explicit tenancy boundary (`ADR-0006`); corrective migration `000602` (`ADR-0007`) drops `hashed_password` from view and restores prebuild trigger; SQLC predicates fixed. | `ADR-0006`, `ADR-0007` / `T-0009`, `T-0018` |
+| **Multi-Tenant Schema & SQL** | Uncodified deployment-wide AI tables (`DRF-001`); `group_members_expanded` projects `hashed_password`; `PrebuildsSystemUserID` trigger disabled; 3 inverted SQLC predicates. | Explicit tenancy boundary (`ADR-0006`); corrective migration `000639` (`ADR-0007`) drops `hashed_password` from view and restores prebuild trigger; SQLC predicates fixed. | `ADR-0006`, `ADR-0007` / `T-0009`, `T-0018` |
 | **Agent dRPC & Enterprise Proxies** | `ScriptCompleted`, `DeleteSubAgent`, `BoundaryLogs`, and `deregisterWorkspaceProxy` omit caller-ID ownership checks; `/entitlements` is unauthenticated. | Strict caller-ID ownership checks across all agent and proxy RPCs/routes; `/entitlements` behind `apiKeyMiddleware`; batched audit conversion (`<=8` queries/page). | `ADR-0001`, `ADR-0003` / `T-0013`, `T-0016`, `T-0017` |
 | **Web UI (`site/`)** | Unvalidated `javascript:` sinks, wildcard embed `postMessage`, Firefox cleartext secret disc, cross-org cache keys, 1s infinite polls, FE1/FE6 debt. | Shared `SafeExternalLink` + `sanitizeRedirect` + origin-checked embed, `type="password"` masking, org-scoped query keys, WCAG 2.2 AA semantics, Vitest behavioral suites. | `ADR-0008` / `T-0008`, `T-0026`, `T-0027`, `T-0028` |
 
 ## 3. Ordered Migration Path
 
 1. **`PH-0` (Stabilize & Harness):** Adopt root `AGENTS.md` constitution (`T-0001`), close all 4 Critical security leaks and 2 Critical HTTP panics (`T-0002`..`T-0005`, `T-0007`), repair vacuous/flaky tests and establish characterization suites (`T-0006`, `T-0008`, `T-0010`), and ratify tenancy/migration contracts (`T-0009`).
-2. **`PH-1` (Authorization, Isolation & Schema Remediation):** Enforce full `dbauthz`/`regosql`/agent/proxy/hook boundaries (`T-0011`..`T-0016`), fix `autobuild` `InTx` retry & audit N+1 (`T-0017`), land paired migration `000602` + SQLC fixes (`T-0018`), and fix shutdown/port-range hangs (`T-0022`).
+2. **`PH-1` (Authorization, Isolation & Schema Remediation):** Enforce full `dbauthz`/`regosql`/agent/proxy/hook boundaries (`T-0011`..`T-0016`), fix `autobuild` `InTx` retry & audit N+1 (`T-0017`), land paired migration `000639` + SQLC fixes (`T-0018`), and fix shutdown/port-range hangs (`T-0022`).
 3. **`PH-2` (`chatd`, AI Gateway & OAuth2 Hardening):** Eliminate `chatd` races/deadlocks/heartbeat amplification (`T-0019`, `T-0020`), fix AI Gateway period spend, `zstd` bodies, `boundaryusage` 30m counters, and streaming CSV exports (`T-0021`, `T-0023`), and standardize OAuth2 DCR errors (`T-0024`).
 4. **`PH-3` (Frontend Security, A11y & FE1-FE10):** Land `SafeExternalLink`/redirect/embed/secret fixes (`T-0026`) and remediate `AgentsPage`, `UsersPage`, `Template*`, and `Workspace*` bugs, cache keys, polling, and WCAG 2.2 AA defects (`T-0027`, `T-0028`).
 5. **`PH-4` (CLI, Codegen & Documentation Alignment):** Harden CLI/RDS/GPG credential handling (`T-0025`), run unified `make gen` OpenAPI/TypeScript sync (`T-0029`), and resolve all published documentation contradictions (`T-0030`).

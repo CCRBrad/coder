@@ -24,9 +24,9 @@ Implements `major.minor` API capability versioning and backward-compatibility va
 
 ## Dependencies
 
-- Go standard library: `fmt`, `strconv`, `strings` [E: apiversion/apiversion.go:L3-L7 · Parse].
-- External: `golang.org/x/xerrors` [E: apiversion/apiversion.go:L8 · Validate].
-- Test-only: `github.com/stretchr/testify/require` [E: apiversion/apiversion_test.go:L6 · TestAPIVersionValidate].
+- Go standard library: `fmt`, `strconv`, `strings` [E: apiversion/apiversion.go:L3-L7 · imports].
+- External: `golang.org/x/xerrors` [E: apiversion/apiversion.go:L8 · imports].
+- Test-only: `github.com/stretchr/testify/require` [E: apiversion/apiversion_test.go:L6 · imports].
 
 ## Data
 

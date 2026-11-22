@@ -18,7 +18,7 @@ Coder distributes a self-hosted control plane (`coderd`), provisioner daemon (`p
 3. **Microservices per domain (auth, provisioning, chat, gateway) each writing directly to PostgreSQL.**
 
 ## Decision Outcome
-Adopt Option 1: `cmd/coder` builds one full binary (embedding `site/dist`) and a `-tags slim` CLI binary; `enterprise/coderd.New` wraps `coderd.API` (`AGPL`) and hot-swaps 14 entitlement-gated implementations atomically via PostgreSQL pubsub (`runEntitlementsLoop`), while `coderd` remains the sole component connected directly to PostgreSQL [E: enterprise/coderd/coderd.go:L75-L260 · New] [E: enterprise/coderd/coderd.go:L975-L1232 · updateEntitlements].
+Adopt Option 1: `cmd/coder` builds one full binary (embedding `site/out`) and a `-tags slim` CLI binary; `enterprise/coderd.New` wraps `coderd.API` (`AGPL`) and hot-swaps 14 entitlement-gated implementations atomically via PostgreSQL pubsub (`runEntitlementsLoop`), while `coderd` remains the sole component connected directly to PostgreSQL [E: site/site_embed.go:L11-L18 · FS] [E: enterprise/coderd/coderd.go:L75-L260 · New] [E: enterprise/coderd/coderd.go:L975-L1232 · updateEntitlements] [E: enterprise/coderd/coderd.go:L1436-L1501 · runEntitlementsLoop].
 
 ## Consequences
 - **Good:** Single artifact deployment, atomic cross-layer refactoring, hot-swappable license entitlements without server restarts, and strict DB writer ownership.

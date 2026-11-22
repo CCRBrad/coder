@@ -33,9 +33,9 @@ Exposes build-time and VCS metadata (semantic version, dev/RC/slim/embed/AGPL/Bo
 
 ## Dependencies
 
-- Go standard library: `crypto/boring` (under `boringcrypto` build tag), `fmt`, `runtime/debug`, `strings`, `sync`, `time` [E: buildinfo/boring.go:L5 · boringcrypto] [E: buildinfo/buildinfo.go:L3-L9 · Version].
-- External: `golang.org/x/mod/semver` [E: buildinfo/buildinfo.go:L10 · VersionsMatch].
-- Test-only: `github.com/stretchr/testify/require` [E: buildinfo/buildinfo_test.go:L7 · TestBuildInfo].
+- Go standard library: `crypto/boring` (under `boringcrypto` build tag), `fmt`, `runtime/debug`, `strings`, `sync`, `time` [E: buildinfo/boring.go:L5 · imports] [E: buildinfo/buildinfo.go:L3-L9 · imports].
+- External: `golang.org/x/mod/semver` [E: buildinfo/buildinfo.go:L10 · imports].
+- Test-only: `github.com/stretchr/testify/require` [E: buildinfo/buildinfo_test.go:L7 · imports].
 
 ## Data
 

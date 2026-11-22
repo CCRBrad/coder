@@ -166,7 +166,7 @@ Full route, CLI, and env counts were swept in [cross-cutting.md](cross-cutting.m
 |---|---|---|---|---|
 | Backend Language | Go | `1.26.10` | Current | Single module `github.com/coder/coder/v2` with 18 maintained `replace` forks (`tailscale`, `wireguard-go`, `gvisor`, `pq`, `fantasy`) [E: go.mod:L1-L90 · module] |
 | HTTP & RPC | `go-chi/chi/v5`, `coder/websocket`, `hashicorp/yamux`, `storj.io/drpc` | Current | Current | REST + multiplexed WebSocket dRPC streams [E: coderd/coderd.go:L567 · New] |
-| Database & Gen | PostgreSQL + `sqlc` + `golang-migrate` + `sqlx` | PG 13+ | Current | 85 `.sql` query files, 1,397 migrations, single-txn `pgTxnDriver` [E: coderd/database/migrations/migrate.go:L94 · Up] |
+| Database & Gen | PostgreSQL + `sqlc` + `golang-migrate` + `sqlx` | PG 13+ | Current | 85 `.sql` query files, 1,397 migrations, single-txn `pgTxnDriver` [E: coderd/database/migrations/migrate.go:L94-L118 · setup] |
 | Authorization | Open Policy Agent (`opa/v1/rego`) + `regosql` | v1 | Current | Mixed `opa/topdown` + `opa/v1/rego` imports (`SEC-006`) [E: coderd/rbac/error.go:L9-L10 · imports] |
 | Networking | Forked `tailscale`, `wireguard-go`, `gvisor` | `2026-10` | Current | User-space WireGuard + embedded DERP + STUN [E: go.mod:L39-L48 · replace] |
 | AI SDK / Agent | Forked `charmbracelet/fantasy` (`coder/fantasy`) | `v0.45.5` fork | Current | Custom patches for OpenAI computer use, Responses replay, and Claude thinking [E: go.mod:L79-L90 · replace] |

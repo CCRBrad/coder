@@ -34,6 +34,6 @@ Before advancing `current_sprint` from `SP-k` to `SP-(k+1)`:
 
 ## 5. Escalation, Drift Control, and Phase-Gate Re-Planning
 
-- **Escalation Handling:** When a worker hits an escalation trigger (spec contradiction, file needed outside `Owns`, unrelated base test failure, or size `> M`), the worker sets `status: blocked` in `backlog.yaml`, writes a structured blocker section in its completion report, and stops without guessing. The orchestrator routes the blocker to a human decision (`Q-###`) or a timeboxed `spike` task.
+- **Escalation Handling:** When a worker hits an escalation trigger (spec contradiction, file needed outside `Owns`, unrelated base test failure, or size `> M`), the worker records `Outcome: BLOCKED` with structured blocker details in its own `T-####.md` `## Completion report` and stops without guessing. The orchestrator sets `status: blocked` in `backlog.yaml` and routes the blocker to a human decision (`Q-###`) or a timeboxed `spike` task.
 - **Upstream Branch Drift Control:** If `main` advances outside the factory plan between sprints, run a pre-dispatch check confirming every `[E: path:Lx-Ly · symbol]` anchor in the next sprint's `## Starting state` still resolves to the target symbol before dispatching workers.
 - **Phase-Gate Re-Planning:** At the end of each phase (`PH-0`..`PH-4`), re-run the Factory Planning Pack procedure in **re-plan mode** against the updated repository SHA: preserve all existing IDs, verify every `done` task is genuinely merged, bump `pack_version`, and record changelog deltas in `00-INDEX.md`.

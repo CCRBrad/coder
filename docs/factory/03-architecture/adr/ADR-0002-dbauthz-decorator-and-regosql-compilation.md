@@ -5,7 +5,7 @@ Title: ADR-0002 dbauthz Store Decorator and Rego-to-SQL Compilation | Pack versi
 Accepted (retroactive) and Amended for Full Actor/SQL Hardening | **Door Type:** One-way door (core authorization model established in codebase)
 
 ## Context and Problem Statement
-Coder enforces fine-grained RBAC across 46 resource types, 4 voting levels (`site`, `user`, `org`, `org_member`), custom roles, user/group/Everyone ACLs, and scoped token allow-lists, including paginated SQL queries over tens of thousands of workspaces, templates, audit logs, and chats [E: coderd/rbac/policy.rego:L18-L461 · allow] [E: coderd/database/dbauthz/dbauthz.go:L113-L136 · New].
+Coder enforces fine-grained RBAC across 55 concrete resource types (`56` entries including `ResourceWildcard`), 4 voting levels (`site`, `user`, `org`, `org_member`), custom roles, user/group/Everyone ACLs, and scoped token allow-lists, including paginated SQL queries over tens of thousands of workspaces, templates, audit logs, and chats [E: coderd/rbac/object_gen.go:L553-L611 · AllResources] [E: coderd/rbac/policy.rego:L18-L461 · allow] [E: coderd/database/dbauthz/dbauthz.go:L113-L136 · New].
 
 ## Decision Drivers
 - Defense-in-depth so handlers forgetting manual `api.Authorize` checks still fail closed at the `database.Store` layer.

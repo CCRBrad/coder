@@ -8,8 +8,8 @@ meta:
   parallel_agents: 4
 
 phases:
-  - { id: PH-0, title: "Stabilize & Harness", goal: "Adopt root AGENTS.md constitution, eliminate all Critical P0 security/crash defects, repair vacuous/flaky tests, establish Go/DB/Vitest characterization suites, and ratify tenancy/migration contracts.", exit_criteria: ["SP-01..SP-03 complete and verified", "0 Critical SEC/BUG findings open", "Characterization suites (T-0006, T-0008, T-0010) passing", "cmd/coder production dependency graph free of Go testing package"], human_gate: "Confirm Q-001 (PRODUCT_GOALS) and Q-002 (ADR-0006 tenancy allowlist + ADR-0007 forward migration 000602) at T-0009 (A1)." }
-  - { id: PH-1, title: "Multi-Tenant Authorization, Agent Boundary & Data Integrity", goal: "Complete dbauthz/regosql actor enforcement, workspace agent and wsproxy caller-ID checks, hook/plan-mode fail-closed guards, autobuild InTx retry purity, batched audit queries, and corrective migration 000602.", exit_criteria: ["SP-04..SP-05 complete and verified", "18/18 dbauthz *Authorized* methods enforce ActorFromContext", "Migration 000602 up and down pass inside pgTxnDriver", "Audit page queries <= 8 SQL calls per 100 rows"], human_gate: "Review migration 000602_security_hardening_guards.{up,down}.sql (T-0018) before advancing to PH-2." }
+  - { id: PH-0, title: "Stabilize & Harness", goal: "Adopt root AGENTS.md constitution, eliminate all Critical P0 security/crash defects, repair vacuous/flaky tests, establish Go/DB/Vitest characterization suites, and ratify tenancy/migration contracts.", exit_criteria: ["SP-01..SP-03 complete and verified", "0 Critical SEC/BUG findings open", "Characterization suites (T-0006, T-0008, T-0010) passing", "cmd/coder production dependency graph free of Go testing package"], human_gate: "Confirm Q-001 (PRODUCT_GOALS) and Q-002 (ADR-0006 tenancy allowlist + ADR-0007 forward migration 000639) at T-0009 (A1)." }
+  - { id: PH-1, title: "Multi-Tenant Authorization, Agent Boundary & Data Integrity", goal: "Complete dbauthz/regosql actor enforcement, workspace agent and wsproxy caller-ID checks, hook/plan-mode fail-closed guards, autobuild InTx retry purity, batched audit queries, and corrective migration 000639.", exit_criteria: ["SP-04..SP-05 complete and verified", "18/18 dbauthz *Authorized* methods enforce ActorFromContext", "Migration 000639 up and down pass inside pgTxnDriver", "Audit page queries <= 8 SQL calls per 100 rows"], human_gate: "Review migration 000639_security_hardening_guards.{up,down}.sql (T-0018) before advancing to PH-2." }
   - { id: PH-2, title: "chatd, AI Gateway & Runtime Reliability", goal: "Eliminate chatd/AI Gateway/SMTP races and deadlocks, debounce 9s chat heartbeats, bound AI spend periods and zstd bodies, stream CSV exports, fix shutdown/port-range hangs, and standardize OAuth2 DCR errors.", exit_criteria: ["SP-06..SP-07 complete and verified under -race", "Offline NFR-012 AI agent eval suite passes 100% security and >= 98% turn scenarios", "Streaming spend CSV export stays < 32 MiB heap delta"], human_gate: "Route coderd/x/chatd/ARCHITECTURE.md prose updates to human chatd maintainer (Q-003)." }
   - { id: PH-3, title: "Frontend Security, Accessibility & FE1-FE10 Compliance", goal: "Enforce SafeExternalLink HTTP(S) allowlists, redirect/embed origin validation, and cross-browser secret masking, fix AgentsPage/UsersPage/Templates/Workspaces defects, org-scope query keys, stop 1s idle polls, and satisfy WCAG 2.2 AA.", exit_criteria: ["SP-08..SP-09 complete and verified", "pnpm --dir site run lint and pnpm --dir site test exit 0", "0 blocking or should-fix findings in frontend-deep-review"], human_gate: "Approve Pixel visual regression snapshots on modified Storybook stories." }
   - { id: PH-4, title: "CLI Hardening, OpenAPI Codegen & Documentation Alignment", goal: "Harden CLI template privacy, scoped push, mutable start parameters, 0600 MCP files, RDS redaction, and GPG cleanup; synchronize OpenAPI/TypeScript codegen; and resolve all published documentation contradictions.", exit_criteria: ["SP-10 complete and verified", "make gen produces 0 uncommitted diffs", "pnpm run lint-docs and make gen/docs-manifest exit 0"], human_gate: "Confirm Q-005 v2.37 deprecation copy and sign off release candidate." }
@@ -18,7 +18,7 @@ epics:
   - { id: EP-01, title: "Harness, Critical Security & Crash Containment", phase: PH-0, goal: "Eliminate all P0 credential leaks, gateway impersonation, Rego/SQL bypasses, and HTTP handler panics.", success_measure: "0 Critical SEC or BUG findings open; cmd/coder free of testing import.", stories: [US-001, US-002, US-003, US-004, US-005, US-006] }
   - { id: EP-02, title: "Oracle Integrity, Characterization Suites & Tenancy Contracts", phase: PH-0, goal: "Repair vacuous/goroutine-unsafe tests, build Go/DB/Vitest characterization suites, and codify ADR-0006/ADR-0007.", success_measure: "All repaired tests fail on fault injection; TestSchemaTenancyScoping active.", stories: [US-001, US-005] }
   - { id: EP-03, title: "RBAC, dbauthz, Agent dRPC & Identity Hardening", phase: PH-1, goal: "Enforce complete actor/ownership/origin checks across dbauthz, gitsync, agentapi, chatd hooks/plan, and cloud identity.", success_measure: "18/18 NoActorErrorTest methods enforced; 0 cross-agent/cross-org bypasses.", stories: [US-005, US-007, US-008, US-009] }
-  - { id: EP-04, title: "Enterprise Proxy Isolation, Lifecycle InTx & Migration 000602", phase: PH-1, goal: "Authenticate /entitlements, isolate wsproxy, make autobuild retry-pure, batch audit queries, and ship migration 000602.", success_measure: "/entitlements 401s unauthed; migration 000602 up/down green; <= 8 SQL queries per 100 audit rows.", stories: [US-010, US-011] }
+  - { id: EP-04, title: "Enterprise Proxy Isolation, Lifecycle InTx & Migration 000639", phase: PH-1, goal: "Authenticate /entitlements, isolate wsproxy, make autobuild retry-pure, batch audit queries, and ship migration 000639.", success_measure: "/entitlements 401s unauthed; migration 000639 up/down green; <= 8 SQL queries per 100 audit rows.", stories: [US-010, US-011] }
   - { id: EP-05, title: "chatd, AI Gateway, Shutdown & OAuth2 Reliability", phase: PH-2, goal: "Remove races/deadlocks/loops across chatd, AI Gateway, CLI, and agent, debounce heartbeats, stream CSVs, and unify DCR errors.", success_measure: "go test -race green across all PH-2 packages; NFR-012 eval pass bar met.", stories: [US-012, US-013] }
   - { id: EP-06, title: "Frontend XSS, Redirect, Embed & Secret-State Hardening", phase: PH-3, goal: "Block non-HTTP(S) URIs, open redirects, untrusted iframe origins, Mermaid/favicon leaks, and cleartext secret exposures.", success_measure: "100% of audited URI/redirect/embed sinks reject malicious inputs in Vitest.", stories: [US-014] }
   - { id: EP-07, title: "Frontend Workflows, Accessibility (WCAG 2.2 AA) & FE1-FE10", phase: PH-3, goal: "Fix AgentsPage/UsersPage/Templates/Workspaces functional bugs, org-scope query keys, stop 1s idle polls, and pass WCAG 2.2 AA.", success_measure: "0 cross-org cache collisions, 0 idle 1s polls, and 0 lint/type/compiler errors.", stories: [US-015, US-016] }
@@ -35,7 +35,7 @@ stories:
   - { id: US-008, title: "Fail-closed chatd tool overrides, lifecycle hooks, plan-mode symlinks, and redaction", epic: EP-03, traces_to: [FR-011, NFR-004, NFR-005, NFR-012] }
   - { id: US-009, title: "Safe cloud identity PEM validation, accurate APIKey client IPs, and bounded OIDC discovery", epic: EP-03, traces_to: [FR-012, NFR-002, NFR-008] }
   - { id: US-010, title: "Authenticated /entitlements, replica-bound wsproxy deregistration, and audited AI model prices", epic: EP-04, traces_to: [FR-013, NFR-004, NFR-008] }
-  - { id: US-011, title: "Retry-pure autobuild InTx closures, batched audit queries, and corrective migration 000602", epic: EP-04, traces_to: [FR-014, FR-015, NFR-001, NFR-010] }
+  - { id: US-011, title: "Retry-pure autobuild InTx closures, batched audit queries, and corrective migration 000639", epic: EP-04, traces_to: [FR-014, FR-015, NFR-001, NFR-010] }
   - { id: US-012, title: "Deadlock-free chatd/agent shutdown, 60s debounced heartbeats, and safe port-range parsing", epic: EP-05, traces_to: [FR-017, FR-018, FR-020, NFR-001, NFR-002, NFR-012] }
   - { id: US-013, title: "Accurate AI Gateway period spend, zstd support, 30m firewall telemetry, streaming CSVs, and RFC OAuth2 errors", epic: EP-05, traces_to: [FR-019, FR-021, NFR-001, NFR-003, NFR-008] }
   - { id: US-014, title: "SafeExternalLink XSS protection, origin-verified AgentEmbedPage, and cross-browser secret masking", epic: EP-06, traces_to: [FR-022, FR-023, NFR-004, NFR-005] }
@@ -67,9 +67,9 @@ sprints:
     exit_gate: ["18/18 NoActorErrorTest green", "go test -race green across rbac, dbauthz, gitsync, agentapi, chatd", "independent verifier approved"]
   - id: SP-05
     phase: PH-1
-    goal: "Harden cloud identity/APIKey, Enterprise /entitlements & wsproxy, migration 000602 + SQLC fixes, and autobuild/audit batching (PH-1 exit)."
+    goal: "Harden cloud identity/APIKey, Enterprise /entitlements & wsproxy, migration 000639 + SQLC fixes, and autobuild/audit batching (PH-1 exit)."
     lanes: { A: [T-0015], B: [T-0016], C: [T-0018], D: [T-0017] }
-    exit_gate: ["Migration 000602 up/down pgTxnDriver green", "make gen diff clean", "audit page <= 8 SQL queries", "independent phase-gate verifier approved"]
+    exit_gate: ["Migration 000639 up/down pgTxnDriver green", "make gen diff clean", "audit page <= 8 SQL queries", "independent phase-gate verifier approved"]
   - id: SP-06
     phase: PH-2
     goal: "Eliminate chatd deadlocks/races, bound AI Gateway spend/CSV/zstd, fix shutdown/port-range hangs, and standardize OAuth2 DCR errors."
@@ -153,7 +153,7 @@ tasks:
     risk: Medium
     autonomy: A2
     depends_on: []
-    owns: ["provisioner/terraform/safeenv.go", "provisioner/terraform/safeenv_test.go", "coderd/externalauth/externalauth.go", "coderd/externalauth/externalauth_test.go"]
+    owns: ["provisioner/terraform/safeenv.go", "provisioner/terraform/safeenv_internal_test.go", "coderd/externalauth/externalauth.go", "coderd/externalauth/externalauth_test.go"]
     hot_files: []
     traces_to: [FR-002, FR-003, NFR-004, SEC-002, SEC-003, DEAD-001, PPR-024, RISK-001]
     exemplar: false
@@ -174,7 +174,7 @@ tasks:
     risk: Medium
     autonomy: A2
     depends_on: []
-    owns: ["coderd/rbac/error.go", "coderd/rbac/error_test.go", "coderd/rbac/regosql/compile.go", "coderd/rbac/regosql/compile_test.go", "coderd/rbac/regosql/sqltypes/string.go", "coderd/rbac/regosql/sqltypes/uuid.go", "coderd/rbac/regosql/sqltypes/member_test.go", "coderd/database/dbauthz/dbauthz.go", "coderd/database/dbauthz/dbauthz_test.go"]
+    owns: ["coderd/rbac/error.go", "coderd/rbac/error_test.go", "coderd/rbac/error_internal_test.go", "coderd/rbac/regosql/compile.go", "coderd/rbac/regosql/compile_test.go", "coderd/rbac/regosql/sqltypes/string.go", "coderd/rbac/regosql/sqltypes/uuid.go", "coderd/rbac/regosql/sqltypes/member_test.go", "coderd/database/dbauthz/dbauthz.go", "coderd/database/dbauthz/dbauthz_test.go"]
     hot_files: ["coderd/database/dbauthz/dbauthz.go", "coderd/database/dbauthz/dbauthz_test.go"]
     traces_to: [FR-005, FR-006, NFR-004, SEC-005, SEC-006, DRF-003, DEAD-006, ADR-0002]
     exemplar: true
@@ -405,7 +405,7 @@ tasks:
     risk: Low
     autonomy: A3
     depends_on: [T-0002, T-0006]
-    owns: ["coderd/awsidentity/awsidentity.go", "coderd/awsidentity/awsidentity_test.go", "coderd/azureidentity/azureidentity.go", "coderd/azureidentity/azureidentity_test.go", "coderd/oauthpki/oidcpki.go", "coderd/apikey.go", "coderd/apikey/apikey.go", "coderd/apikey_test.go", "coderd/authlink/authlink.go", "coderd/authlink/authlink_test.go"]
+    owns: ["coderd/awsidentity/awsidentity.go", "coderd/awsidentity/awsidentity_test.go", "coderd/azureidentity/azureidentity.go", "coderd/azureidentity/azureidentity_test.go", "coderd/oauthpki/oidcpki.go", "coderd/oauthpki/okidcpki_test.go", "coderd/apikey.go", "coderd/apikey/apikey.go", "coderd/apikey/apikey_test.go", "coderd/apikey_test.go", "coderd/authlink/authlink.go", "coderd/authlink/authlink_test.go"]
     hot_files: []
     traces_to: [FR-012, NFR-002, NFR-008, BUG-003, BUG-004, SEC-021, SEC-022, PPR-020]
     exemplar: false
@@ -455,7 +455,7 @@ tasks:
     verify: ["go test -race -count=1 ./coderd/autobuild/...", "go test -race -count=1 -run \"TestAudit\" ./coderd"]
     status: todo
   - id: T-0018
-    title: "Ship corrective migration 000602, fix SQLC predicates and db.go tx.Ping, and isolate dbpurge batches"
+    title: "Ship corrective migration 000639, fix SQLC predicates and db.go tx.Ping, and isolate dbpurge batches"
     spec: 05-plan/tasks/T-0018.md
     epic: EP-04
     story: US-011
@@ -468,7 +468,7 @@ tasks:
     risk: High
     autonomy: A2
     depends_on: [T-0009, T-0010, T-0011]
-    owns: ["coderd/database/migrations/000602_security_hardening_guards.up.sql", "coderd/database/migrations/000602_security_hardening_guards.down.sql", "coderd/database/queries/workspaces.sql", "coderd/database/queries/workspacebuilds.sql", "coderd/database/queries/users.sql", "coderd/database/queries/proxies.sql", "coderd/database/queries.sql.go", "coderd/database/querier.go", "coderd/database/models.go", "coderd/database/dump.sql", "coderd/database/db.go", "coderd/database/modelmethods.go", "coderd/database/querier_test.go", "coderd/database/dbpurge/dbpurge.go", "coderd/database/dbpurge/dbpurge_internal_test.go", "enterprise/audit/table.go"]
+    owns: ["coderd/database/migrations/000639_security_hardening_guards.up.sql", "coderd/database/migrations/000639_security_hardening_guards.down.sql", "coderd/database/queries/workspaces.sql", "coderd/database/queries/workspacebuilds.sql", "coderd/database/queries/users.sql", "coderd/database/queries/proxies.sql", "coderd/database/queries.sql.go", "coderd/database/querier.go", "coderd/database/models.go", "coderd/database/dump.sql", "coderd/database/db.go", "coderd/database/modelmethods.go", "coderd/database/querier_test.go", "coderd/database/dbpurge/dbpurge.go", "coderd/database/dbpurge/dbpurge_internal_test.go", "enterprise/audit/table.go"]
     hot_files: ["coderd/database/queries.sql.go", "coderd/database/querier.go", "coderd/database/models.go", "coderd/database/dump.sql", "enterprise/audit/table.go"]
     traces_to: [FR-015, NFR-010, SEC-010, SEC-018, BUG-011, BUG-012, DEBT-006, PPR-010, ADR-0007, RISK-004]
     exemplar: true
@@ -573,12 +573,12 @@ tasks:
     risk: Low
     autonomy: A3
     depends_on: [T-0005, T-0006]
-    owns: ["aibridge/intercept/responses/base.go", "aibridge/intercept/responses/base_internal_test.go", "coderd/aibridged/pool.go", "coderd/aibridged/pool_test.go", "coderd/notifications/dispatch/smtp.go", "coderd/notifications/dispatch/smtp_test.go"]
+    owns: ["aibridge/intercept/responses/base.go", "aibridge/intercept/responses/blocking.go", "aibridge/intercept/responses/streaming.go", "aibridge/intercept/responses/base_internal_test.go", "coderd/aibridged/pool.go", "coderd/aibridged/pool_test.go", "coderd/notifications/dispatch/smtp.go", "coderd/notifications/dispatch/smtp_test.go"]
     hot_files: []
     traces_to: [FR-019, NFR-001, NFR-002, BUG-024, PERF-005, ADR-0005]
     exemplar: false
     follows: []
-    verify: ["go test -race -count=1 ./aibridge/intercept/responses/... ./coderd/notifications/dispatch/...", "go test -race -count=1 -run \"TestCachedBridgePool\" ./coderd/aibridged"]
+    verify: ["go test -race -count=1 ./aibridge/intercept/responses/... ./coderd/notifications/dispatch/...", "go test -race -count=1 ./coderd/aibridged/..."]
     status: todo
   - id: T-0024
     title: "Standardize OAuth 2.1 Dynamic Client Registration and token errors onto httpapi.WriteOAuth2Error"

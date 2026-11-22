@@ -48,7 +48,7 @@ coder/
 ## 2. Target Tree Delta After Planned Changes
 
 The architecture preserves existing top-level packages and adds targeted, high-cohesion artifacts:
-- `coderd/database/migrations/000602_security_hardening_guards.{up,down}.sql`: Forward corrective migration removing `hashed_password` from `group_members_expanded` and restoring `PrebuildsSystemUserID` trigger (`T-0018`).
+- `coderd/database/migrations/000639_security_hardening_guards.{up,down}.sql`: Forward corrective migration removing `hashed_password` from `group_members_expanded` and restoring `PrebuildsSystemUserID` trigger (`T-0018`).
 - `coderd/database/tenancy_scoping_test.go`: Automated `dump.sql` tenancy allowlist gate (`ADR-0006`, `T-0009`).
 - `site/src/utils/safeExternalUrl.ts` (+ `.test.ts`) & `site/src/components/SafeExternalLink/`: Shared `http:`/`https:` URL validator and `noopener noreferrer` link primitive (`T-0026`).
 - Companion Vitest behavioral suites (`SecretsPageView.test.tsx`, `WorkspacesPage.test.tsx`) extracted per `FE1` (`T-0008`), and removal of the 4 temporary `DOCS-426` Vale canary files under `docs/.style/` (`T-0030`).

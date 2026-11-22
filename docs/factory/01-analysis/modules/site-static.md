@@ -78,7 +78,7 @@ This shard covers the second half of static web assets served by Coder, includin
 ### 4. SVG Asset Audit (74 SVG Files)
 
 - **Zero active-content security issues:** Every SVG in this shard (73 under `site/static/icon/` plus `site/static/open-in-coder.svg`) was inspected end-to-end; none contain `<script>`, event-handler attributes, `<foreignObject>`, `javascript:` URIs, or external `http(s)` references.
-- **Oversized auto-traced asset (`texlive.svg`)** [E: site/static/icon/texlive.svg:L1-L317 · svg]: 131,638 bytes (317 lines, 299 `<path>` elements with `transform="translate(0,0)"` and `scale(0.25)`), vastly larger than every other icon in this shard and missing a trailing newline.
+- **Oversized auto-traced asset (`texlive.svg`)** [E: site/static/icon/texlive.svg:L1-L317 · svg]: 130,161 bytes (317 lines, 299 `<path>` elements with `transform="translate(0,0)"` and `scale(0.25)`), vastly larger than every other icon in this shard and missing a trailing newline.
 - **Exact duplicate SVG (`mux.svg` and `xum.svg`)** [E: site/static/icon/mux.svg:L1-L11 · svg] [E: site/static/icon/xum.svg:L1-L11 · svg]: Byte-for-byte identical files (both use `clip0_147_2` and hardcoded `fill="black"`).
 - **Hardcoded monochrome fills without `currentColor`:** 4 icons hardcode black (`kilo-code.svg`, `mux.svg`, `openai.svg`, `xum.svg`) risking low contrast on dark surfaces, while 15 icons hardcode white (`linear.svg`, `memory.svg`, `okta.svg`, `openai-codex.svg`, `openrouter.svg`, `openwebui.svg`, `roo-code.svg`, `rust.svg`, `sourcegraph-amp.svg`, `tasks.svg`, `terminal.svg`, `vercel.svg`, `widgets.svg`, `windsurf.svg`, `zed.svg`) risking invisibility on light surfaces.
 - **SVG structural redundancies and generic IDs:**

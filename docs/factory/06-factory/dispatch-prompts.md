@@ -16,11 +16,11 @@ Read these files in exact order before writing a single line of code:
 5. Every file listed under `## Required reading` in `docs/factory/05-plan/tasks/<TASK_ID>.md`
 
 Binding Rules:
-- Modify or create ONLY files matched by `## Owns` in `<TASK_ID>.md` (plus updating `## Completion report` in `<TASK_ID>.md`, `status` in `docs/factory/05-plan/backlog.yaml`, and optional rows in `docs/factory/05-plan/inbox.md`). Never edit `coderd/x/chatd/ARCHITECTURE.md` prose, `.github/workflows/*`, or migrations `000001..000601`.
+- Modify or create ONLY files matched by `## Owns` in `<TASK_ID>.md` (plus populating `## Completion report` in `<TASK_ID>.md` and optional rows in `docs/factory/05-plan/inbox.md`; leave `docs/factory/05-plan/backlog.yaml` untouched for the sprint orchestrator). Never edit `coderd/x/chatd/ARCHITECTURE.md` prose, `.github/workflows/*`, or migrations `000001..000638`.
 - Write failing reproduction/characterization tests FIRST (`## Tests to write first`), confirm they fail for the expected reason, implement the minimal clean fix following canonical exemplars in `docs/factory/04-engineering/conventions.md`, and run every command in `## Verification`.
 - Never delete, skip (`t.Skip`/`.skip`), `pixel.exclude`, or weaken any test. Never use `time.Sleep` in Go tests (`quartz.NewMock(t)` only) or `require.*` inside `httptest.Server` goroutines. Never use `--no-verify`. Never emit Unicode em dashes, en dashes, spaced double hyphens, or raw secrets.
-- If you hit any condition in `## Escalate: stop and report instead of guessing if`, stop immediately, set `status: blocked` in `backlog.yaml`, document the exact blocker in `## Completion report` per `docs/factory/06-factory/handoff-protocol.md`, and exit cleanly.
-- Otherwise, commit cleanly with `git commit` (`<type>(<scope>): <summary> [<TASK_ID>]`), write your full `## Completion report` in `<TASK_ID>.md`, and set `status: in_review` in `backlog.yaml`.
+- If you hit any condition in `## Escalate: stop and report instead of guessing if`, stop immediately, record `Outcome: BLOCKED` with exact blocker details in `<TASK_ID>.md` `## Completion report`, and exit cleanly so the orchestrator can set `status: blocked` in `backlog.yaml`.
+- Otherwise, populate your full `## Completion report` in `<TASK_ID>.md` (`Outcome: READY_FOR_REVIEW`) and commit cleanly with `git commit` (`<type>(<scope>): <summary> [<TASK_ID>]`).
 ```
 
 ---

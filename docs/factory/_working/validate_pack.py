@@ -596,6 +596,40 @@ def main() -> int:
     if secret_bad:
         all_errors.append(f"Secret pattern hits in: {secret_bad}")
 
+    # D1.1 Structural Citation Existence & Line-Bounds Check across 01-03
+    cite_re = re.compile(r"\[E:\s*([^\]]+)\]")
+    file_multi_re = re.compile(r"^(?:E:\s*)?([^:\s;]+):(L\d+(?:-L?\d+)?(?:,L?\d+(?:-L?\d+)?)*)(?:\s*·\s*([^;]+))?$")
+    cite_docs = (
+        [x for x in sorted((factory_dir / "01-analysis").glob("*.md")) if x.is_file()]
+        + [x for x in sorted((factory_dir / "01-analysis/modules").iterdir()) if x.is_file() and x.name.endswith(".md")]
+        + [x for x in sorted((factory_dir / "02-product").rglob("*.md")) if x.is_file()]
+        + [x for x in sorted((factory_dir / "03-architecture").rglob("*.md")) if x.is_file()]
+    )
+    line_count_cache: dict[Path, int] = {}
+    cite_checked = 0
+    for cdp in cite_docs:
+        rel_cdp = str(cdp.relative_to(factory_dir))
+        for lno, line in enumerate(cdp.read_text(encoding="utf-8").splitlines(), 1):
+            for cm in cite_re.finditer(line):
+                for part in [q.strip() for q in cm.group(1).strip().split(";")]:
+                    fm = file_multi_re.match(part)
+                    if not fm:
+                        continue
+                    cite_checked += 1
+                    cpath, lspec = fm.group(1), fm.group(2)
+                    tp = wt / cpath
+                    if not tp.is_file():
+                        all_errors.append(f"Citation missing target file in {rel_cdp}:{lno}: {cpath}")
+                        continue
+                    if tp not in line_count_cache:
+                        line_count_cache[tp] = len(tp.read_text(encoding="utf-8", errors="replace").splitlines())
+                    max_l = line_count_cache[tp]
+                    nums = [int(x) for x in re.findall(r"\d+", lspec)]
+                    if max_l == 0 and nums == [0, 0] or (max_l == 0 and nums == [0]):
+                        continue
+                    if min(nums) < 1 or max(nums) > max_l:
+                        all_errors.append(f"Citation out of bounds in {rel_cdp}:{lno}: {cpath}:{lspec} (max={max_l})")
+
     # D1.2 Plan Integrity Checks
     plan_stats: dict[str, int] = {}
     if not args.skip_plan:
@@ -606,7 +640,7 @@ def main() -> int:
     policy_counts = Counter(r["read_policy"] for r in rows)
     full_done_lines = sum(int(r["lines_read"]) for r in rows if r["read_policy"] == "FULL" and r["status"] in ("READ_FULL", "VERIFIED"))
     full_total_lines = sum(int(r["lines"]) for r in rows if r["read_policy"] == "FULL")
-    print(f"D1.1_COVERAGE: total_files={len(rows)} policies={dict(policy_counts)} statuses={dict(status_counts)} modules_verified={len(verified_mods)}/{len(mods_to_check)} full_lines_read={full_done_lines}/{full_total_lines}")
+    print(f"D1.1_COVERAGE: total_files={len(rows)} policies={dict(policy_counts)} statuses={dict(status_counts)} modules_verified={len(verified_mods)}/{len(mods_to_check)} full_lines_read={full_done_lines}/{full_total_lines} file_line_citations_verified={cite_checked}")
     if plan_stats:
         print(f"D1.2_PLAN_INTEGRITY: {plan_stats}")
     print(f"HYGIENE_CHECKS: s5_violations={len(s5_bad)} secret_hits={len(secret_bad)}")

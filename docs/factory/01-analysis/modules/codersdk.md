@@ -220,14 +220,14 @@ Key architectural themes in this shard:
 ## 3. Dependencies
 
 - **Internal Repo Dependencies (notable SDK coupling to `coderd` internals):**
-  - `github.com/coder/coder/v2/buildinfo` (`deployment.go`) [E: codersdk/deployment.go:L28 · DefaultSupportLinks]
-  - `github.com/coder/coder/v2/coderd/agentmetrics` (`deployment.go`) [E: codersdk/deployment.go:L29 · DeploymentValues.Options]
-  - `github.com/coder/coder/v2/coderd/workspaceapps/appurl` (`deployment.go`) [E: codersdk/deployment.go:L30 · DeploymentValues.Options]
-  - `github.com/coder/coder/v2/coderd/tracing` (`drpcsdk/transport.go`) [E: codersdk/drpcsdk/transport.go:L14 · memDRPC.Invoke]
-  - `github.com/coder/coder/v2/coderd/healthcheck/health` (`healthsdk/healthsdk.go`, `healthsdk/interfaces.go`) [E: codersdk/healthsdk/healthsdk.go:L14 · HealthcheckReport]
-  - `github.com/coder/coder/v2/coderd/util/namesgenerator` (`name.go`) [E: codersdk/name.go:L10 · UsernameFrom]
-  - `github.com/coder/coder/v2/coderd/util/slice` (`parameters.go`) [E: codersdk/parameters.go:L10 · PreviewParameter.TemplateVersionParameter]
-  - `github.com/coder/coder/v2/codersdk/wsjson` (`parameters.go`) [E: codersdk/parameters.go:L11 · Client.TemplateVersionDynamicParameters]
+  - `github.com/coder/coder/v2/buildinfo` (`deployment.go`) [E: codersdk/deployment.go:L28 · imports]
+  - `github.com/coder/coder/v2/coderd/agentmetrics` (`deployment.go`) [E: codersdk/deployment.go:L29 · imports]
+  - `github.com/coder/coder/v2/coderd/workspaceapps/appurl` (`deployment.go`) [E: codersdk/deployment.go:L30 · imports]
+  - `github.com/coder/coder/v2/coderd/tracing` (`drpcsdk/transport.go`) [E: codersdk/drpcsdk/transport.go:L14 · imports]
+  - `github.com/coder/coder/v2/coderd/healthcheck/health` (`healthsdk/healthsdk.go`, `healthsdk/interfaces.go`) [E: codersdk/healthsdk/healthsdk.go:L14 · imports]
+  - `github.com/coder/coder/v2/coderd/util/namesgenerator` (`name.go`) [E: codersdk/name.go:L10 · imports]
+  - `github.com/coder/coder/v2/coderd/util/slice` (`parameters.go`) [E: codersdk/parameters.go:L10 · imports]
+  - `github.com/coder/coder/v2/codersdk/wsjson` (`parameters.go`) [E: codersdk/parameters.go:L179-L194 · Client.TemplateVersionDynamicParameters]
   - Test-only internal deps: `testutil`, `cryptorand`, and direct file read of `../scripts/rules.go` in `experiments_ruleguard_test.go` [E: codersdk/experiments_ruleguard_test.go:L59 · TestExperimentsUserScopedRuleguard].
 - **External Third-Party Dependencies:**
   - `github.com/coder/serpent`, `github.com/coder/websocket`, `cdr.dev/slog/v3`, `github.com/google/uuid`, `github.com/coreos/go-oidc/v3/oidc`, `golang.org/x/xerrors`, `golang.org/x/mod/semver`, `golang.org/x/net/http/httpguts`, `golang.org/x/text/cases`, `golang.org/x/text/language`

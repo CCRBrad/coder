@@ -21,23 +21,23 @@ Across all 85 files, the design emphasizes strict fail-closed request boundaries
 ## Architecture
 
 ### 1. Public Facade & Recorder Middleware (`api.go`)
-- `aibridge/api.go` re-exports provider type constants (`ProviderTypeAnthropic`, `ProviderTypeBedrock`, `ProviderTypeOpenAI`, `ProviderTypeCopilot`), provider constructors (`NewAnthropicProvider`, `NewBedrockProvider`, `NewOpenAIProvider`, `NewCopilotProvider`, `NewDisabledProviderStub`), `AsActor`, `NewMetrics`, and `NewRecorder` `[E: aibridge/api.go:L17-L104 · api]`.
+- `aibridge/api.go` re-exports provider constants (`ProviderAnthropic`, `ProviderBedrock`, `ProviderOpenAI`, `ProviderCopilot`), provider constructors (`NewAnthropicProvider`, `NewBedrockProvider`, `NewOpenAIProvider`, `NewCopilotProvider`, `NewDisabledProviderStub`), `AsActor`, `NewMetrics`, and `NewRecorder` `[E: aibridge/api.go:L17-L104 · api]`.
 - `NewRecorder` wraps the base database recorder in a fixed middleware stack from outer to inner: `WithLogging` -> `WithValidation` -> caller-supplied custom middleware -> `WithTracing` -> base recorder `[E: aibridge/api.go:L88-L104 · NewRecorder]`.
 
 ### 2. RequestBridge Routing & Interception Pipeline (`bridge.go`, `inflight.go`)
-- `NewRequestBridge` validates providers, constructs a `ProviderCircuitBreakers` pool, wires bridged routes from `provider.BridgedRoutes()` and passthrough handlers from `provider.PassthroughHandler()` onto an `http.ServeMux`, and wraps the mux in three middleware layers `[E: aibridge/bridge.go:L64-L135 · NewRequestBridge]`:
+- `NewRequestBridge` validates providers, constructs per-provider `circuitbreaker.NewProviderCircuitBreakers(...)` instances, wires bridged routes from `prov.BridgedRoutes()` and passthrough handlers via `NewPassthroughHandler(prov, ...)` over `prov.PassthroughRoutes()` onto an `http.ServeMux`, and wraps the mux in three middleware layers `[E: aibridge/bridge.go:L64-L135 · NewRequestBridge]`:
   1. `inflight.Middleware`: enforces request admission via `InflightGate`, rejecting requests with HTTP 503 (`"AI Gateway is shutting down"`) once shutdown starts and linking request contexts to forced `Close()` cancellation `[E: aibridge/inflight.go:L38-L50 · InflightGate.Middleware]`.
-  2. `routing.RejectInvalidForwardPath`: rejects encoded traversal patterns (`%2e%2e`, `..%2F`, double-encoded `%252e%252e`) before routing `[E: aibridge/bridge.go:L131 · NewRequestBridge]`, `[E: aibridge/bridge_test.go:L349-L394 · TestRequestBridgePathTraversalRejected]`.
-  3. `http.MaxBytesHandler(mux, routing.MaxRequestBodyBytes)`: caps request bodies at 32 MiB and works with `httpapi.RequestBodyLimitTracker` to emit HTTP 413 `[E: aibridge/bridge.go:L131 · NewRequestBridge]`, `[E: aibridge/bridge_test.go:L472-L547 · TestRequestBridgeBodySizeLimit]`.
-- `newInterceptionProcessor` executes bridged endpoints in a strict sequence `[E: aibridge/bridge.go:L138-L299 · newInterceptionProcessor]`:
-  1. Rejects WebSocket upgrades with HTTP 501 (`headers.IsWebSocketUpgrade`) `[E: aibridge/bridge.go:L141-L146 · newInterceptionProcessor]`.
-  2. Infers client type (`client.GuessClient`) and session ID (`client.GuessSessionID`, which may read and restore `r.Body` for Claude Code) `[E: aibridge/bridge.go:L148-L152 · newInterceptionProcessor]`.
-  3. Parses Agent Firewall correlation headers fail-closed (`headers.ExtractAgentFirewallHeaders`), returning HTTP 400 on partial or invalid headers `[E: aibridge/bridge.go:L156-L162 · newInterceptionProcessor]`.
-  4. Calls `provider.CreateInterceptor(...)`, mapping `*http.MaxBytesError` to HTTP 413 `[E: aibridge/bridge.go:L164-L176 · newInterceptionProcessor]`.
-  5. Requires an authenticated `Actor` via `aibcontext.ActorFromContext`, returning HTTP 500 if absent `[E: aibridge/bridge.go:L178-L185 · newInterceptionProcessor]`.
-  6. Attaches OpenTelemetry trace attributes and structured `slog` context, starts `AsyncRecorder` (detached from request cancellation so recordings flush), and executes `interceptor.ProcessRequest` inside `cbs.Execute` `[E: aibridge/bridge.go:L187-L299 · newInterceptionProcessor]`.
-  7. Categorizes errors via `interceptionerror.Categorize` and records latency, inflight gauge, and outcome count metrics `[E: aibridge/bridge.go:L259-L298 · newInterceptionProcessor]`.
-- `RequestBridge.Shutdown(ctx)` drains admitted requests via `inflight.Shutdown(ctx)`, falls back to `inflight.Close()` on deadline expiration (canceling active request contexts without blocking), and always shuts down `mcpProxy` `[E: aibridge/bridge.go:L307-L332 · RequestBridge.Shutdown]`, `[E: aibridge/bridge_internal_test.go:L18-L87 · TestRequestBridgeShutdown_CancelsBlockedHandler]`.
+  2. `routing.RejectInvalidForwardPath`: rejects encoded traversal patterns (`%2e%2e`, `..%2F`, double-encoded `%252e%252e`) before routing `[E: aibridge/bridge.go:L130 · NewRequestBridge]`, `[E: aibridge/bridge_test.go:L353-L431 · TestPassthroughRejectsEncodedPathTraversal]`.
+  3. `http.MaxBytesHandler(mux, routing.MaxRequestBodyBytes)`: caps request bodies at 32 MiB so `newInterceptionProcessor` maps `*http.MaxBytesError` to HTTP 413 via `routing.WriteRequestBodyTooLarge` `[E: aibridge/bridge.go:L130 · NewRequestBridge]`, `[E: aibridge/bridge.go:L180-L182 · newInterceptionProcessor]`, `[E: aibridge/bridge_test.go:L504-L579 · TestRequestBodySizeLimit]`.
+- `newInterceptionProcessor` executes bridged endpoints in a strict sequence `[E: aibridge/bridge.go:L141-L303 · newInterceptionProcessor]`:
+  1. Infers client type (`aibclient.GuessClient`) and session ID (`aibclient.GuessSessionID`, which may read and restore `r.Body` for Claude Code) `[E: aibridge/bridge.go:L150-L151 · newInterceptionProcessor]`.
+  2. Rejects WebSocket upgrades with HTTP 501 (`aibheaders.IsWebSocketUpgrade`) `[E: aibridge/bridge.go:L153-L163 · newInterceptionProcessor]`.
+  3. Parses Agent Firewall correlation headers fail-closed (`headers.ExtractAgentFirewallHeaders`), returning HTTP 400 on partial or invalid headers `[E: aibridge/bridge.go:L170-L175 · newInterceptionProcessor]`.
+  4. Calls `provider.CreateInterceptor(...)`, mapping `*http.MaxBytesError` to HTTP 413 `[E: aibridge/bridge.go:L177-L192 · newInterceptionProcessor]`.
+  5. Requires an authenticated `Actor` via `aibcontext.ActorFromContext`, returning HTTP 500 if absent `[E: aibridge/bridge.go:L194-L201 · newInterceptionProcessor]`.
+  6. Attaches OpenTelemetry trace attributes and structured `slog` context, starts `AsyncRecorder` (detached from request cancellation so recordings flush), and executes `interceptor.ProcessRequest` inside `cbs.Execute` `[E: aibridge/bridge.go:L203-L302 · newInterceptionProcessor]`.
+  7. Categorizes errors via `interceptionerror.Categorize` and records latency, inflight gauge, and outcome count metrics `[E: aibridge/bridge.go:L278-L301 · newInterceptionProcessor]`.
+- `RequestBridge.Shutdown(ctx)` drains admitted requests via `inflight.Shutdown(ctx)`, falls back to `inflight.Close()` on deadline expiration (canceling active request contexts without blocking), and always shuts down `mcpProxy` `[E: aibridge/bridge.go:L314-L332 · RequestBridge.Shutdown]`, `[E: aibridge/bridge_internal_test.go:L28-L87 · TestRequestBridgeShutdownDoesNotWaitForCanceledHandler]`.
 
 ### 3. Circuit Breaker (`circuitbreaker/`)
 - `ProviderCircuitBreakers` maintains per-`endpoint:model` `sony/gobreaker/v2` state machines in a `sync.Map` `[E: aibridge/circuitbreaker/circuitbreaker.go:L37-L122 · ProviderCircuitBreakers]`.
@@ -51,7 +51,7 @@ Across all 85 files, the design emphasizes strict fail-closed request boundaries
 
 ### 5. Configuration, Context & Credentials (`config/`, `context/`, `credential/`)
 - `config.go` defines configuration structs and validation for Anthropic (`Anthropic`, plus embedded `AWSClaudePlatform` with `ClaudePlatformSigningService = "aws-external-anthropic"`), AWS Bedrock (`AWSBedrock` supporting `invoke-model` and `mantle` protocols, optional STS `RoleARN`/`ExternalID`, model resolution), OpenAI (`OpenAI`), Copilot (`Copilot`), and `CircuitBreaker` `[E: aibridge/config/config.go:L15-L227 · config]`.
-- `context.go` carries `Actor` (`ID`, `APIKeyID`, `Username`, `Email`) in `context.Context`; `Username` and `Email` are explicitly excluded from interception recordings and used only for optional upstream actor header forwarding `[E: aibridge/context/context.go:L11-L59 · Actor]`.
+- `context.go` carries `Actor` (`ID`, `APIKeyID`, `Username`, `Email`) in `context.Context`; `Email` is kept out of interception recordings and used only for optional upstream actor header forwarding (while non-empty `Username` is recorded in `InterceptionRecord.Metadata`) `[E: aibridge/context/context.go:L11-L59 · Actor]` `[E: aibridge/bridge.go:L229-L234 · newInterceptionProcessor]`.
 - `credential.go` models `Kind` (`centralized`, `byok`) and three `Credential` implementations (`BYOK`, `AWSSigV4`, `CentralizedPool`) whose `Hint()` values are constrained to `<= 15` characters for database storage (`"<failover key>"`, `"<aws chain>"`, or masked API keys) `[E: aibridge/credential/credential.go:L12-L138 · Credential]`.
 
 ### 6. Header Sanitization & Agent Firewall (`headers/`)
@@ -65,13 +65,13 @@ Across all 85 files, the design emphasizes strict fail-closed request boundaries
 ## Dependencies
 
 ### Internal `coder/coder` Packages
-- `aibridge/interceptor`, `aibridge/interceptionerror`, `aibridge/mcpproxy`, `aibridge/metrics`, `aibridge/provider`, `aibridge/provider/anthropic`, `aibridge/provider/bedrock`, `aibridge/provider/copilot`, `aibridge/provider/openai`, `aibridge/recorder`, `aibridge/routing` `[E: aibridge/api.go:L6-L15 · imports]`, `[E: aibridge/bridge.go:L16-L31 · imports]`
+- `aibridge/circuitbreaker`, `aibridge/client`, `aibridge/config`, `aibridge/context`, `aibridge/credential`, `aibridge/headers`, `aibridge/interceptionerror`, `aibridge/mcp`, `aibridge/metrics`, `aibridge/provider`, `aibridge/recorder`, `aibridge/routing`, `aibridge/tracing` `[E: aibridge/api.go:L6-L15 · imports]`, `[E: aibridge/bridge.go:L18-L31 · imports]`
 - `coderd/aibridge` (Agent Firewall header name constants) `[E: aibridge/headers/headers.go:L16 · imports]`
-- `coderd/httpapi` (`RequestBodyLimitTracker` in body-limit testing) `[E: aibridge/bridge_test.go:L28 · imports]`
-- `testutil` (context timeouts and channel helpers in tests) `[E: aibridge/bridge_test.go:L30 · imports]`, `[E: aibridge/inflight_internal_test.go:L15 · imports]`
+- `coderd/httpapi` (`RequestBodyLimitTracker` in body-limit testing) `[E: aibridge/bridge_test.go:L30 · imports]`
+- `testutil` (context timeouts and channel helpers in tests) `[E: aibridge/bridge_test.go:L31 · imports]`, `[E: aibridge/inflight_internal_test.go:L15 · imports]`
 
 ### External Go Modules
-- `github.com/sony/gobreaker/v2` (circuit breaker state machine) `[E: aibridge/circuitbreaker/circuitbreaker.go:L11 · imports]`
+- `github.com/sony/gobreaker/v2` (circuit breaker state machine) `[E: aibridge/circuitbreaker/circuitbreaker.go:L12 · imports]`
 - `github.com/google/uuid` (actor IDs and Agent Firewall UUID validation) `[E: aibridge/context/context.go:L6 · imports]`, `[E: aibridge/headers/headers.go:L11 · imports]`
 - `github.com/coder/quartz` (deterministic clock traps for concurrency tests) `[E: aibridge/inflight.go:L9 · imports]`
 - `cdr.dev/slog/v3` (structured logging) `[E: aibridge/bridge.go:L10 · imports]`
@@ -101,7 +101,7 @@ Across all 85 files, the design emphasizes strict fail-closed request boundaries
    `NewRequestBridge` registers routes using `p.RoutePrefix()`, but `newInterceptionProcessor` strips `fmt.Sprintf("/%s", p.Name())` when computing `endpoint`, creating fragile coupling if a provider's route prefix differs from `/<name>`.
 9. **[LOW / Concurrency] `CentralizedPool.currentKey` mutated without synchronization** `[E: aibridge/credential/credential.go:L78-L111 · CentralizedPool]`:
    `NextKey()` writes `c.currentKey` and `Hint()` reads it without a mutex or atomic; correctness depends on an undocumented invariant that each `CentralizedPool` instance is scoped to a single sequential request goroutine.
-10. **[LOW / Hygiene & Docs Drift] Duplicate header literals, raw un-normalized firewall UUID, and outdated `README.md`** `[E: aibridge/headers/headers.go:L92-L95,L156-L157,L175-L189 · ExtractAgentFirewallHeaders]`, `[E: aibridge/README.md:L3,L97,L101-L117 · README]`, `[E: aibridge/api.go:L19-L22 · ProviderType]`:
+10. **[LOW / Hygiene & Docs Drift] Duplicate header literals, raw un-normalized firewall UUID, and outdated `README.md`** `[E: aibridge/headers/headers.go:L92-L95,L156-L157,L175-L189 · ExtractAgentFirewallHeaders]`, `[E: aibridge/README.md:L3,L97,L101-L117 · README]`, `[E: aibridge/api.go:L19-L22 · ProviderAnthropic]`:
     - `headers.go` hardcodes `agentFirewallHeaders` string literals instead of reusing imported `agplaibridge.HeaderAgentFirewallSessionID` and `HeaderAgentFirewallSequenceNumber`, and returns `&rawSessionID` rather than the canonical `parsed.String()`.
     - `aibridge/README.md` omits the `bedrock` provider and Claude Platform for AWS mode, and documents narrow Copilot passthrough routes whereas `bridge_test.go:L312-L319` verifies catch-all Copilot passthrough.
     - **Security Scan Note (no raw secrets):** No production secrets appear in this shard. `aibridge/credential/credential_test.go:L63` contains the public AWS documentation example access key identifier (`AKIA...EXAMPLE`) strictly as a unit test fixture for SigV4 credential masking.

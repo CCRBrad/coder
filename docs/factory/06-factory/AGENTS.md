@@ -26,7 +26,7 @@ Coder (`github.com/coder/coder/v2`) is a self-hosted Cloud Development Environme
 - Every new tenant DB table requires `organization_id` and org-scoped RBAC/routes unless explicitly allowlisted under `docs/factory/03-architecture/adr/ADR-0006-multi-tenant-organization-scoping-and-exemptions.md`.
 - Every `database.Store` method must be wrapped in `coderd/database/dbauthz/dbauthz.go` with `ActorFromContext` enforcement.
 - **Human-Owned File:** Do **not** rewrite prose in `coderd/x/chatd/ARCHITECTURE.md`; leave concise `TODO` markers in affected sections.
-- **Historical Migrations:** Never edit `coderd/database/migrations/000001..000601`; add new paired `{num}_{slug}.{up,down}.sql` files compatible with single-transaction `pgTxnDriver`.
+- **Historical Migrations:** Never edit `coderd/database/migrations/000001..000638`; add new paired `{num}_{slug}.{up,down}.sql` files compatible with single-transaction `pgTxnDriver`.
 
 ## 4. Code & Testing Conventions (Canonical Exemplars)
 - **Go & Logging:** Uber Go Style Guide; log exclusively with `cdr.dev/slog/v3` (`coderd/httpmw/loggermw/logger.go`); map DB rows via `coderd/database/db2sdk/db2sdk.go`; return OAuth2 errors via `httpapi.WriteOAuth2Error` (`coderd/oauth2provider/pkce.go`).

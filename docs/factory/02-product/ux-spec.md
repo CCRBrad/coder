@@ -3,7 +3,7 @@ Title: Web UI Route Inventory, State Matrix, Design System, and Accessibility Sp
 
 ## 1. Screen and Route Inventory
 
-The React 19 Single-Page Application (`site/src/`) declares **588 route definitions** across React Router v7 (`7.18.2`) organized into nine primary route trees [E: 01-analysis/cross-cutting.md:L6 · Executive Summary]:
+The React 19 Single-Page Application (`site/src/`) declares **187 production `<Route` definitions** (`588` total `path` occurrences across `site/src/` in [cross-cutting.md](../01-analysis/cross-cutting.md)) across React Router v7 (`7.18.2`) organized into nine primary route trees [E: site/src/router.tsx:L573-L971 · router]:
 
 | Route Family | Representative Paths | Primary Page Modules (`site/src/pages/`) | Current UX / Security Gaps |
 |---|---|---|---|
@@ -19,12 +19,12 @@ The React 19 Single-Page Application (`site/src/`) declares **588 route definiti
 
 ## 2. Navigation Architecture
 
-- **Primary Shell:** Top application bar switching between **Workspaces**, **Templates**, **Agents** (`/agents`), **Users**, and **Deployment / AI Settings**, paired with organization context selectors (`useLinks` for single-org vs `/templates/:org/:name` multi-org routing) [E: site/src/pages/TemplatePage/TemplateRedirectController.tsx:L15-L26 · TemplateRedirectController].
-- **Internal Navigation Rule:** All intra-SPA links must use React Router `<Link to={...}>` rather than `<a href>` / external `<Link href>` to avoid full-document reloads (fixing `BuildParametersPopover` and `WorkspaceSharingIndicator`) [E: site/src/pages/WorkspacePage/WorkspaceActions/BuildParametersPopover.tsx:L124-L129 · BuildParametersPopoverContent] and preserve `location.hash` across org redirects.
+- **Primary Shell:** Top application bar (`NavbarView` and `NavItems`) switching between **Workspaces**, **Templates**, and **Agents** (`/agents`), plus **Admin Settings** (`AdminSettingsDropdown`: `Deployment` including `/deployment/users`, `Organizations`, `AI`, `Audit logs`, `Connection logs`, `AI sessions`, `Healthcheck`) [E: site/src/modules/dashboard/Navbar/NavbarView.tsx:L39-L194 · NavbarView] [E: site/src/modules/dashboard/Navbar/AdminSettings.tsx:L29-L72 · AdminSettingsItems], paired with multi-organization route normalization (`/templates/:template` -> `/templates/:org/:template`) [E: site/src/pages/TemplatePage/TemplateRedirectController.tsx:L15-L26 · TemplateRedirectController].
+- **Internal Navigation Rule:** All intra-SPA links must use React Router `<Link to={...}>` rather than `<a href>` / external `<Link href>` to avoid full-document reloads (fixing `BuildParametersPopover` and `WorkspaceSharingIndicator`) [E: site/src/pages/WorkspacePage/WorkspaceActions/BuildParametersPopover.tsx:L115-L132 · BuildParametersPopoverContent] and preserve `location.hash` across org redirects.
 
-## 3. Mandatory Per-Screen State Matrix (`FE5`)
+## 3. Mandatory Per-Screen State Matrix (`FE5` + RBAC)
 
-Every data-driven route and sidebar panel must deterministically render all five UI states without infinite spinners or clobbered form inputs [E: .claude/docs/FRONTEND_PATTERNS.md:L145-L170 · FE5]:
+Every data-driven route and sidebar panel must deterministically render all four `FE5` UI states (`Loading`, `Error`, `Empty`, `Refetch`) [E: .claude/docs/FRONTEND_PATTERNS.md:L156-L175 · FE5: Handle every UI state] plus explicit RBAC permission gating without infinite spinners or clobbered form inputs:
 
 | UI State | Required Behavior | Anti-Patterns Prohibited (Found in A3) |
 |---|---|---|
@@ -37,7 +37,7 @@ Every data-driven route and sidebar panel must deterministically render all five
 ## 4. Design System, Tokens, and React Compiler Rules
 
 - **Styling & Primitives:** Built exclusively on shared Radix UI (`1.6.7`) + shadcn primitives in `site/src/components/` styled with Tailwind CSS `4.3.3` semantic tokens (`bg-surface-*`, `text-content-primary`, `text-content-secondary`, `border-border`). Legacy MUI/Emotion packages are permanently removed (`CLM-060`) and raw `dark:` utility overrides are forbidden [E: site/AGENTS.md:L41-L47 · Components and styling].
-- **React Compiler Zones (`CLM-065`):** `site/src/pages/AgentsPage/` and `site/src/modules/aiModels/` compile with `babel-plugin-react-compiler@1.0.0` [E: site/vite.config.mts:L21-L26 · reactCompilerInclude]. Components inside those trees must omit manual `useMemo`/`useCallback` (except `memo()` on mapped list items) and keep stable JSX keys so editors like Lexical never remount on unrelated state toggles (`BUG-016`).
+- **React Compiler Zones (`CLM-065`):** `site/src/modules/aiModels/`, `site/src/pages/AgentsPage/`, `site/src/pages/AIBridgePage/`, and `site/src/pages/TemplateBuilder/` compile with `babel-plugin-react-compiler@1.0.0` [E: site/vite.config.mts:L17-L29 · compilerPreset]. Components inside those four trees must omit manual `useMemo`/`useCallback` (except `memo()` on mapped list items) and keep stable JSX keys so editors like Lexical never remount on unrelated state toggles (`BUG-016`).
 
 ## 5. Accessibility Requirements (WCAG 2.2 AA & `FE6`)
 

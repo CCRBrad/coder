@@ -4,8 +4,8 @@ Title: Standardized Completion Report Schema and Evidence Bundle | Pack version:
 ## 1. Handoff Rules
 
 Every executing agent completing (or escalating) task `T-####` must:
-1. Replace the placeholder inside `## Completion report` at the bottom of `docs/factory/05-plan/tasks/T-####.md` (and include the same summary in the PR body, adhering to `.claude/docs/PR_STYLE_GUIDE.md` when opening external PRs).
-2. Update `status` for `T-####` in `docs/factory/05-plan/backlog.yaml` (`in_review` on clean completion awaiting independent verifier; `blocked` on escalation; `done` only after independent verifier sign-off).
+1. Populate `## Completion report` at the bottom of its own `docs/factory/05-plan/tasks/T-####.md` (explicitly authorized alongside `Owns` by `04-engineering/constitution.md` Law 1, and included in the PR body adhering to `.claude/docs/PR_STYLE_GUIDE.md` when opening external PRs).
+2. Leave `docs/factory/05-plan/backlog.yaml` untouched inside the worker worktree so parallel sprint lanes never conflict; the **sprint orchestrator** updates `status` for `T-####` in `backlog.yaml` (`in_review` on worker handoff, `blocked` on escalation, `done` after independent verifier sign-off).
 3. Append any out-of-scope bugs or follow-ups to `docs/factory/05-plan/inbox.md` rather than touching unowned files.
 
 ## 2. Mandatory Completion Report Template

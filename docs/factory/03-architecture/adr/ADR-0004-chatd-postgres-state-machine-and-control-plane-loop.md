@@ -5,7 +5,7 @@ Title: ADR-0004 Control-Plane chatd Loop and PostgreSQL State Machine | Pack ver
 Accepted (retroactive) | **Door Type:** One-way door (replaces retired Coder Tasks `FEAT-030`)
 
 ## Context and Problem Statement
-Legacy Coder Tasks ran AI CLI harnesses inside developer workspaces, requiring LLM API keys inside workspace environments and coupling agent survival to workspace uptime. Coder needed an enterprise-governed AI coding architecture where workspaces hold zero LLM credentials and multi-replica `coderd` clusters recover in-flight turns seamlessly across restarts [E: docs/ai-coder/agents/architecture.md:L11-L59 · Architecture at a glance].
+Legacy Coder Tasks ran AI CLI harnesses inside developer workspaces, requiring LLM API keys inside workspace environments and coupling agent survival to workspace uptime. Coder needed an enterprise-governed AI coding architecture where workspaces hold zero LLM credentials [E: docs/ai-coder/agents/architecture.md:L202-L225 · What runs where] and multi-replica `coderd` clusters recover in-flight turns seamlessly across restarts [E: coderd/x/chatd/ARCHITECTURE.md:L861-L872 · Acquisition loop].
 
 ## Decision Drivers
 - Keep LLM API keys, MCP server secrets, and lifecycle hooks strictly inside the `coderd` control plane (`CLM-056`).
