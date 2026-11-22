@@ -1,0 +1,41 @@
+// Title: dRPC Security and Ownership Invariants Contract | Pack version: 1 | Generated: 2026-11-22T02:38:45-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Final | Related: ../architecture-target.md, ../../05-plan/tasks/T-0005.md, ../../05-plan/tasks/T-0013.md
+// Contract Status: Wire messages are AS-IS (matching coderd/aibridged/proto/aibridged.proto and agent/proto/agent.proto);
+// server validation semantics annotated below are PROPOSED invariants enforced by T-0005 and T-0013.
+
+syntax = "proto3";
+package coder.factory.contracts.v1;
+
+option go_package = "github.com/coder/coder/v2/docs/factory/contracts;contractspb";
+
+// AS-IS wire fields from coderd/aibridged/proto/aibridged.proto (Authorizer.IsAuthorized).
+// PROPOSED Server Invariant (SEC-004, T-0005):
+// 1. Over network-reachable /api/v2/ai-gateway/serve, `key` MUST be non-empty and
+//    validated via apikey.ValidateHash; `key_id` alone MUST be rejected with UNAUTHENTICATED.
+// 2. `key_id`-only delegated lookup is permitted ONLY on trusted in-memory transport.
+// 3. Server MUST enforce key.Scope, key.LifetimeSeconds idle expiry, and active user status.
+message IsAuthorizedRequest {
+  string key = 1;
+  string key_id = 2;
+  string session_key = 3;
+}
+
+message IsAuthorizedResponse {
+  bool authorized = 1;
+  string user_id = 2;
+  string username = 3;
+  repeated string organization_ids = 4;
+}
+
+// AS-IS wire fields from agent/proto/agent.proto (ScriptsAPI, SubAgentAPI, BoundaryLogsAPI).
+// PROPOSED Server Invariants (SEC-009, BUG-008, T-0013):
+// 1. ScriptCompleted MUST verify `script_id` belongs to the calling WorkspaceAgent's build.
+// 2. DeleteSubAgent MUST verify `sub_agent.parent_id == caller_agent.id` (not merely same OwnerID).
+// 3. ReportBoundaryLogs MUST verify existing `boundary_sessions.agent_id == caller_agent.id`
+//    and bound per-connection ensuredSessions cache size (<= 1024 entries).
+// 4. Nil elements in repeated proto slices (Logs, Updates, Apps, Datapoints, Volumes) MUST
+//    be rejected with INVALID_ARGUMENT rather than dereferenced.
+message AgentOwnershipContractSummary {
+  string caller_agent_id = 1;
+  string workspace_id = 2;
+  string target_resource_id = 3;
+}

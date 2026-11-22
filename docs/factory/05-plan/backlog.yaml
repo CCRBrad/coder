@@ -1,0 +1,729 @@
+# Title: Coder Factory Execution Backlog | Pack version: 1 | Generated: 2026-11-22T03:33:00-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Final
+meta:
+  pack_version: 1
+  generated_at: "2026-11-22T03:33:00-05:00"
+  source:
+    repo: "https://github.com/coder/coder.git"
+    commit: "9839406ff7c97859434761d2a356d7b07183502d"
+  parallel_agents: 4
+
+phases:
+  - { id: PH-0, title: "Stabilize & Harness", goal: "Adopt root AGENTS.md constitution, eliminate all Critical P0 security/crash defects, repair vacuous/flaky tests, establish Go/DB/Vitest characterization suites, and ratify tenancy/migration contracts.", exit_criteria: ["SP-01..SP-03 complete and verified", "0 Critical SEC/BUG findings open", "Characterization suites (T-0006, T-0008, T-0010) passing", "cmd/coder production dependency graph free of Go testing package"], human_gate: "Confirm Q-001 (PRODUCT_GOALS) and Q-002 (ADR-0006 tenancy allowlist + ADR-0007 forward migration 000602) at T-0009 (A1)." }
+  - { id: PH-1, title: "Multi-Tenant Authorization, Agent Boundary & Data Integrity", goal: "Complete dbauthz/regosql actor enforcement, workspace agent and wsproxy caller-ID checks, hook/plan-mode fail-closed guards, autobuild InTx retry purity, batched audit queries, and corrective migration 000602.", exit_criteria: ["SP-04..SP-05 complete and verified", "18/18 dbauthz *Authorized* methods enforce ActorFromContext", "Migration 000602 up and down pass inside pgTxnDriver", "Audit page queries <= 8 SQL calls per 100 rows"], human_gate: "Review migration 000602_security_hardening_guards.{up,down}.sql (T-0018) before advancing to PH-2." }
+  - { id: PH-2, title: "chatd, AI Gateway & Runtime Reliability", goal: "Eliminate chatd/AI Gateway/SMTP races and deadlocks, debounce 9s chat heartbeats, bound AI spend periods and zstd bodies, stream CSV exports, fix shutdown/port-range hangs, and standardize OAuth2 DCR errors.", exit_criteria: ["SP-06..SP-07 complete and verified under -race", "Offline NFR-012 AI agent eval suite passes 100% security and >= 98% turn scenarios", "Streaming spend CSV export stays < 32 MiB heap delta"], human_gate: "Route coderd/x/chatd/ARCHITECTURE.md prose updates to human chatd maintainer (Q-003)." }
+  - { id: PH-3, title: "Frontend Security, Accessibility & FE1-FE10 Compliance", goal: "Enforce SafeExternalLink HTTP(S) allowlists, redirect/embed origin validation, and cross-browser secret masking, fix AgentsPage/UsersPage/Templates/Workspaces defects, org-scope query keys, stop 1s idle polls, and satisfy WCAG 2.2 AA.", exit_criteria: ["SP-08..SP-09 complete and verified", "pnpm --dir site run lint and pnpm --dir site test exit 0", "0 blocking or should-fix findings in frontend-deep-review"], human_gate: "Approve Pixel visual regression snapshots on modified Storybook stories." }
+  - { id: PH-4, title: "CLI Hardening, OpenAPI Codegen & Documentation Alignment", goal: "Harden CLI template privacy, scoped push, mutable start parameters, 0600 MCP files, RDS redaction, and GPG cleanup; synchronize OpenAPI/TypeScript codegen; and resolve all published documentation contradictions.", exit_criteria: ["SP-10 complete and verified", "make gen produces 0 uncommitted diffs", "pnpm run lint-docs and make gen/docs-manifest exit 0"], human_gate: "Confirm Q-005 v2.37 deprecation copy and sign off release candidate." }
+
+epics:
+  - { id: EP-01, title: "Harness, Critical Security & Crash Containment", phase: PH-0, goal: "Eliminate all P0 credential leaks, gateway impersonation, Rego/SQL bypasses, and HTTP handler panics.", success_measure: "0 Critical SEC or BUG findings open; cmd/coder free of testing import.", stories: [US-001, US-002, US-003, US-004, US-005, US-006] }
+  - { id: EP-02, title: "Oracle Integrity, Characterization Suites & Tenancy Contracts", phase: PH-0, goal: "Repair vacuous/goroutine-unsafe tests, build Go/DB/Vitest characterization suites, and codify ADR-0006/ADR-0007.", success_measure: "All repaired tests fail on fault injection; TestSchemaTenancyScoping active.", stories: [US-001, US-005] }
+  - { id: EP-03, title: "RBAC, dbauthz, Agent dRPC & Identity Hardening", phase: PH-1, goal: "Enforce complete actor/ownership/origin checks across dbauthz, gitsync, agentapi, chatd hooks/plan, and cloud identity.", success_measure: "18/18 NoActorErrorTest methods enforced; 0 cross-agent/cross-org bypasses.", stories: [US-005, US-007, US-008, US-009] }
+  - { id: EP-04, title: "Enterprise Proxy Isolation, Lifecycle InTx & Migration 000602", phase: PH-1, goal: "Authenticate /entitlements, isolate wsproxy, make autobuild retry-pure, batch audit queries, and ship migration 000602.", success_measure: "/entitlements 401s unauthed; migration 000602 up/down green; <= 8 SQL queries per 100 audit rows.", stories: [US-010, US-011] }
+  - { id: EP-05, title: "chatd, AI Gateway, Shutdown & OAuth2 Reliability", phase: PH-2, goal: "Remove races/deadlocks/loops across chatd, AI Gateway, CLI, and agent, debounce heartbeats, stream CSVs, and unify DCR errors.", success_measure: "go test -race green across all PH-2 packages; NFR-012 eval pass bar met.", stories: [US-012, US-013] }
+  - { id: EP-06, title: "Frontend XSS, Redirect, Embed & Secret-State Hardening", phase: PH-3, goal: "Block non-HTTP(S) URIs, open redirects, untrusted iframe origins, Mermaid/favicon leaks, and cleartext secret exposures.", success_measure: "100% of audited URI/redirect/embed sinks reject malicious inputs in Vitest.", stories: [US-014] }
+  - { id: EP-07, title: "Frontend Workflows, Accessibility (WCAG 2.2 AA) & FE1-FE10", phase: PH-3, goal: "Fix AgentsPage/UsersPage/Templates/Workspaces functional bugs, org-scope query keys, stop 1s idle polls, and pass WCAG 2.2 AA.", success_measure: "0 cross-org cache collisions, 0 idle 1s polls, and 0 lint/type/compiler errors.", stories: [US-015, US-016] }
+  - { id: EP-08, title: "CLI Security, OpenAPI/TS Codegen & Documentation Alignment", phase: PH-4, goal: "Harden CLI/RDS/GPG handling, synchronize OpenAPI/TypeScript schemas via make gen, and align published docs with code.", success_measure: "make gen diff empty; pnpm run lint-docs exits 0; MCP key files written 0600.", stories: [US-017, US-018] }
+
+stories:
+  - { id: US-001, title: "Trustworthy root AGENTS.md constitution and non-vacuous characterization suites", epic: EP-02, traces_to: [NFR-002, NFR-009, NFR-011, NFR-012] }
+  - { id: US-002, title: "Host-matched and owner-isolated Git OAuth tokens in Coder Agents", epic: EP-01, traces_to: [FR-001, NFR-004] }
+  - { id: US-003, title: "SafeEnviron canary stripping and isolated externalauth HTTP client transports", epic: EP-01, traces_to: [FR-002, FR-003, NFR-004] }
+  - { id: US-004, title: "Transport-bound AI Gateway delegated auth and testing-free production binaries", epic: EP-01, traces_to: [FR-004, NFR-004, NFR-009] }
+  - { id: US-005, title: "Complete dbauthz actor enforcement, safe regosql compilation, and tenancy contracts", epic: EP-03, traces_to: [FR-005, FR-006, FR-008, FR-016, NFR-004] }
+  - { id: US-006, title: "Panic-free HTTP handlers and single-response cachecompress fallback", epic: EP-01, traces_to: [FR-007, NFR-002] }
+  - { id: US-007, title: "Strict workspace and parent-agent ownership across gitsync and agentapi dRPC", epic: EP-03, traces_to: [FR-009, FR-010, NFR-002, NFR-004] }
+  - { id: US-008, title: "Fail-closed chatd tool overrides, lifecycle hooks, plan-mode symlinks, and redaction", epic: EP-03, traces_to: [FR-011, NFR-004, NFR-005, NFR-012] }
+  - { id: US-009, title: "Safe cloud identity PEM validation, accurate APIKey client IPs, and bounded OIDC discovery", epic: EP-03, traces_to: [FR-012, NFR-002, NFR-008] }
+  - { id: US-010, title: "Authenticated /entitlements, replica-bound wsproxy deregistration, and audited AI model prices", epic: EP-04, traces_to: [FR-013, NFR-004, NFR-008] }
+  - { id: US-011, title: "Retry-pure autobuild InTx closures, batched audit queries, and corrective migration 000602", epic: EP-04, traces_to: [FR-014, FR-015, NFR-001, NFR-010] }
+  - { id: US-012, title: "Deadlock-free chatd/agent shutdown, 60s debounced heartbeats, and safe port-range parsing", epic: EP-05, traces_to: [FR-017, FR-018, FR-020, NFR-001, NFR-002, NFR-012] }
+  - { id: US-013, title: "Accurate AI Gateway period spend, zstd support, 30m firewall telemetry, streaming CSVs, and RFC OAuth2 errors", epic: EP-05, traces_to: [FR-019, FR-021, NFR-001, NFR-003, NFR-008] }
+  - { id: US-014, title: "SafeExternalLink XSS protection, origin-verified AgentEmbedPage, and cross-browser secret masking", epic: EP-06, traces_to: [FR-022, FR-023, NFR-004, NFR-005] }
+  - { id: US-015, title: "Bounded ACP transcripts, preserved Lexical drafts, accurate OIDC role locks, and negated custom role permissions", epic: EP-07, traces_to: [FR-024, FR-025, NFR-006] }
+  - { id: US-016, title: "Reliable schedule/batch-delete dialogs, missing-variable rebuilds, org-scoped query keys, and WCAG 2.2 AA controls", epic: EP-07, traces_to: [FR-026, FR-027, NFR-001, NFR-006] }
+  - { id: US-017, title: "Hardened CLI flags/permissions, redacted RDS errors, GPG cleanup, and synchronized OpenAPI/TS schemas", epic: EP-08, traces_to: [FR-028, FR-029, NFR-004, NFR-009] }
+  - { id: US-018, title: "Contradiction-free published documentation and clean Vale/manifest checks", epic: EP-08, traces_to: [FR-030, NFR-009] }
+
+sprints:
+  - id: SP-01
+    phase: PH-0
+    goal: "Adopt root AGENTS.md constitution and land Critical P0 security fixes & Go/RBAC exemplars."
+    lanes: { A: [T-0001], B: [T-0002], C: [T-0003], D: [T-0004] }
+    exit_gate: ["CI / targeted -race tests green", "independent verifier approved", "A2 exemplar sign-off on T-0002 and T-0004"]
+  - id: SP-02
+    phase: PH-0
+    goal: "Close AI Gateway P0 bypass, establish Go and Frontend (FE1 exemplar) characterization suites, and clear A1 tenancy/migration gate."
+    lanes: { A: [T-0005], B: [T-0006], C: [T-0008], D: [T-0009] }
+    exit_gate: ["cmd/coder free of testing import", "independent verifier approved", "A1 human/ASM sign-off on T-0009 (Q-001, Q-002) and A2 sign-off on T-0008"]
+  - id: SP-03
+    phase: PH-0
+    goal: "Eliminate HTTP handler nil panics/double writes and complete dbauthz/dbpurge characterization suites (PH-0 exit)."
+    lanes: { A: [T-0007], B: [T-0010] }
+    exit_gate: ["All PH-0 tasks done", "characterization suites T-0006, T-0008, T-0010 green", "independent phase-gate verifier approved"]
+  - id: SP-04
+    phase: PH-1
+    goal: "Enforce complete dbauthz/regosql actor checks, gitsync/db2sdk isolation, agentapi ownership, and fail-closed chatd hooks/plan mode."
+    lanes: { A: [T-0011], B: [T-0012], C: [T-0013], D: [T-0014] }
+    exit_gate: ["18/18 NoActorErrorTest green", "go test -race green across rbac, dbauthz, gitsync, agentapi, chatd", "independent verifier approved"]
+  - id: SP-05
+    phase: PH-1
+    goal: "Harden cloud identity/APIKey, Enterprise /entitlements & wsproxy, migration 000602 + SQLC fixes, and autobuild/audit batching (PH-1 exit)."
+    lanes: { A: [T-0015], B: [T-0016], C: [T-0018], D: [T-0017] }
+    exit_gate: ["Migration 000602 up/down pgTxnDriver green", "make gen diff clean", "audit page <= 8 SQL queries", "independent phase-gate verifier approved"]
+  - id: SP-06
+    phase: PH-2
+    goal: "Eliminate chatd deadlocks/races, bound AI Gateway spend/CSV/zstd, fix shutdown/port-range hangs, and standardize OAuth2 DCR errors."
+    lanes: { A: [T-0019], B: [T-0021], C: [T-0022], D: [T-0024] }
+    exit_gate: ["go test -race green across chatd, aibridge, boundaryusage, cli, agent, oauth2provider", "independent verifier approved"]
+  - id: SP-07
+    phase: PH-2
+    goal: "Debounce 9s chatd workspace heartbeats, cap ACP waits, and fix CachedBridgePool/SMTP leaks and races (PH-2 exit)."
+    lanes: { A: [T-0020], B: [T-0023] }
+    exit_gate: ["Offline NFR-012 AI eval suite >= 98% / 100% security", "independent phase-gate verifier approved", "Q-003 routed to human chatd maintainer"]
+  - id: SP-08
+    phase: PH-3
+    goal: "Ship SafeExternalLink/redirect/embed/secret security gate and fix AgentsPage, UsersPage, NotificationsPage, and custom role bugs."
+    lanes: { A: [T-0026], B: [T-0027] }
+    exit_gate: ["pnpm --dir site run lint (including lint:compiler) exit 0", "Vitest security and AgentsPage/UsersPage suites green", "independent verifier approved"]
+  - id: SP-09
+    phase: PH-3
+    goal: "Remediate Templates and Workspaces schedule, editor, batch-delete, query-key, polling, and WCAG 2.2 AA defects (PH-3 exit)."
+    lanes: { A: [T-0028] }
+    exit_gate: ["pnpm --dir site run lint && pnpm --dir site test exit 0", "frontend-deep-review 0 blocking/should-fix findings", "independent phase-gate verifier approved"]
+  - id: SP-10
+    phase: PH-4
+    goal: "Harden CLI/RDS/GPG credential handling, synchronize OpenAPI/TypeScript codegen via make gen, and align published documentation (PH-4 exit)."
+    lanes: { A: [T-0025], B: [T-0029], C: [T-0030] }
+    exit_gate: ["make gen produces 0 uncommitted diffs", "pnpm run lint-docs && make gen/docs-manifest exit 0", "slim CLI build clean", "final pack release gate approved"]
+
+tasks:
+  - id: T-0001
+    title: "Adopt factory constitution and verified command matrix in root AGENTS.md"
+    spec: 05-plan/tasks/T-0001.md
+    epic: EP-01
+    story: US-001
+    phase: PH-0
+    sprint: SP-01
+    lane: A
+    type: infra
+    priority: P0
+    size: XS
+    risk: Low
+    autonomy: A2
+    depends_on: []
+    owns: ["AGENTS.md"]
+    hot_files: ["AGENTS.md"]
+    traces_to: [NFR-009, NFR-011, RISK-010]
+    exemplar: false
+    follows: []
+    verify: ["./scripts/check_architecture.sh", "go build -tags slim -o /tmp/coder-t0001 ./cmd/coder && rm -f /tmp/coder-t0001", "test $(wc -l < AGENTS.md) -le 150"]
+    status: todo
+  - id: T-0002
+    title: "Isolate chat Git OAuth token lookup by origin host and chat owner"
+    spec: 05-plan/tasks/T-0002.md
+    epic: EP-01
+    story: US-002
+    phase: PH-0
+    sprint: SP-01
+    lane: B
+    type: security
+    priority: P0
+    size: S
+    risk: High
+    autonomy: A2
+    depends_on: []
+    owns: ["coderd/exp_chats.go", "coderd/exp_chats_test.go"]
+    hot_files: ["coderd/exp_chats.go", "coderd/exp_chats_test.go"]
+    traces_to: [FR-001, NFR-004, SEC-001, DRF-004, ADR-0004, RISK-001]
+    exemplar: true
+    follows: []
+    verify: ["go test -race -count=1 -run \"TestResolveChatGitAccessToken|TestGetChatDiffContents\" ./coderd", "go vet ./coderd"]
+    status: todo
+  - id: T-0003
+    title: "Fix Terraform SafeEnviron canary split and isolate externalauth HTTP transport"
+    spec: 05-plan/tasks/T-0003.md
+    epic: EP-01
+    story: US-003
+    phase: PH-0
+    sprint: SP-01
+    lane: C
+    type: security
+    priority: P0
+    size: S
+    risk: Medium
+    autonomy: A2
+    depends_on: []
+    owns: ["provisioner/terraform/safeenv.go", "provisioner/terraform/safeenv_test.go", "coderd/externalauth/externalauth.go", "coderd/externalauth/externalauth_test.go"]
+    hot_files: []
+    traces_to: [FR-002, FR-003, NFR-004, SEC-002, SEC-003, DEAD-001, PPR-024, RISK-001]
+    exemplar: false
+    follows: []
+    verify: ["go test -race -count=1 ./provisioner/terraform/... ./coderd/externalauth/...", "go vet ./provisioner/terraform/... ./coderd/externalauth/..."]
+    status: todo
+  - id: T-0004
+    title: "Harden subjectCryptoKeyReader, OPA cancel-error handling, and regosql AST safety"
+    spec: 05-plan/tasks/T-0004.md
+    epic: EP-01
+    story: US-005
+    phase: PH-0
+    sprint: SP-01
+    lane: D
+    type: security
+    priority: P0
+    size: S
+    risk: Medium
+    autonomy: A2
+    depends_on: []
+    owns: ["coderd/rbac/error.go", "coderd/rbac/error_test.go", "coderd/rbac/regosql/compile.go", "coderd/rbac/regosql/compile_test.go", "coderd/rbac/regosql/sqltypes/string.go", "coderd/rbac/regosql/sqltypes/uuid.go", "coderd/rbac/regosql/sqltypes/member_test.go", "coderd/database/dbauthz/dbauthz.go", "coderd/database/dbauthz/dbauthz_test.go"]
+    hot_files: ["coderd/database/dbauthz/dbauthz.go", "coderd/database/dbauthz/dbauthz_test.go"]
+    traces_to: [FR-005, FR-006, NFR-004, SEC-005, SEC-006, DRF-003, DEAD-006, ADR-0002]
+    exemplar: true
+    follows: []
+    verify: ["go test -race -count=1 ./coderd/rbac/...", "go test -race -count=1 -run \"TestAsKeyReader\" ./coderd/database/dbauthz"]
+    status: todo
+  - id: T-0005
+    title: "Bind AI Gateway delegated KeyId auth to in-memory transport and strip production testing import"
+    spec: 05-plan/tasks/T-0005.md
+    epic: EP-01
+    story: US-004
+    phase: PH-0
+    sprint: SP-02
+    lane: A
+    type: security
+    priority: P0
+    size: M
+    risk: High
+    autonomy: A2
+    depends_on: [T-0001]
+    owns: ["coderd/aibridged/http.go", "coderd/aibridged/testhooks.go", "coderd/aibridged/export_test.go", "coderd/aibridged/aibridged_test.go", "coderd/aibridgedserver/aibridgedserver.go", "coderd/aibridgedserver/aibridgedserver_test.go"]
+    hot_files: []
+    traces_to: [FR-004, NFR-004, NFR-009, SEC-004, BUG-005, DRF-017, ADR-0005, RISK-002]
+    exemplar: false
+    follows: []
+    verify: ["go test -race -count=1 ./coderd/aibridged/... ./coderd/aibridgedserver/...", "sh -c '! go list -deps ./cmd/coder | grep -qx testing'"]
+    status: todo
+  - id: T-0006
+    title: "Repair vacuous and goroutine-unsafe Go tests and pin backend characterization suites"
+    spec: 05-plan/tasks/T-0006.md
+    epic: EP-02
+    story: US-001
+    phase: PH-0
+    sprint: SP-02
+    lane: B
+    type: test
+    priority: P0
+    size: M
+    risk: Low
+    autonomy: A3
+    depends_on: [T-0001]
+    owns: ["coderd/apikey_test.go", "coderd/agentmetrics/labels_test.go", "coderd/agentapi/resources_monitoring_test.go", "coderd/x/chatd/chatd_test.go", "coderd/x/chatd/chatd_internal_test.go", "coderd/x/chatd/chatstate/concurrency_test.go"]
+    hot_files: ["coderd/x/chatd/chatd_test.go"]
+    traces_to: [NFR-002, NFR-012, DEBT-001, DEBT-002, DRF-028]
+    exemplar: false
+    follows: []
+    verify: ["go test -race -count=1 ./coderd/agentmetrics/... ./coderd/x/chatd/chatstate/...", "go test -race -count=1 -run \"TestMemoryResourceMonitor|TestVolumeResourceMonitor\" ./coderd/agentapi", "go test -count=1 -run \"TestAPIKey_OK\" ./coderd && go test -count=1 -run \"TestProposeChatTitle_DebugRun|TestResolveFallbackModelConfigID\" ./coderd/x/chatd"]
+    status: todo
+  - id: T-0007
+    title: "Eliminate nil-slice panics, missing fallback returns, and in-transaction HTTP double writes"
+    spec: 05-plan/tasks/T-0007.md
+    epic: EP-01
+    story: US-006
+    phase: PH-0
+    sprint: SP-03
+    lane: A
+    type: bug
+    priority: P0
+    size: S
+    risk: Medium
+    autonomy: A3
+    depends_on: [T-0002, T-0006]
+    owns: ["coderd/templateversions.go", "coderd/templateversions_test.go", "coderd/cachecompress/compress.go", "coderd/cachecompress/compress_internal_test.go", "coderd/insights.go", "coderd/insights_test.go", "coderd/workspaces.go", "coderd/wsbuildorchestrator/wsbuildorchestrator.go", "coderd/wsbuildorchestrator/wsbuildorchestrator_internal_test.go"]
+    hot_files: []
+    traces_to: [FR-007, NFR-002, BUG-001, BUG-002, BUG-006, DRF-026]
+    exemplar: false
+    follows: [T-0002]
+    verify: ["go test -race -count=1 ./coderd/cachecompress/... ./coderd/wsbuildorchestrator/...", "go test -count=1 -run \"TestTemplateVersion|TestInsights\" ./coderd"]
+    status: todo
+  - id: T-0008
+    title: "Repair broken frontend tests and establish FE1 Vitest characterization exemplar suites"
+    spec: 05-plan/tasks/T-0008.md
+    epic: EP-02
+    story: US-001
+    phase: PH-0
+    sprint: SP-02
+    lane: C
+    type: test
+    priority: P0
+    size: M
+    risk: Low
+    autonomy: A2
+    depends_on: [T-0001]
+    owns: ["site/src/pages/TemplatePage/TemplateFilesPage/TemplateFilesPage.test.tsx", "site/src/pages/WorkspaceBuildPage/WorkspaceBuildPage.test.tsx", "site/src/pages/UserSettingsPage/SecretsPage/SecretsPageView.test.tsx", "site/src/pages/UserSettingsPage/SecretsPage/SecretsPageView.stories.tsx", "site/src/pages/WorkspacesPage/WorkspacesPage.test.tsx", "site/src/pages/WorkspacesPage/WorkspacesPageView.stories.tsx"]
+    hot_files: []
+    traces_to: [NFR-006, NFR-007, DEBT-003, DRF-027, ADR-0008]
+    exemplar: true
+    follows: []
+    verify: ["pnpm --dir site test TemplateFilesPage WorkspaceBuildPage SecretsPageView WorkspacesPage", "pnpm --dir site run lint:check && pnpm --dir site run lint:oxlint && pnpm --dir site run lint:types"]
+    status: todo
+  - id: T-0009
+    title: "Codify multi-tenant table allowlist test and non-widening SQL migration contract"
+    spec: 05-plan/tasks/T-0009.md
+    epic: EP-02
+    story: US-005
+    phase: PH-0
+    sprint: SP-02
+    lane: D
+    type: contract
+    priority: P0
+    size: S
+    risk: Low
+    autonomy: A1
+    depends_on: [T-0001]
+    owns: ["AGENTS.md", "coderd/database/tenancy_scoping_test.go", ".claude/docs/DATABASE.md"]
+    hot_files: ["AGENTS.md"]
+    traces_to: [FR-016, NFR-010, CLM-012, DRF-001, DEBT-004, ADR-0006, ADR-0007]
+    exemplar: false
+    follows: []
+    verify: ["go test -race -count=1 -run \"TestSchemaTenancyScoping\" ./coderd/database", "test $(wc -l < AGENTS.md) -le 150"]
+    status: todo
+  - id: T-0010
+    title: "Add NoActorErrorTest characterization across dbauthz SQL-filtered methods and dbpurge RBAC"
+    spec: 05-plan/tasks/T-0010.md
+    epic: EP-02
+    story: US-001
+    phase: PH-0
+    sprint: SP-03
+    lane: B
+    type: test
+    priority: P1
+    size: S
+    risk: Low
+    autonomy: A3
+    depends_on: [T-0004, T-0009]
+    owns: ["coderd/database/dbauthz/setup_test.go", "coderd/database/dbauthz/dbauthz_test.go", "coderd/database/querier_test.go", "coderd/database/dbpurge/dbpurge_internal_test.go"]
+    hot_files: ["coderd/database/dbauthz/dbauthz_test.go"]
+    traces_to: [NFR-004, NFR-010, CLM-013, CLM-067, RISK-003]
+    exemplar: false
+    follows: []
+    verify: ["go test -count=1 ./coderd/database/dbpurge/...", "go test -count=1 -run \"TestMethodTestSuite\" ./coderd/database/dbauthz", "sh -c '! grep -n \"time.Sleep\" coderd/database/querier_test.go'"]
+    status: todo
+  - id: T-0011
+    title: "Enforce ActorFromContext across all dbauthz Authorized methods and fix per-org Rego voting"
+    spec: 05-plan/tasks/T-0011.md
+    epic: EP-03
+    story: US-005
+    phase: PH-1
+    sprint: SP-04
+    lane: A
+    type: security
+    priority: P1
+    size: M
+    risk: High
+    autonomy: A2
+    depends_on: [T-0004, T-0009, T-0010]
+    owns: ["coderd/database/dbauthz/dbauthz.go", "coderd/database/dbauthz/dbauthz_test.go", "coderd/rbac/policy.rego", "coderd/rbac/authz_internal_test.go"]
+    hot_files: ["coderd/database/dbauthz/dbauthz.go", "coderd/database/dbauthz/dbauthz_test.go"]
+    traces_to: [FR-008, NFR-004, SEC-007, BUG-023, PERF-006, DEBT-005, DEAD-004, PPR-009, PPR-010, DRF-002, ADR-0002, RISK-003]
+    exemplar: false
+    follows: [T-0004]
+    verify: ["go test -race -count=1 ./coderd/rbac/...", "go test -race -count=1 ./coderd/database/dbauthz/..."]
+    status: todo
+  - id: T-0012
+    title: "Enforce workspace-chat ownership and case-insensitive credential stripping in gitsync and db2sdk"
+    spec: 05-plan/tasks/T-0012.md
+    epic: EP-03
+    story: US-007
+    phase: PH-1
+    sprint: SP-04
+    lane: B
+    type: security
+    priority: P1
+    size: S
+    risk: Medium
+    autonomy: A3
+    depends_on: [T-0002]
+    owns: ["coderd/x/gitsync/worker.go", "coderd/x/gitsync/worker_test.go", "coderd/database/db2sdk/db2sdk.go", "coderd/database/db2sdk/db2sdk_test.go"]
+    hot_files: []
+    traces_to: [FR-009, NFR-004, SEC-008, BUG-012, PPR-016, DRF-004]
+    exemplar: false
+    follows: []
+    verify: ["go test -race -count=1 ./coderd/x/gitsync/... ./coderd/database/db2sdk/..."]
+    status: todo
+  - id: T-0013
+    title: "Enforce calling-agent ownership, lock synchronization, and nil/UTF-8 safety in coderd/agentapi"
+    spec: 05-plan/tasks/T-0013.md
+    epic: EP-03
+    story: US-007
+    phase: PH-1
+    sprint: SP-04
+    lane: C
+    type: security
+    priority: P1
+    size: M
+    risk: Medium
+    autonomy: A3
+    depends_on: [T-0004, T-0006]
+    owns: ["coderd/agentapi/api.go", "coderd/agentapi/scripts.go", "coderd/agentapi/scripts_test.go", "coderd/agentapi/subagent.go", "coderd/agentapi/subagent_test.go", "coderd/agentapi/boundary_logs.go", "coderd/agentapi/boundary_logs_test.go", "coderd/agentapi/resources_monitoring.go", "coderd/agentapi/resources_monitoring_test.go", "coderd/agentapi/resourcesmonitor/resources_monitor.go", "coderd/agentapi/lifecycle.go", "coderd/agentapi/metadata.go"]
+    hot_files: []
+    traces_to: [FR-010, NFR-002, NFR-004, NFR-007, SEC-009, BUG-008, ADR-0003]
+    exemplar: false
+    follows: [T-0004]
+    verify: ["go test -race -count=1 ./coderd/agentapi/..."]
+    status: todo
+  - id: T-0014
+    title: "Harden chatd SubmitToolResults org check, fail-closed pre_tool_use hooks, plan-mode symlinks, and redaction"
+    spec: 05-plan/tasks/T-0014.md
+    epic: EP-03
+    story: US-008
+    phase: PH-1
+    sprint: SP-04
+    lane: D
+    type: security
+    priority: P1
+    size: M
+    risk: Medium
+    autonomy: A2
+    depends_on: [T-0006]
+    owns: ["coderd/x/chatd/chat_mutations.go", "coderd/x/chatd/chat_mutations_internal_test.go", "coderd/x/agenthooks/dispatch/dispatcher.go", "coderd/x/agenthooks/dispatch/dispatcher_internal_test.go", "coderd/x/chatd/toolinput.go", "coderd/x/chatd/toolinput_internal_test.go", "coderd/x/chatd/toolschema/toolschema.go", "coderd/x/chatd/toolschema/toolschema_test.go", "coderd/x/chatd/chattool/proposeplan.go", "coderd/x/chatd/chattool/proposeplan_test.go", "coderd/x/chatd/chatdebug/transport.go", "coderd/x/chatd/mcpclient/mcpclient.go"]
+    hot_files: []
+    traces_to: [FR-011, NFR-004, NFR-005, NFR-012, SEC-011, SEC-012, SEC-013, DRF-011, DRF-013, ADR-0004]
+    exemplar: false
+    follows: []
+    verify: ["go test -race -count=1 ./coderd/x/agenthooks/... ./coderd/x/chatd/toolschema/... ./coderd/x/chatd/chattool/... ./coderd/x/chatd/chatdebug/... ./coderd/x/chatd/mcpclient/...", "go test -race -count=1 -run \"TestUpdateChat|TestSubmitToolResults|TestToolInput\" ./coderd/x/chatd"]
+    status: todo
+  - id: T-0015
+    title: "Fix cloud identity PEM/map panics, API key RemoteAddr IP parsing, user-path scoping, and OIDC body limits"
+    spec: 05-plan/tasks/T-0015.md
+    epic: EP-03
+    story: US-009
+    phase: PH-1
+    sprint: SP-05
+    lane: A
+    type: bug
+    priority: P1
+    size: S
+    risk: Low
+    autonomy: A3
+    depends_on: [T-0002, T-0006]
+    owns: ["coderd/awsidentity/awsidentity.go", "coderd/awsidentity/awsidentity_test.go", "coderd/azureidentity/azureidentity.go", "coderd/azureidentity/azureidentity_test.go", "coderd/oauthpki/oidcpki.go", "coderd/apikey.go", "coderd/apikey/apikey.go", "coderd/apikey_test.go", "coderd/authlink/authlink.go", "coderd/authlink/authlink_test.go"]
+    hot_files: []
+    traces_to: [FR-012, NFR-002, NFR-008, BUG-003, BUG-004, SEC-021, SEC-022, PPR-020]
+    exemplar: false
+    follows: [T-0002]
+    verify: ["go test -race -count=1 ./coderd/awsidentity/... ./coderd/azureidentity/... ./coderd/oauthpki/... ./coderd/authlink/... ./coderd/apikey/...", "go test -count=1 -run \"TestAPIKey\" ./coderd"]
+    status: todo
+  - id: T-0016
+    title: "Authenticate /entitlements, isolate wsproxy deregistration and org template users, and fix DERP/gateway races"
+    spec: 05-plan/tasks/T-0016.md
+    epic: EP-04
+    story: US-010
+    phase: PH-1
+    sprint: SP-05
+    lane: B
+    type: security
+    priority: P1
+    size: M
+    risk: Medium
+    autonomy: A2
+    depends_on: [T-0002, T-0005]
+    owns: ["enterprise/coderd/coderd.go", "enterprise/coderd/coderd_test.go", "enterprise/coderd/workspaceproxy.go", "enterprise/coderd/workspaceproxy_test.go", "enterprise/coderd/templates.go", "enterprise/coderd/templates_test.go", "enterprise/coderd/aibridgeproxy.go", "enterprise/coderd/aibridgeserve.go", "enterprise/coderd/aimodelprices.go"]
+    hot_files: ["enterprise/coderd/coderd.go"]
+    traces_to: [FR-013, NFR-004, NFR-008, SEC-010, SEC-017, BUG-014, DRF-014, PPR-008]
+    exemplar: false
+    follows: [T-0002]
+    verify: ["go test -race -count=1 -run \"TestEntitlements|TestDERPMapper\" ./enterprise/coderd", "go test -race -count=1 -run \"TestWorkspaceProxy|TestTemplateAvailablePermissions\" ./enterprise/coderd"]
+    status: todo
+  - id: T-0017
+    title: "Make autobuild InTx serialization retries pure and batch-preload audit log resources"
+    spec: 05-plan/tasks/T-0017.md
+    epic: EP-04
+    story: US-011
+    phase: PH-1
+    sprint: SP-05
+    lane: D
+    type: refactor
+    priority: P1
+    size: M
+    risk: Medium
+    autonomy: A3
+    depends_on: [T-0006]
+    owns: ["coderd/autobuild/lifecycle_executor.go", "coderd/autobuild/lifecycle_executor_test.go", "coderd/autobuild/notify/notifier.go", "coderd/autobuild/notify/notifier_test.go", "coderd/audit.go", "coderd/audit_test.go"]
+    hot_files: []
+    traces_to: [FR-014, NFR-001, NFR-002, BUG-007, PERF-001, DRF-026, PPR-018, RISK-007, RISK-008]
+    exemplar: false
+    follows: []
+    verify: ["go test -race -count=1 ./coderd/autobuild/...", "go test -race -count=1 -run \"TestAudit\" ./coderd"]
+    status: todo
+  - id: T-0018
+    title: "Ship corrective migration 000602, fix SQLC predicates and db.go tx.Ping, and isolate dbpurge batches"
+    spec: 05-plan/tasks/T-0018.md
+    epic: EP-04
+    story: US-011
+    phase: PH-1
+    sprint: SP-05
+    lane: C
+    type: security
+    priority: P1
+    size: M
+    risk: High
+    autonomy: A2
+    depends_on: [T-0009, T-0010, T-0011]
+    owns: ["coderd/database/migrations/000602_security_hardening_guards.up.sql", "coderd/database/migrations/000602_security_hardening_guards.down.sql", "coderd/database/queries/workspaces.sql", "coderd/database/queries/workspacebuilds.sql", "coderd/database/queries/users.sql", "coderd/database/queries/proxies.sql", "coderd/database/queries.sql.go", "coderd/database/querier.go", "coderd/database/models.go", "coderd/database/dump.sql", "coderd/database/db.go", "coderd/database/modelmethods.go", "coderd/database/querier_test.go", "coderd/database/dbpurge/dbpurge.go", "coderd/database/dbpurge/dbpurge_internal_test.go", "enterprise/audit/table.go"]
+    hot_files: ["coderd/database/queries.sql.go", "coderd/database/querier.go", "coderd/database/models.go", "coderd/database/dump.sql", "enterprise/audit/table.go"]
+    traces_to: [FR-015, NFR-010, SEC-010, SEC-018, BUG-011, BUG-012, DEBT-006, PPR-010, ADR-0007, RISK-004]
+    exemplar: true
+    follows: []
+    verify: ["go test -count=1 ./coderd/database/migrations/... ./coderd/database/dbpurge/...", "go test -race -count=1 -run \"TestQueries|TestUpdateSystemUser|TestGroupAuditable|TestTxPing\" ./coderd/database", "go test -count=1 ./enterprise/audit/..."]
+    status: todo
+  - id: T-0019
+    title: "Fix chatd subagent summary authCtx, drainInflight deadlock, stream races, and message-conversion panics"
+    spec: 05-plan/tasks/T-0019.md
+    epic: EP-05
+    story: US-012
+    phase: PH-2
+    sprint: SP-06
+    lane: A
+    type: bug
+    priority: P1
+    size: M
+    risk: Medium
+    autonomy: A3
+    depends_on: [T-0006, T-0014]
+    owns: ["coderd/x/chatd/chatd.go", "coderd/x/chatd/chatd_internal_test.go", "coderd/x/chatd/chatd_test.go", "coderd/x/chatd/stream_subscribe.go", "coderd/x/chatd/chatstate/synthetics.go", "coderd/x/chatd/options.go", "coderd/x/chatd/message_conversion.go"]
+    hot_files: ["coderd/x/chatd/chatd.go", "coderd/x/chatd/chatd_test.go"]
+    traces_to: [FR-017, NFR-002, NFR-012, BUG-009, BUG-010, PPR-006, PPR-027, ADR-0004]
+    exemplar: false
+    follows: []
+    verify: ["go test -race -count=1 -run \"TestStoreSubagentReportSummary|TestDrainInflight|TestOptions|TestMessageConversion\" ./coderd/x/chatd/...", "go test -race -count=1 ./coderd/x/chatd/chatstate/...", "go test -race -count=1 -run \"TestEditMessageCancelsToolCallsOnAgent\" ./coderd/x/chatd"]
+    status: todo
+  - id: T-0020
+    title: "Debounce chatd workspace usage heartbeats, cap ACP wait timeouts, and preserve auto-archive audits"
+    spec: 05-plan/tasks/T-0020.md
+    epic: EP-05
+    story: US-012
+    phase: PH-2
+    sprint: SP-07
+    lane: A
+    type: refactor
+    priority: P2
+    size: S
+    risk: Low
+    autonomy: A3
+    depends_on: [T-0006, T-0019]
+    owns: ["coderd/x/chatd/chatd.go", "coderd/x/chatd/acp.go", "coderd/x/chatd/acp_wait.go", "coderd/x/chatd/acp_internal_test.go", "coderd/x/chatd/auto_archive.go", "coderd/x/chatd/auto_archive_internal_test.go", "coderd/x/agenthooks/dispatch/dispatcher.go"]
+    hot_files: ["coderd/x/chatd/chatd.go"]
+    traces_to: [FR-018, NFR-001, NFR-012, PERF-002, DRF-010, DRF-012, DEAD-003, RISK-008]
+    exemplar: false
+    follows: []
+    verify: ["go test -race -count=1 -run \"TestACP|TestWorker_AutoArchive|TestHeartbeat|TestTrackWorkspaceUsage\" ./coderd/x/chatd/...", "go test -race -count=1 ./coderd/x/agenthooks/..."]
+    status: todo
+  - id: T-0021
+    title: "Fix AI Gateway period spend bounds, ChatID org resolution, zstd bodies, 30m firewall telemetry, and streaming CSVs"
+    spec: 05-plan/tasks/T-0021.md
+    epic: EP-05
+    story: US-013
+    phase: PH-2
+    sprint: SP-06
+    lane: B
+    type: bug
+    priority: P1
+    size: M
+    risk: Medium
+    autonomy: A3
+    depends_on: [T-0005, T-0016, T-0018]
+    owns: ["coderd/boundaryusage/tracker.go", "coderd/boundaryusage/tracker_test.go", "coderd/aibridgedserver/notifications.go", "coderd/aibridgedserver/aibridgedserver_test.go", "coderd/aibridgedserver/orgresolver.go", "enterprise/coderd/aibridge.go", "enterprise/coderd/aibridge_test.go", "coderd/authorize.go", "coderd/authorize_test.go"]
+    hot_files: []
+    traces_to: [FR-019, NFR-003, NFR-008, BUG-013, PERF-004, PERF-005, DRF-016, PPR-007, PPR-022]
+    exemplar: false
+    follows: []
+    verify: ["go test -race -count=1 ./coderd/boundaryusage/... ./coderd/aibridgedserver/...", "go test -race -count=1 -run \"TestAIGateway|TestAIBridge|TestExportOrganizationAISpend\" ./enterprise/coderd", "go test -race -count=1 -run \"TestCheckAuthorization|TestCheckPermissions\" ./coderd"]
+    status: todo
+  - id: T-0022
+    title: "Fix runEntitlementsLoop context sleep, parsePortRange 65535 wraparound, agentscripts shutdown hang, and watchdog resilience"
+    spec: 05-plan/tasks/T-0022.md
+    epic: EP-05
+    story: US-012
+    phase: PH-2
+    sprint: SP-06
+    lane: C
+    type: bug
+    priority: P1
+    size: M
+    risk: Medium
+    autonomy: A3
+    depends_on: [T-0016]
+    owns: ["enterprise/coderd/coderd.go", "cli/portforward.go", "cli/portforward_test.go", "agent/reconnectingpty/screen.go", "agent/reconnectingpty/reconnectingpty_internal_test.go", "agent/agentscripts/agentscripts.go", "agent/agentscripts/agentscripts_test.go", "coderd/database/pubsub/watchdog.go", "coderd/database/pubsub/watchdog_test.go"]
+    hot_files: ["enterprise/coderd/coderd.go"]
+    traces_to: [FR-020, NFR-002, BUG-015, DRF-028, PPR-019, RISK-007]
+    exemplar: false
+    follows: []
+    verify: ["go test -race -count=1 -run \"TestParsePortRange\" ./cli", "go test -race -count=1 ./agent/reconnectingpty/... ./agent/agentscripts/... ./coderd/database/pubsub/..."]
+    status: todo
+  - id: T-0023
+    title: "Fix upstream body leak in aibridge, RequestBridge leaks and hot-path Wait in CachedBridgePool, and smtp data race"
+    spec: 05-plan/tasks/T-0023.md
+    epic: EP-05
+    story: US-013
+    phase: PH-2
+    sprint: SP-07
+    lane: B
+    type: bug
+    priority: P2
+    size: S
+    risk: Low
+    autonomy: A3
+    depends_on: [T-0005, T-0006]
+    owns: ["aibridge/intercept/responses/base.go", "aibridge/intercept/responses/base_internal_test.go", "coderd/aibridged/pool.go", "coderd/aibridged/pool_test.go", "coderd/notifications/dispatch/smtp.go", "coderd/notifications/dispatch/smtp_test.go"]
+    hot_files: []
+    traces_to: [FR-019, NFR-001, NFR-002, BUG-024, PERF-005, ADR-0005]
+    exemplar: false
+    follows: []
+    verify: ["go test -race -count=1 ./aibridge/intercept/responses/... ./coderd/notifications/dispatch/...", "go test -race -count=1 -run \"TestCachedBridgePool\" ./coderd/aibridged"]
+    status: todo
+  - id: T-0024
+    title: "Standardize OAuth 2.1 Dynamic Client Registration and token errors onto httpapi.WriteOAuth2Error"
+    spec: 05-plan/tasks/T-0024.md
+    epic: EP-05
+    story: US-013
+    phase: PH-2
+    sprint: SP-06
+    lane: D
+    type: refactor
+    priority: P2
+    size: S
+    risk: Low
+    autonomy: A3
+    depends_on: [T-0010]
+    owns: ["coderd/oauth2provider/registration.go", "coderd/oauth2provider/registration_test.go", "coderd/oauth2provider/tokens.go", "coderd/oauth2provider/tokens_test.go"]
+    hot_files: []
+    traces_to: [FR-021, CLM-021, DRF-005, DEBT-007]
+    exemplar: false
+    follows: []
+    verify: ["go test -race -count=1 ./coderd/oauth2provider/..."]
+    status: todo
+  - id: T-0025
+    title: "Harden CLI template privacy, scoped push, mutable start parameters, 0600 MCP keys, RDS URL redaction, and GPG cleanup"
+    spec: 05-plan/tasks/T-0025.md
+    epic: EP-08
+    story: US-017
+    phase: PH-4
+    sprint: SP-10
+    lane: A
+    type: security
+    priority: P1
+    size: M
+    risk: Low
+    autonomy: A3
+    depends_on: [T-0003, T-0015]
+    owns: ["cli/templateedit.go", "cli/templateedit_test.go", "cli/templatepush.go", "cli/templatepush_test.go", "cli/start.go", "cli/start_test.go", "cli/login.go", "cli/login_internal_test.go", "cli/exp_mcp.go", "cli/exp_mcp_test.go", "coderd/database/awsiamrds/awsiamrds.go", "coderd/database/awsiamrds/awsiamrds_test.go", "coderd/provisionerkey/provisionerkey.go", "coderd/provisionerkey/provisionerkey_test.go", "coderd/httpmw/provisionerdaemon.go", "scripts/sign_with_gpg.sh"]
+    hot_files: []
+    traces_to: [FR-028, NFR-004, SEC-016, PPR-017, PPR-023]
+    exemplar: false
+    follows: []
+    verify: ["go test -race -count=1 ./coderd/database/awsiamrds/... ./coderd/provisionerkey/... && go test -race -count=1 -run \"TestProvisionerDaemon\" ./coderd/httpmw", "go test -count=1 -run \"TestTemplateEdit|TestTemplatePush|TestStart|TestOpenURL|TestExpMCP\" ./cli", "bash -n scripts/sign_with_gpg.sh && go build -tags slim -o /tmp/coder-t0025 ./cmd/coder && rm -f /tmp/coder-t0025"]
+    status: todo
+  - id: T-0026
+    title: "Enforce SafeExternalLink HTTP(S) allowlist, sanitizeRedirect, AgentEmbedPage origin checks, and cross-browser secret masking"
+    spec: 05-plan/tasks/T-0026.md
+    epic: EP-06
+    story: US-014
+    phase: PH-3
+    sprint: SP-08
+    lane: A
+    type: security
+    priority: P1
+    size: M
+    risk: High
+    autonomy: A2
+    depends_on: [T-0008]
+    owns: ["site/src/utils/safeExternalUrl.ts", "site/src/utils/safeExternalUrl.test.ts", "site/src/components/SafeExternalLink/SafeExternalLink.tsx", "site/src/pages/LoginOAuthDevicePage/LoginOAuthDevicePage.tsx", "site/src/pages/LoginOAuthDevicePage/LoginOAuthDevicePage.test.tsx", "site/src/pages/AgentsPage/AgentEmbedPage/AgentEmbedPage.tsx", "site/src/pages/AgentsPage/AgentEmbedPage/AgentEmbedPage.test.tsx", "site/src/pages/AgentsPage/components/ChatTopBar.tsx", "site/src/pages/AgentsPage/components/PRMenuLinks.tsx", "site/src/pages/AgentsPage/components/GitPanel/GitPanel.tsx", "site/src/pages/AgentsPage/components/ChatElements/MermaidDiagram.tsx", "site/src/pages/AgentsPage/components/ChatElements/MermaidDiagram.test.tsx", "site/src/pages/AgentsPage/components/ChatElements/tools/WebSearchSources.tsx", "site/src/pages/WorkspacePage/AppStatuses.tsx", "site/src/pages/WorkspacePage/AppStatuses.test.tsx", "site/src/pages/WorkspacePage/WorkspaceNotifications/WorkspaceNotifications.tsx", "site/src/pages/WorkspacePage/WorkspaceNotifications/Notifications.tsx", "site/src/components/PasswordField/PasswordField.tsx", "site/src/components/PasswordField/PasswordField.test.tsx", "site/src/pages/UserSettingsPage/SecretsPage/SecretDialog.tsx", "site/src/pages/UserSettingsPage/SecurityPage/SingleSignOnSection.tsx"]
+    hot_files: []
+    traces_to: [FR-022, FR-023, NFR-004, NFR-005, NFR-006, SEC-014, SEC-015, SEC-019, SEC-020, A11Y-003, ADR-0008, RISK-006]
+    exemplar: false
+    follows: [T-0008]
+    verify: ["pnpm --dir site test safeExternalUrl LoginOAuthDevicePage AgentEmbedPage MermaidDiagram AppStatuses PasswordField", "pnpm --dir site run lint:check && pnpm --dir site run lint:oxlint && pnpm --dir site run lint:types && pnpm --dir site run lint:compiler"]
+    status: todo
+  - id: T-0027
+    title: "Fix AgentsPage ACP transcript OOM, Shiki fallback, and Lexical remount plus Users, Notifications, Roles, and Filter bugs"
+    spec: 05-plan/tasks/T-0027.md
+    epic: EP-07
+    story: US-015
+    phase: PH-3
+    sprint: SP-08
+    lane: B
+    type: bug
+    priority: P1
+    size: M
+    risk: Low
+    autonomy: A3
+    depends_on: [T-0008]
+    owns: ["site/src/pages/AgentsPage/components/ChatElements/tools/acpTranscript.ts", "site/src/pages/AgentsPage/components/ChatElements/tools/acpTranscript.test.ts", "site/src/pages/AgentsPage/components/ChatElements/Response.tsx", "site/src/pages/AgentsPage/components/ChatPageContent.tsx", "site/src/pages/UsersPage/UsersPage.tsx", "site/src/pages/UsersPage/UsersPage.test.tsx", "site/src/pages/UsersPage/UsersTable.tsx", "site/src/pages/UserSettingsPage/NotificationsPage/NotificationsPage.tsx", "site/src/pages/UserSettingsPage/NotificationsPage/NotificationsPage.test.tsx", "site/src/pages/OrganizationSettingsPage/CustomRolesPage/CreateEditRolePageView.tsx", "site/src/pages/OrganizationSettingsPage/CustomRolesPage/CreateEditRolePage.test.tsx", "site/src/pages/WorkspaceBuildPage/WorkspaceBuildPageView.tsx", "site/src/pages/WorkspacesPage/filter/WorkspacesFilter.tsx", "site/src/pages/WorkspacesPage/filter/categoryOptions.tsx"]
+    hot_files: []
+    traces_to: [FR-024, FR-025, NFR-006, BUG-016, BUG-022, A11Y-002, A11Y-006, PPR-015, PPR-021, RISK-009]
+    exemplar: false
+    follows: [T-0008]
+    verify: ["pnpm --dir site test acpTranscript UsersPage NotificationsPage CreateEditRolePage", "pnpm --dir site run lint:check && pnpm --dir site run lint:oxlint && pnpm --dir site run lint:types && pnpm --dir site run lint:compiler"]
+    status: todo
+  - id: T-0028
+    title: "Remediate Templates and Workspaces schedule, editor, batch-delete, query-key, polling, and WCAG 2.2 AA defects"
+    spec: 05-plan/tasks/T-0028.md
+    epic: EP-07
+    story: US-016
+    phase: PH-3
+    sprint: SP-09
+    lane: A
+    type: bug
+    priority: P1
+    size: M
+    risk: Medium
+    autonomy: A3
+    depends_on: [T-0008, T-0026]
+    owns: ["site/src/api/queries/templates.ts", "site/src/pages/TemplatePage/**", "site/src/pages/TemplateSettingsPage/**", "site/src/pages/TemplateVersionEditorPage/**", "site/src/pages/WorkspaceSettingsPage/**", "site/src/pages/WorkspacePage/WorkspaceReadyPage.tsx", "site/src/pages/WorkspacePage/WorkspaceBuildProgress.tsx", "site/src/pages/WorkspacePage/WorkspaceTopbar.tsx", "site/src/pages/WorkspacePage/WorkspacePage.test.tsx", "site/src/pages/WorkspacesPage/BatchDeleteConfirmation.tsx", "site/src/pages/WorkspacesPage/WorkspacesTable.tsx", "site/src/pages/WorkspacesPage/batchActions.ts"]
+    hot_files: []
+    traces_to: [FR-022, FR-023, FR-026, FR-027, NFR-001, NFR-006, SEC-015, SEC-020, BUG-017, BUG-018, BUG-019, BUG-020, BUG-021, PERF-003, DEBT-008, DEAD-005, A11Y-001, A11Y-003, A11Y-004, A11Y-005]
+    exemplar: false
+    follows: [T-0008]
+    verify: ["pnpm --dir site test TemplateVersionEditorPage WorkspaceScheduleForm WorkspacePage", "pnpm --dir site run lint"]
+    status: todo
+  - id: T-0029
+    title: "Synchronize Swagger annotations, protobuf version docs, OpenAPI schemas, and TypeScript generated types"
+    spec: 05-plan/tasks/T-0029.md
+    epic: EP-08
+    story: US-017
+    phase: PH-4
+    sprint: SP-10
+    lane: B
+    type: integration
+    priority: P1
+    size: S
+    risk: Medium
+    autonomy: A2
+    depends_on: [T-0015, T-0016, T-0018, T-0024, T-0028]
+    owns: ["coderd/apikey.go", "coderd/ai_providers.go", "coderd/aibridged/proto/version.go", "coderd/aibridged/proto/aibridged.proto", "coderd/apidoc/docs.go", "coderd/apidoc/swagger.json", "site/src/api/typesGenerated.ts", "docs/reference/api/schemas.md"]
+    hot_files: ["coderd/apidoc/docs.go", "coderd/apidoc/swagger.json", "site/src/api/typesGenerated.ts", "docs/reference/api/schemas.md"]
+    traces_to: [FR-029, NFR-009, CLM-075, DRF-014, DRF-015, DRF-018, RISK-005]
+    exemplar: false
+    follows: []
+    verify: ["make gen && git diff --exit-code coderd/apidoc site/src/api/typesGenerated.ts docs/reference/api/schemas.md", "pnpm --dir site run lint:types && go vet ./coderd/..."]
+    status: todo
+  - id: T-0030
+    title: "Resolve published documentation contradictions, remove temporary Vale demo canaries, and fix broken runbook snippets"
+    spec: 05-plan/tasks/T-0030.md
+    epic: EP-08
+    story: US-018
+    phase: PH-4
+    sprint: SP-10
+    lane: C
+    type: docs
+    priority: P2
+    size: M
+    risk: Low
+    autonomy: A3
+    depends_on: [T-0001, T-0009, T-0024]
+    owns: [".claude/docs/ARCHITECTURE.md", ".claude/docs/OAUTH2.md", "docs/.style/**", "docs/admin/**", "docs/ai-coder/**", "docs/get-started/**", "docs/manifest.json"]
+    hot_files: ["docs/manifest.json"]
+    traces_to: [FR-030, NFR-009, DRF-006, DRF-007, DRF-019, DRF-020, DRF-021, DRF-022, DRF-023, DRF-024, DRF-025, DEAD-002, PPR-001, PPR-002, PPR-003, PPR-026]
+    exemplar: false
+    follows: []
+    verify: ["test ! -e docs/.style/_vale-annotation-demo.md && ! grep -rn \"github.com/coder/internal\\|dev.registry.coder.com\\|coder exp sync wait\" docs/admin docs/ai-coder", "pnpm run lint-docs && make gen/docs-manifest && git diff --exit-code docs/manifest.json"]
+    status: todo

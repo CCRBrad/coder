@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://coder.com/schemas/factory/chat-hook-and-embed-contracts.schema.json",
+  "title": "Chat Lifecycle Hook Response and AgentEmbed PostMessage Contract",
+  "description": "Pack version: 1 | Generated: 2026-11-22T02:39:00-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Final | Mixed AS-IS and PROPOSED validation rules for T-0014 and T-0026.",
+  "$defs": {
+    "PreToolUseHookResponse": {
+      "description": "PROPOSED fail-closed contract for coderd/x/agenthooks/dispatch and coderd/x/chatd/toolinput.go (SEC-012, T-0014): input_override MUST be a valid JSON object when present; malformed or non-object overrides MUST fail closed.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model_context": {
+          "type": "string",
+          "maxLength": 16384
+        },
+        "user_message": {
+          "type": "string",
+          "maxLength": 16384
+        },
+        "permission": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["decision"],
+          "properties": {
+            "decision": {
+              "type": "string",
+              "enum": ["allow", "deny"]
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 16384
+            },
+            "input_override": {
+              "type": "object",
+              "description": "PROPOSED: Must be a JSON object matching the target tool input schema; arrays, primitives, or invalid JSON fail closed."
+            }
+          }
+        }
+      }
+    },
+    "AgentEmbedNavigationBlockedMessage": {
+      "description": "PROPOSED origin-bound postMessage payload for AgentEmbedPage.tsx (SEC-014, T-0026). Must never be sent with targetOrigin '*' and inbound parent messages must verify event.origin.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "agentId", "url"],
+      "properties": {
+        "type": {
+          "const": "coder:agent-embed:navigation-blocked"
+        },
+        "agentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https?://"
+        }
+      }
+    }
+  }
+}

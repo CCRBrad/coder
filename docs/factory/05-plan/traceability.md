@@ -1,0 +1,45 @@
+# End-to-End Traceability Matrix
+Title: Bidirectional Traceability Across Findings, Claims, Requirements, Stories, Epics, Tasks, and Tests | Pack version: 1 | Generated: 2026-11-22T03:17:00-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Final | Related: [../02-product/requirements.md](../02-product/requirements.md), [../01-analysis/findings-register.md](../01-analysis/findings-register.md), [backlog.yaml](backlog.yaml)
+
+## 1. Completeness Summary
+
+- **Functional Requirements (`FR-001`..`FR-030`):** `30 / 30` (`100%`) mapped to stories, epics, tasks, and verification tests (`23 / 23` `Must` requirements covered).
+- **Non-Functional Requirements (`NFR-001`..`NFR-012`):** `12 / 12` (`100%`) mapped to tasks and automated verification commands.
+- **Findings (`SEC-001`..`SEC-022`, `BUG-001`..`BUG-024`, `PERF-001`..`PERF-006`, `DEBT-001`..`DEBT-008`, `DEAD-001`..`DEAD-006`, `A11Y-001`..`A11Y-006`):** `72 / 72` (`100%`) mapped to tasks (`6 / 6` Critical and `31 / 31` High findings covered).
+- **Risks (`RISK-001`..`RISK-010`):** `10 / 10` (`100%`) mapped to owner tasks.
+- **Unmapped Active Items:** **`0`** (Proposed Additions `PA-01`..`PA-04` are explicitly parked in `PRD.md` §13 pending owner approval).
+
+## 2. Primary Traceability Chain (`Upstream -> Requirement -> Story -> Epic -> Task -> Verification`)
+
+| Upstream Source (`SEC`/`BUG`/`DRF`/`PPR`/`CLM`) | Requirement (`FR`/`NFR`) | Story | Epic | Task (`Sprint/Lane`) | Primary Verification Test / Command |
+|---|---|---|---|---|---|
+| `ASM-001`, `CLM-080`, `RISK-010` | `NFR-009`, `NFR-011` | `US-001` | `EP-01` | `T-0001` (`SP-01/A`) | `./scripts/check_architecture.sh && go build -tags slim ./cmd/coder` |
+| `SEC-001`, `DRF-004`, `CLM-018`, `RISK-001` | `FR-001`, `NFR-004` | `US-002` | `EP-01` | `T-0002` (`SP-01/B`) | `go test -race -count=1 -run "TestChatDiff|TestResolveChatGitAccessToken" ./coderd` |
+| `SEC-002`, `SEC-003`, `DEAD-001`, `PPR-024`, `RISK-001` | `FR-002`, `FR-003`, `NFR-004` | `US-003` | `EP-01` | `T-0003` (`SP-01/C`) | `go test -race -count=1 ./provisioner/terraform/... ./coderd/externalauth/...` |
+| `SEC-005`, `SEC-006`, `DRF-003`, `DEAD-006` | `FR-005`, `FR-006`, `NFR-004` | `US-005` | `EP-01` | `T-0004` (`SP-01/D`) | `go test -race -count=1 ./coderd/rbac/... ./coderd/database/dbauthz -run "TestAsKeyReader|TestError"` |
+| `SEC-004`, `BUG-005`, `DRF-017`, `ADR-0005`, `RISK-002` | `FR-004`, `NFR-004`, `NFR-009` | `US-004` | `EP-01` | `T-0005` (`SP-02/A`) | `go test -race -count=1 ./coderd/aibridged/... ./coderd/aibridgedserver/... && ! go list -deps ./cmd/coder \| grep -qx testing` |
+| `DEBT-001`, `DEBT-002`, `DRF-028` | `NFR-002`, `NFR-012` | `US-001` | `EP-02` | `T-0006` (`SP-02/B`) | `go test -race -count=1 ./coderd/agentmetrics/... ./coderd/x/chatd/chatstate/... && go test -count=1 -run "TestAPIKey_OK" ./coderd` |
+| `BUG-001`, `BUG-002`, `BUG-006`, `DRF-026` | `FR-007`, `NFR-002` | `US-006` | `EP-01` | `T-0007` (`SP-03/A`) | `go test -race -count=1 ./coderd/cachecompress/... ./coderd/wsbuildorchestrator/... && go test -count=1 -run "TestTemplateVersion|TestInsights" ./coderd` |
+| `DEBT-003`, `DRF-027`, `ADR-0008` | `NFR-006`, `NFR-007` | `US-001` | `EP-02` | `T-0008` (`SP-02/C`) | `pnpm --dir site test TemplateFilesPage WorkspaceBuildPage SecretsPageView WorkspacesPage` |
+| `CLM-012`, `DRF-001`, `DEBT-004`, `ADR-0006`, `ADR-0007` | `FR-016`, `NFR-010` | `US-005` | `EP-02` | `T-0009` (`SP-02/D`) | `go test -count=1 -run "TestSchemaTenancyScoping" ./coderd/database` |
+| `CLM-013`, `CLM-067`, `RISK-003` | `NFR-004`, `NFR-010` | `US-001` | `EP-02` | `T-0010` (`SP-03/B`) | `go test -count=1 ./coderd/database/dbpurge/... && go test -count=1 -run "TestNoActor" ./coderd/database/dbauthz` |
+| `SEC-007`, `BUG-023`, `PERF-006`, `DEBT-005`, `DEAD-004`, `PPR-009`, `PPR-010`, `DRF-002` | `FR-008`, `NFR-004` | `US-005` | `EP-03` | `T-0011` (`SP-04/A`) | `go test -race -count=1 ./coderd/rbac/... ./coderd/database/dbauthz/...` |
+| `SEC-008`, `BUG-012`, `PPR-016`, `DRF-004` | `FR-009`, `NFR-004` | `US-007` | `EP-03` | `T-0012` (`SP-04/B`) | `go test -race -count=1 ./coderd/x/gitsync/... ./coderd/database/db2sdk/...` |
+| `SEC-009`, `BUG-008`, `NFR-007` | `FR-010`, `NFR-002`, `NFR-004`, `NFR-007` | `US-007` | `EP-03` | `T-0013` (`SP-04/C`) | `go test -race -count=1 ./coderd/agentapi/...` |
+| `SEC-011`, `SEC-012`, `SEC-013`, `DRF-011`, `DRF-013` | `FR-011`, `NFR-004`, `NFR-005`, `NFR-012` | `US-008` | `EP-03` | `T-0014` (`SP-04/D`) | `go test -race -count=1 ./coderd/x/agenthooks/... ./coderd/x/chatd/chattool/... ./coderd/x/chatd/chatdebug/... ./coderd/x/chatd/mcpclient/...` |
+| `BUG-003`, `BUG-004`, `SEC-021`, `SEC-022`, `PPR-020` | `FR-012`, `NFR-002`, `NFR-008` | `US-009` | `EP-03` | `T-0015` (`SP-05/A`) | `go test -race -count=1 ./coderd/awsidentity/... ./coderd/azureidentity/... ./coderd/oauthpki/... ./coderd/authlink/... && go test -count=1 -run "TestAPIKey" ./coderd` |
+| `SEC-010`, `SEC-017`, `BUG-014`, `DRF-014`, `PPR-008` | `FR-013`, `NFR-004`, `NFR-008` | `US-010` | `EP-04` | `T-0016` (`SP-05/B`) | `go test -race -count=1 -run "TestEntitlements|TestWorkspaceProxy|TestTemplateAvailablePermissions|TestAIModelPrices" ./enterprise/coderd` |
+| `BUG-007`, `PERF-001`, `DRF-026`, `PPR-018`, `RISK-008` | `FR-014`, `NFR-001`, `NFR-002` | `US-011` | `EP-04` | `T-0017` (`SP-05/D`) | `go test -race -count=1 ./coderd/autobuild/... && go test -count=1 -run "TestAudit" ./coderd` |
+| `SEC-018`, `BUG-011`, `BUG-012`, `DEBT-006`, `PPR-010`, `ADR-0007`, `RISK-004` | `FR-015`, `NFR-010` | `US-011` | `EP-04` | `T-0018` (`SP-05/C`) | `go test -count=1 ./coderd/database/migrations/... ./coderd/database/dbpurge/... && go test -count=1 -run "TestQueries|TestUpdateSystemUser" ./coderd/database` |
+| `BUG-009`, `BUG-010`, `PPR-006`, `PPR-027`, `ADR-0004` | `FR-017`, `NFR-002`, `NFR-012` | `US-012` | `EP-05` | `T-0019` (`SP-06/A`) | `go test -race -count=1 -run "TestStoreSubagentReportSummary|TestDrainInflight|TestEditMessageCancelsToolCallsOnAgent|TestMessageConversion" ./coderd/x/chatd/...` |
+| `PERF-002`, `DRF-010`, `DRF-012`, `DEAD-003`, `RISK-008` | `FR-018`, `NFR-001`, `NFR-012` | `US-012` | `EP-05` | `T-0020` (`SP-07/A`) | `go test -race -count=1 -run "TestACP|TestWorker_AutoArchive|TestHeartbeat" ./coderd/x/chatd/...` |
+| `BUG-013`, `PERF-004`, `PERF-005`, `DRF-016`, `PPR-007`, `PPR-022` | `FR-019`, `NFR-003`, `NFR-008` | `US-013` | `EP-05` | `T-0021` (`SP-06/B`) | `go test -race -count=1 ./coderd/boundaryusage/... ./coderd/aibridgedserver/... && go test -count=1 -run "TestAIBridge|TestCheckAuthorization" ./enterprise/coderd ./coderd` |
+| `BUG-015`, `DRF-028`, `PPR-019`, `RISK-007` | `FR-020`, `NFR-002` | `US-012` | `EP-05` | `T-0022` (`SP-06/C`) | `go test -race -count=1 ./cli -run TestParsePortRange && go test -race -count=1 ./agent/reconnectingpty/... ./agent/agentscripts/... ./coderd/database/pubsub/...` |
+| `BUG-024`, `PERF-005`, `ADR-0005` | `FR-019`, `NFR-001`, `NFR-002` | `US-013` | `EP-05` | `T-0023` (`SP-07/B`) | `go test -race -count=1 ./aibridge/intercept/responses/... ./coderd/aibridged -run TestCachedBridgePool && go test -race -count=1 ./coderd/notifications/dispatch/...` |
+| `CLM-021`, `DRF-005`, `DEBT-007` | `FR-021` | `US-013` | `EP-05` | `T-0024` (`SP-06/D`) | `go test -race -count=1 ./coderd/oauth2provider/...` |
+| `SEC-016`, `PPR-017`, `PPR-023` | `FR-028`, `NFR-004` | `US-017` | `EP-08` | `T-0025` (`SP-10/A`) | `go test -race -count=1 ./coderd/database/awsiamrds/... ./coderd/provisionerkey/... && go test -count=1 -run "TestTemplateEdit|TestTemplatesPush|TestStart|TestExpMCP" ./cli` |
+| `SEC-014`, `SEC-015`, `SEC-019`, `SEC-020`, `A11Y-003`, `RISK-006` | `FR-022`, `FR-023`, `NFR-004`, `NFR-005`, `NFR-006` | `US-014` | `EP-06` | `T-0026` (`SP-08/A`) | `pnpm --dir site test safeExternalUrl LoginOAuthDevicePage AgentEmbedPage MermaidDiagram PasswordField && pnpm --dir site run lint:types` |
+| `BUG-016`, `BUG-022`, `A11Y-002`, `A11Y-006`, `PPR-015`, `PPR-021`, `RISK-009` | `FR-024`, `FR-025`, `NFR-006` | `US-015` | `EP-07` | `T-0027` (`SP-08/B`) | `pnpm --dir site test acpTranscript UsersPage NotificationsPage CreateEditRolePage WorkspacesFilter && pnpm --dir site run lint:compiler` |
+| `BUG-017`..`021`, `PERF-003`, `DEBT-008`, `DEAD-005`, `A11Y-001`, `A11Y-003`..`005` | `FR-026`, `FR-027`, `NFR-001`, `NFR-006` | `US-016` | `EP-07` | `T-0028` (`SP-09/A`) | `pnpm --dir site test TemplateSchedule TemplateVersionEditor TemplateInsights WorkspaceSchedule BatchDelete WorkspacePage && pnpm --dir site run lint` |
+| `CLM-075`, `DRF-014`, `DRF-015`, `DRF-018`, `RISK-005` | `FR-029`, `NFR-009` | `US-017` | `EP-08` | `T-0029` (`SP-10/B`) | `make gen && git diff --exit-code coderd/apidoc site/src/api/typesGenerated.ts docs/reference/api/schemas.md` |
+| `DRF-006`, `DRF-007`, `DRF-019`..`025`, `DEAD-002`, `PPR-001`..`003`, `PPR-026` | `FR-030`, `NFR-009` | `US-018` | `EP-08` | `T-0030` (`SP-10/C`) | `pnpm run lint-docs && make gen/docs-manifest && git diff --exit-code docs/manifest.json` |

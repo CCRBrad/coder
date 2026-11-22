@@ -1,0 +1,123 @@
+# Title: OpenAPI 3.1 Remediation Contract Patch | Pack version: 1 | Generated: 2026-11-22T02:38:30-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Final | Related: ../architecture-target.md, ../../05-plan/tasks/T-0029.md
+# Contract Status: Mixed AS-IS (extracted from coderd/apidoc/swagger.json) and PROPOSED (target fixes owned by T-0002, T-0016, T-0024, T-0029).
+openapi: 3.1.0
+info:
+  title: Coder REST & OAuth2 Contract Delta
+  version: 2.39.4-factory.1
+  description: >
+    Machine-readable OpenAPI 3.1 contract capturing AS-IS routes and PROPOSED
+    authentication, parameter, response-schema, and RFC 6749/7591 error fixes.
+components:
+  securitySchemes:
+    CoderSessionToken:
+      type: apiKey
+      in: header
+      name: Coder-Session-Token
+      x-contract-status: AS-IS
+  schemas:
+    Response:
+      type: object
+      x-contract-status: AS-IS
+      required: [message]
+      properties:
+        message: { type: string }
+        detail: { type: string }
+    OAuth2Error:
+      type: object
+      x-contract-status: AS-IS
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [invalid_request, invalid_client, invalid_grant, unauthorized_client, unsupported_grant_type, invalid_scope, invalid_redirect_uri, invalid_client_metadata, server_error]
+        error_description: { type: string }
+    APIKeyWithOwner:
+      type: object
+      x-contract-status: PROPOSED
+      description: Replaces inaccurate codersdk.APIKey Swagger annotation on GET /users/{user}/keys/tokens (DRF-015).
+      required: [id, user_id, username, expires_at, created_at, scope]
+      properties:
+        id: { type: string }
+        user_id: { type: string, format: uuid }
+        username: { type: string }
+        token_name: { type: string }
+        scope: { type: string }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+paths:
+  /api/v2/entitlements:
+    get:
+      summary: Fetch deployment license entitlements and warnings
+      x-contract-status: PROPOSED
+      x-remediation-note: Mounted inside apiKeyMiddleware to match @Security CoderSessionToken (SEC-017, T-0016).
+      security:
+        - CoderSessionToken: []
+      responses:
+        "200":
+          description: Authenticated entitlements payload
+        "401":
+          description: Missing or invalid CoderSessionToken
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Response" }
+  /api/v2/users/{user}/keys/tokens:
+    get:
+      summary: List API tokens for target user (or all users when include_all=true)
+      x-contract-status: PROPOSED
+      x-remediation-note: Adds documented include_all parameter and APIKeyWithOwner array schema (DRF-015, T-0029).
+      security:
+        - CoderSessionToken: []
+      parameters:
+        - name: user
+          in: path
+          required: true
+          schema: { type: string }
+        - name: include_all
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Token list with owner metadata
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/APIKeyWithOwner" }
+  /api/v2/chats/{chat}/diff-contents:
+    get:
+      summary: Fetch before/after diff contents for a chat Git ref
+      x-contract-status: PROPOSED
+      x-remediation-note: External Git OAuth token resolution restricted to chat.OwnerID and exact origin host match (SEC-001, T-0002).
+      security:
+        - CoderSessionToken: []
+      parameters:
+        - name: chat
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Resolved diff contents
+        "403":
+          description: Forbidden or non-owner external credential access denied
+        "404":
+          description: Chat or diff ref not found
+  /oauth2/register:
+    post:
+      summary: RFC 7591 Dynamic Client Registration
+      x-contract-status: PROPOSED
+      x-remediation-note: All error responses serialized via httpapi.WriteOAuth2Error (DRF-005, T-0024).
+      responses:
+        "201":
+          description: Client registered
+        "400":
+          description: RFC 7591 invalid_redirect_uri or invalid_client_metadata
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OAuth2Error" }
+        "403":
+          description: Dynamic client registration disabled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OAuth2Error" }

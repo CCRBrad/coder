@@ -1,0 +1,53 @@
+# UX and Frontend Specification
+Title: Web UI Route Inventory, State Matrix, Design System, and Accessibility Spec | Pack version: 1 | Generated: 2026-11-22T02:32:00-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Final | Related: [PRD.md](PRD.md), [requirements.md](requirements.md), [../01-analysis/findings-register.md](../01-analysis/findings-register.md), [../04-engineering/conventions.md](../04-engineering/conventions.md)
+
+## 1. Screen and Route Inventory
+
+The React 19 Single-Page Application (`site/src/`) declares **588 route definitions** across React Router v7 (`7.18.2`) organized into nine primary route trees [E: 01-analysis/cross-cutting.md:L6 · Executive Summary]:
+
+| Route Family | Representative Paths | Primary Page Modules (`site/src/pages/`) | Current UX / Security Gaps |
+|---|---|---|---|
+| Authentication & OAuth2 Consent | `/login`, `/login/oauth/device`, `/oauth2/authorize`, `/setup`, `/change-password` | `LoginPage`, `LoginOAuthDevicePage`, `OAuth2AuthorizePage`, `SetupPage`, `ChangePasswordPage` | Unsanitized `redirect_url` on `LoginOAuthDevicePage` (`SEC-014`); missing `redirect = true` default on `ChangePasswordPage`. |
+| Workspaces Dashboard & Detail | `/workspaces`, `/@:username/:workspace`, `/@:username/:workspace/builds/:buildNumber`, `/@:username/:workspace/terminal` | `WorkspacesPage`, `WorkspacePage`, `WorkspaceBuildPage`, `TerminalPage` | Unvalidated `app_status.uri` XSS sink (`SEC-015`), stuck 3-stage `BatchDeleteConfirmation` (`BUG-017`), infinite 1s timings poll & 60-120Hz progress loop (`PERF-003`), non-focusable `<span>` breadcrumb popovers (`A11Y-001`), `<button>` inside `<a>` (`A11Y-002`). |
+| Workspace Settings | `/@:username/:workspace/settings/{general,parameters,schedule,sharing}` | `WorkspaceSettingsPage`, `WorkspaceParametersPage`, `WorkspaceSchedulePage`, `WorkspaceSharingPage` | Fractional TTL `Math.round` corruption & weekend autostart bug (`BUG-019`), unreset dynamic-parameter WebSocket IDs on version change, missing React Query cache invalidation (`FE7`), interactive schedule form shown to unauthorized viewers. |
+| Templates Catalog, Detail & Insights | `/templates`, `/templates/new`, `/templates/:org/:template/{docs,files,insights,prebuilds,resources,versions,embed}` | `TemplatesPage`, `TemplateBuilderPage`, `TemplatePage` | Cross-org `["template", templateName]` cache key collision & stale resources key (`BUG-021`), insights `JSON.parse` crash & `<60s` `"0 hours"` bug (`BUG-018`), `?base=` infinite loader on `TemplateBuilderPage`. |
+| Template Settings & Browser Editor | `/templates/:org/:template/settings/{general,parameters,permissions,schedule,variables}`, `/templates/:org/:template/versions/:version/edit` | `TemplateSettingsPage`, `TemplateVersionEditorPage` | Bypassed dormancy auto-delete confirmation dialog (`BUG-017`), silent no-op & stripped `provisionerTags` on missing variables submit (`BUG-018`), infinite `<Loader />` on 403/404 (`DEBT-008`), unlabeled icon buttons & raw tab buttons (`A11Y-003`), duplicate `id="file-path"` (`A11Y-005`). |
+| Coder Agents (`chatd` UI & Embed) | `/agents`, `/agents/:chatId`, `/embed/agents/:chatId` | `AgentsPage`, `AgentEmbedPage` | Unvalidated `ChatDiffStatus.url` in `ChatTopBar`/`PRMenuLinks`/`GitPanel` (`SEC-015`), wildcard `postMessage(..., "*")` & unchecked `event.origin` (`SEC-014`), Mermaid CSS `url(...)` & Google S2 favicon leaks (`SEC-019`), sparse ACP array OOM, blank unknown Shiki blocks, Lexical remount (`BUG-016`). |
+| Users, Groups, Roles & Orgs | `/users`, `/organizations/:org/{members,groups,roles,settings}` | `UsersPage`, `GroupsPage`, `CreateEditRolePage`, `OrganizationPage` | False-positive OIDC role-sync lock when `oidc` is undefined (`BUG-022`), `UsersTable` 4-header vs 5-cell mismatch (`A11Y-006`), `CreateEditRolePageView` drops `p.negate` (`PPR-021`). |
+| User Account Settings | `/settings/{account,security,tokens,ssh-keys,gpg-keys,external-auth,secrets,notifications,quiet-hours}` | `UserSettingsPage/*` | WebKit-only secret disc masking in Firefox (`SEC-020`), `PasswordField` plaintext query key (`SEC-020`), `TokensPage` `isFetching` blanking cached table, `NotificationsPage` `.some` vs `.every` (`BUG-022`), `SecretsPageView` excluded from Pixel with zero `.test.tsx` (`DEBT-003`). |
+| Deployment & AI Admin Settings | `/deployment/{general,network,security,observability,licenses,appearance}`, `/ai/{providers,models,mcp,spend,budgets}` | `DeploymentSettingsPage`, `AISettingsPage` | `AddNewLicensePageView` nests `fileReader.onerror` inside `onload`, `NetworkSettingsPageView` unguarded `[0].value`. |
+
+## 2. Navigation Architecture
+
+- **Primary Shell:** Top application bar switching between **Workspaces**, **Templates**, **Agents** (`/agents`), **Users**, and **Deployment / AI Settings**, paired with organization context selectors (`useLinks` for single-org vs `/templates/:org/:name` multi-org routing) [E: site/src/pages/TemplatePage/TemplateRedirectController.tsx:L15-L26 · TemplateRedirectController].
+- **Internal Navigation Rule:** All intra-SPA links must use React Router `<Link to={...}>` rather than `<a href>` / external `<Link href>` to avoid full-document reloads (fixing `BuildParametersPopover` and `WorkspaceSharingIndicator`) [E: site/src/pages/WorkspacePage/WorkspaceActions/BuildParametersPopover.tsx:L124-L129 · BuildParametersPopoverContent] and preserve `location.hash` across org redirects.
+
+## 3. Mandatory Per-Screen State Matrix (`FE5`)
+
+Every data-driven route and sidebar panel must deterministically render all five UI states without infinite spinners or clobbered form inputs [E: .claude/docs/FRONTEND_PATTERNS.md:L145-L170 · FE5]:
+
+| UI State | Required Behavior | Anti-Patterns Prohibited (Found in A3) |
+|---|---|---|
+| **Loading (Initial)** | Render skeleton or `<Loader />` **only** when `isLoading` (`isPending && isFetching`) is true and `!isError`. | Checking `if (!query.data) return <Loader />` before `if (query.error)` (`TemplateSettingsLayout.tsx:L58`), or passing `isFetching` as `isLoading` (`TokensPage.tsx:L59`). |
+| **Empty** | Render contextual empty state (`EmptyState`) with RBAC-filtered call-to-action once `status === "success"` and list length is `0`. | Showing `"No templates found"` when `fetchStatus === "error"` (`WorkspacesButton.tsx:L113`) or blank body when `templateVariables === undefined`. |
+| **Error** | Render `<ErrorAlert error={query.error} />` with real server/validation message and retry affordance; surface non-field mutation errors on forms. | Passing boolean `error={true}` to `<ErrorAlert>` (`TemplateSettingsLayout.tsx:L62`), empty `catch {}` on `mutateAsync()`, or swallowing non-field form errors. |
+| **Success (Refetching)** | Keep existing rows/forms interactive during background refetches; never wipe unsaved user edits. | Setting Formik `enableReinitialize: true` on live-polled forms (`TemplateScheduleForm.tsx:L150`, `WorkspaceScheduleForm.tsx:L168`). |
+| **Permission Denied** | Gate mutating routes/forms via scoped `permissions` (`RequirePermission` or `disabled` + explanatory banner) using organization/resource-scoped checks rather than deployment-wide flags. | Rendering editable `TemplateSettingsForm`, `TemplateScheduleForm`, or `WorkspaceScheduleForm` to read-only viewers. |
+
+## 4. Design System, Tokens, and React Compiler Rules
+
+- **Styling & Primitives:** Built exclusively on shared Radix UI (`1.6.7`) + shadcn primitives in `site/src/components/` styled with Tailwind CSS `4.3.3` semantic tokens (`bg-surface-*`, `text-content-primary`, `text-content-secondary`, `border-border`). Legacy MUI/Emotion packages are permanently removed (`CLM-060`) and raw `dark:` utility overrides are forbidden [E: site/AGENTS.md:L41-L47 · Components and styling].
+- **React Compiler Zones (`CLM-065`):** `site/src/pages/AgentsPage/` and `site/src/modules/aiModels/` compile with `babel-plugin-react-compiler@1.0.0` [E: site/vite.config.mts:L21-L26 · reactCompilerInclude]. Components inside those trees must omit manual `useMemo`/`useCallback` (except `memo()` on mapped list items) and keep stable JSX keys so editors like Lexical never remount on unrelated state toggles (`BUG-016`).
+
+## 5. Accessibility Requirements (WCAG 2.2 AA & `FE6`)
+
+All modified and newly authored UI components must satisfy WCAG 2.2 Level AA and `FE6`:
+1. **Keyboard Operability (WCAG 2.1.1):** Every `PopoverTrigger`/`TooltipTrigger` using `asChild` must wrap a native `<button type="button">` or focusable interactive control, never a bare `<span>` (`A11Y-001`). Avoid extra `tabIndex={0}` wrapper stops around `<Switch>`/`<Button>` controls (`SecretsTable.tsx`, `TokensPageView.tsx`).
+2. **Valid Interactive Semantics (WCAG 4.1.2):** Never nest `<button>` inside `<a>`/`<Link>` (`WorkspaceBuildPageView.tsx:L158`) or `aria-disabled` `<BreadcrumbPage>` inside `<BreadcrumbLink>` (`A11Y-002`). Replace raw `<button>` tab bars in `TemplateVersionEditor` with Radix `Tabs` (`tablist`/`tab`/`tabpanel`), add `aria-pressed` to weekday toggle buttons (`A11Y-004`), and provide descriptive `aria-label` values on all icon-only and badge-count buttons (`"1 warning notification"` instead of `"1"`, `A11Y-003`).
+3. **Unique Form/SVG IDs (`FE6`) & Table Structure (WCAG 1.3.1):** Generate all `<input>`, `<label htmlFor>`, and SVG `<linearGradient>` IDs with `React.useId()` (`A11Y-005`), and keep `<th>` header counts strictly equal to `<td>` column counts (`UsersTable.tsx`, `A11Y-006`).
+
+## 6. Planned Security & UX Changes Summary
+
+- **Safe External Link & Redirect Gate (`T-0026`):** Introduce a shared `isSafeHttpUrl` / `SafeExternalLink` helper enforcing `http:`/`https:` schemes and `rel="noopener noreferrer"` across `ChatTopBar`, `PRMenuLinks`, `GitPanel`, `AppStatuses`, `WorkspaceAppStatusLinks`, and `WorkspaceNotifications`, plus `sanitizeRedirect` on `LoginOAuthDevicePage` and strict origin binding on `AgentEmbedPage`.
+- **Cross-Browser Secret Masking (`T-0026`):** Replace WebKit-only `-webkit-text-security: disc` in `SecretDialog` with standard `type="password"` / reveal toggle, remove plaintext passwords from `PasswordField` React Query keys, and clear minted API keys from `VSCodeIconLink` mutation state immediately after handoff.
+- **Schedule, Editor & Batch Confirmation Fixes (`T-0027`, `T-0028`):** Restore destructive dormancy auto-delete confirmation, reset 3-stage batch delete state on close/confirm, fix fractional TTL rounding, preserve `provisionerTags` and `job.file_id` fallback in the template version editor, and eliminate infinite 1s polling and 60-120Hz progress re-renders.

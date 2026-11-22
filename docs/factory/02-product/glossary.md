@@ -1,0 +1,33 @@
+# Domain Glossary
+Title: Coder Platform Canonical Glossary | Pack version: 1 | Generated: 2026-11-22T02:31:00-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Final | Related: [PRD.md](PRD.md), [../01-analysis/architecture-current.md](../01-analysis/architecture-current.md)
+
+Terms below reflect exact identifiers and meanings used in the codebase at `9839406ff7c97859434761d2a356d7b07183502d`, noting where public product names differ from legacy Go package names.
+
+| Term | Codebase Package / Identifier | Definition |
+|---|---|---|
+| **ACP Subagents** | `coderd/x/chatd/acp*.go`, `ExperimentChatACPSubagents` | Experimental Agent Client Protocol integration delegating execute-mode subtasks from `chatd` to external CLI coding harnesses inside a workspace (`~/.coder/acp/*.json`). |
+| **Agent (`coder agent`)** | `agent/`, `coderd/agentapi/` | Daemon running inside a provisioned workspace that connects outbound to `coderd` over WebSocket/dRPC to serve SSH, PTY, metadata, startup scripts, apps, and `chatd` workspace tools. |
+| **Agent Firewall** (formerly *Agent Boundaries*) | `enterprise/cli/boundary.go`, `coderd/agentapi/boundary_logs.go` | Process-level egress allowlist wrapper (`coder agent-firewall`) using `nsjail` or Landlock V4 (`landjail`) to restrict workspace AI agent domain/method/path traffic and stream audit logs to `coderd`. |
+| **Agent Relay** | `docs/ai-coder/agent-relay/` | Early-access external bridge connecting cloud-hosted Claude Code / Cursor Cloud Agents to self-hosted Coder workspaces. |
+| **AGPL Core vs Enterprise** | `coderd/` vs `enterprise/coderd/` | Architectural split where open-source AGPLv3 handlers live in `coderd/` and commercial Premium/AI Governance capabilities wrap `coderd.API` inside `enterprise/` via hot-swappable license entitlement hooks. |
+| **AI Gateway** (codebase: *AI Bridge* / `aibridge` / `aibridged`) | `aibridge/`, `coderd/aibridged/`, `coderd/aibridgedserver/` | Control-plane or standalone LLM governance proxy (`/api/v2/ai-gateway/*`) that authenticates Coder tokens, injects upstream provider keys, records token/spend telemetry, enforces USD budgets, and proxies MCP tools. |
+| **Autobuild Lifecycle Executor** | `coderd/autobuild/` | Background control-plane worker executing scheduled workspace `autostart`, `autostop`, `dormancy`, and `autodelete` transitions. |
+| **Coder Agents (`chatd`)** (replaces *Coder Tasks*) | `coderd/x/chatd/`, `coderd/exp_chats.go`, `site/src/pages/AgentsPage/` | Native control-plane AI coding agent engine backed by a 19-state PostgreSQL state machine (`chatstate`), per-replica workers, live episode buffers, and Tailnet workspace tool execution. |
+| **Coder Tasks (Retired)** | `retiredScopes` (`task:*`) | Deprecated v2.34 workspace-hosted AI task surface removed in favor of Coder Agents (`/api/v2/chats`). |
+| **`db2sdk`** | `coderd/database/db2sdk/` | Canonical conversion layer mapping internal SQLC `database.*` structs into public `codersdk.*` JSON DTOs while masking secrets and stripping internal-only message parts. |
+| **`dbauthz`** | `coderd/database/dbauthz/` | Decorator wrapping `database.Store` that extracts `rbac.Subject` via `ActorFromContext(ctx)` and enforces OPA Rego authorization (or SQL filter push-down) on database reads and writes. |
+| **`dbcrypt`** | `enterprise/dbcrypt/` | AES-256-GCM column-level database encryption wrapper keyed by `CODER_EXTERNAL_TOKEN_ENCRYPTION_KEYS` and tracked via 7-byte SHA-256 `*_key_id` columns. |
+| **DERP & Tailnet** | `tailnet/`, `enterprise/derpmesh/` | Encrypted WireGuard overlay network derived from Tailscale using STUN UDP hole-punching and HTTPS Designated Encrypted Relay for Packets (DERP) fallback relays. |
+| **dRPC** | `storj.io/drpc`, `codersdk/drpcsdk/` | Lightweight protobuf RPC framing multiplexed over `hashicorp/yamux` WebSockets between `coderd` and `provisionerd`, `agent`, `wsproxy`, and standalone `ai-gateway`. |
+| **Dynamic Parameters** | `coderd/dynamicparameters/` | Interactive Terraform parameter evaluation streamed over WebSockets during workspace creation and settings updates, superseding `use_classic_parameter_flow`. |
+| **Episode Buffer** | `coderd/x/chatd/` | In-memory 1 MB ring/slice buffer keyed by `(chat_id, history_version, generation_attempt)` streaming live LLM deltas and tool outputs to WebSocket subscribers before turn completion. |
+| **External Auth** | `coderd/externalauth/` | OAuth2/Git provider credential broker (GitHub, GitLab, Bitbucket, Azure DevOps, custom) distinct from OIDC user login, used to clone repos and inspect PRs/diffs. |
+| **FE1 through FE10** | `.claude/docs/FRONTEND_PATTERNS.md` | Ten mandatory frontend engineering rules governing Vitest vs Storybook/Pixel separation (`FE1`), strict types (`FE2`), reuse (`FE3`), comments (`FE4`), UI state matrix (`FE5`), a11y (`FE6`), React Query (`FE7`), `useEffect` (`FE8`), mocks (`FE9`), and semantic queries (`FE10`). |
+| **Lifecycle Hooks** | `coderd/x/agenthooks/dispatch/` | Experimental fail-closed HS256-signed webhook dispatches (`session_start`, `user_prompt_submit`, `pre_tool_use`, `post_tool_use`, `pre_compact`, `post_compact`, `stop`) around `chatd` turns. |
+| **Pixel** | `@coder/pixel-storybook` | Visual regression screenshot runner capturing Storybook stories in CI to guard CSS and layout changes (`FE1`). |
+| **Prebuilds** | `enterprise/coderd/prebuilds/`, `PrebuildsSystemUserID` | Pool of pre-provisioned unclaimed workspaces owned by the synthetic `prebuilds` system user and claimed on demand for near-instant developer startup. |
+| **Provisioner Daemon (`provisionerd`)** | `provisionerd/`, `provisioner/terraform/` | Built-in or external worker process claiming `provisioner_jobs` over dRPC and executing Terraform `init`/`plan`/`apply` to create or stop workspace infrastructure. |
+| **`regosql`** | `coderd/rbac/regosql/` | Compiler translating partially evaluated Open Policy Agent Rego ASTs into PostgreSQL `WHERE` clauses so high-cardinality list queries filter authorized rows in SQL. |
+| **Subagent (Workspace)** | `coderd/agentapi/subagent.go` | Child workspace agent registered under a parent `coder_agent` (for example inside a Dev Container) with inherited workspace ownership. |
+| **Subagent (`chatd`)** | `coderd/x/chatd/` (`spawn_agent`) | Child `chats` row spawned by a root Coder Agents conversation to execute bounded research or coding subtasks under the 10-subagent concurrency pool. |
+| **Workspace Proxy (`wsproxy`)** | `enterprise/wsproxy/` | Stateless regional Enterprise edge server terminating workspace app HTTPS, web terminals, SSH, and DERP relays close to geographically distributed developers. |
