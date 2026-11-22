@@ -1,9 +1,9 @@
 # Git History & Repository Trajectory (A5)
-Pack version: 1 | Generated: 2026-11-20T12:26:45-05:00 | Source: https://github.com/coder/coder.git@56da8be1c13caa6453fe2f69b74ae3ccd2eb1f34 | Status: Draft | Related: [repo-census.md](repo-census.md), [intent-inventory.md](intent-inventory.md)
+Title: Git History and Repository Trajectory | Pack version: 1 | Generated: 2026-11-20T12:26:45-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Final | Related: [repo-census.md](repo-census.md), [intent-inventory.md](intent-inventory.md)
 
 ## Totals
-- Total commits on `HEAD`: **17,593**
-- Date range: **2026-11-19** to **2026-11-19**
+- Total commits on `HEAD` (`9839406ff7c97859434761d2a356d7b07183502d`): **17,592** (plus 1 factory bootstrap commit on branch; `17,592` commits on `main`)
+- Date range: **2022-01-03** (`[E: commit 8203bf0d2d]`) to **2026-11-02** (`[E: commit 9839406ff7]`)
 - Distinct contributors (names/handles only, no emails): **305**
 
 ## Top 20 Contributors by Commit Count

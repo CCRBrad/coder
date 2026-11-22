@@ -1,5 +1,5 @@
 # Sandbox Build & Run Reality Check (A6)
-Pack version: 1 | Generated: 2026-11-20T12:27:45-05:00 | Source: https://github.com/coder/coder.git@56da8be1c13caa6453fe2f69b74ae3ccd2eb1f34 | Status: Draft | Related: [repo-census.md](repo-census.md), [cross-cutting.md](cross-cutting.md)
+Title: Sandbox Build and Run Reality Check | Pack version: 1 | Generated: 2026-11-20T12:27:45-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Final | Related: [repo-census.md](repo-census.md), [cross-cutting.md](cross-cutting.md)
 
 Executed in an isolated detached git worktree (`/tmp/coder-sandbox-a6`), cleaned up immediately after verification. No production services, external credentials, or non-local databases were touched.
 

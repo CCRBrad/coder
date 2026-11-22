@@ -1,5 +1,5 @@
 # Repository Census
-Pack version: 1 | Generated: 2026-11-19T21:45:30-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Draft | Related: [coverage-ledger.csv](coverage-ledger.csv)
+Title: Coder Repository Census | Pack version: 1 | Generated: 2026-11-19T21:45:30-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Final | Related: [coverage-ledger.csv](coverage-ledger.csv), [architecture-current.md](architecture-current.md)
 
 ## Executive Summary
 - Total tracked files: **13,258** (untracked non-ignored outside `docs/factory/`: **0**).

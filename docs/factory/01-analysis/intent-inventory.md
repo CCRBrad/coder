@@ -1,6 +1,6 @@
 # Intent Inventory
 
-Title: Coder Intent Layer Inventory | Pack version: 1 | Generated: 2026-11-20T17:27:00Z | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Draft
+Title: Coder Intent Layer Inventory | Pack version: 1 | Generated: 2026-11-20T17:27:00Z | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Final | Related: [claims-register.md](claims-register.md), [prior-plan-reconciliation.md](prior-plan-reconciliation.md)
 
 ## 1. Inventory Scope and Summary
 

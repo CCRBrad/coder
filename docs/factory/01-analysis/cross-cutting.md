@@ -1,5 +1,5 @@
 # Cross-Cutting Repository Sweep (A4)
-Pack version: 1 | Generated: 2026-11-20T12:26:30-05:00 | Source: https://github.com/coder/coder.git@56da8be1c13caa6453fe2f69b74ae3ccd2eb1f34 | Status: Draft | Related: [repo-census.md](repo-census.md), [coverage-ledger.csv](coverage-ledger.csv)
+Title: Cross-Cutting Repository Sweep | Pack version: 1 | Generated: 2026-11-20T12:26:30-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Final | Related: [repo-census.md](repo-census.md), [coverage-ledger.csv](coverage-ledger.csv), [findings-register.md](findings-register.md)
 
 ## Executive Summary
 - Go HTTP route registrations found: **783** in `coderd/` and **184** in `enterprise/coderd/`.
