@@ -1,7 +1,7 @@
 # Open Questions Register
-Title: Human Decisions, Options, Recommended Defaults, and Gate Routing | Pack version: 1 | Generated: 2026-11-22T02:45:30-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Final | Related: [assumptions.md](assumptions.md), [master-build-plan.md](master-build-plan.md), [tasks/T-0009.md](tasks/T-0009.md)
+Title: Human Decisions, Options, Recommended Defaults, and Gate Routing | Pack version: 1 | Generated: 2026-11-22T02:45:30-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Approved (`2026-11-23`) | Related: [assumptions.md](assumptions.md), [master-build-plan.md](master-build-plan.md), [tasks/T-0009.md](tasks/T-0009.md)
 
-In `MODE = autonomous`, recommended defaults (`ASM-001`..`ASM-006`) are active so `SP-01` can launch immediately; one-way-door questions `Q-001` and `Q-002` are batched into early human-gate contract task **`T-0009` (`SP-02`, `autonomy: A1`)** before any downstream `SP-04+` schema/RBAC tasks execute.
+Owner sign-off (`2026-11-23`): Brad authorized sprint execution adopting recommended defaults `ASM-001`..`ASM-006` for `Q-001`..`Q-006`. One-way-door contracts (`Q-001`, `Q-002`) remain scheduled for formal verification/enforcement in **`T-0009` (`SP-02`, `autonomy: A1`)** before any downstream `SP-04+` schema/RBAC tasks execute.
 
 | ID | Question | Why It Matters | Options | Recommended Default | Tasks Blocked / Governed | Who Decides |
 |---|---|---|---|---|---|---|

@@ -436,14 +436,22 @@ def validate_plan_integrity(wt: Path, factory_dir: Path, rows: list[dict[str, st
             if md_deps != t["depends_on"]:
                 errs.append(f"{tid}: depends_on mismatch between backlog.yaml and {tid}.md")
 
-        # Required reading paths exist on disk or created by upstream dependency
+        # Required reading paths exist on disk, in pinned baseline commit, or created by upstream dependency
+        pinned_sha = (backlog.get("meta", {}).get("source", {}) or {}).get("commit")
         rr_block = md_txt.split("## Required reading")[1].split("## Owns")[0]
         rr_paths = re.findall(r"^\d+\.\s+`([^`]+)`$", rr_block, flags=re.M)
         if len(rr_paths) > 15:
             errs.append(f"{tid}: {len(rr_paths)} required_reading files exceeds 15 limit")
         for rrp in rr_paths:
             if not (wt / rrp).exists():
-                if not any(rrp in created_files_by_task[d] for d in t["depends_on"]):
+                in_pinned = bool(
+                    pinned_sha
+                    and subprocess.run(
+                        ["git", "-C", str(wt), "cat-file", "-e", f"{pinned_sha}:{rrp}"],
+                        capture_output=True,
+                    ).returncode == 0
+                )
+                if not in_pinned and not any(rrp in created_files_by_task[d] for d in t["depends_on"]):
                     errs.append(f"{tid}: required_reading '{rrp}' does not exist and is not created by direct depends_on")
 
     # Check coverage of Must FRs, Critical/High Findings, and Critical/High Risks
@@ -520,17 +528,35 @@ def main() -> int:
     ledger_path = factory_dir / "01-analysis" / "coverage-ledger.csv"
     rows = load_ledger(ledger_path)
 
-    tracked = [
-        p
-        for p in subprocess.check_output(["git", "-C", str(wt), "ls-files", "-z"]).decode("utf-8", errors="surrogateescape").split("\0")
-        if p and not p.startswith("docs/factory/")
-    ]
-    untracked = [
-        p
-        for p in subprocess.check_output(["git", "-C", str(wt), "ls-files", "-z", "--others", "--exclude-standard"]).decode("utf-8", errors="surrogateescape").split("\0")
-        if p and not p.startswith("docs/factory/")
-    ]
-    expected_set = set(tracked) | set(untracked)
+    backlog_meta = yaml.safe_load((factory_dir / "05-plan/backlog.yaml").read_text(encoding="utf-8")).get("meta", {})
+    pinned_sha = (backlog_meta.get("source", {}) or {}).get("commit")
+    use_pinned = bool(
+        pinned_sha
+        and subprocess.run(
+            ["git", "-C", str(wt), "cat-file", "-e", f"{pinned_sha}^{{commit}}"],
+            capture_output=True,
+        ).returncode == 0
+    )
+
+    if use_pinned:
+        tracked = [
+            p
+            for p in subprocess.check_output(["git", "-C", str(wt), "ls-tree", "-r", "-z", str(pinned_sha), "--name-only"]).decode("utf-8", errors="surrogateescape").split("\0")
+            if p and not p.startswith("docs/factory/")
+        ]
+        expected_set = set(tracked)
+    else:
+        tracked = [
+            p
+            for p in subprocess.check_output(["git", "-C", str(wt), "ls-files", "-z"]).decode("utf-8", errors="surrogateescape").split("\0")
+            if p and not p.startswith("docs/factory/")
+        ]
+        untracked = [
+            p
+            for p in subprocess.check_output(["git", "-C", str(wt), "ls-files", "-z", "--others", "--exclude-standard"]).decode("utf-8", errors="surrogateescape").split("\0")
+            if p and not p.startswith("docs/factory/")
+        ]
+        expected_set = set(tracked) | set(untracked)
     ledger_set = {r["path"] for r in rows}
 
     all_errors: list[str] = []
@@ -605,7 +631,7 @@ def main() -> int:
         + [x for x in sorted((factory_dir / "02-product").rglob("*.md")) if x.is_file()]
         + [x for x in sorted((factory_dir / "03-architecture").rglob("*.md")) if x.is_file()]
     )
-    line_count_cache: dict[Path, int] = {}
+    line_count_cache: dict[str, int] = {}
     cite_checked = 0
     for cdp in cite_docs:
         rel_cdp = str(cdp.relative_to(factory_dir))
@@ -617,13 +643,60 @@ def main() -> int:
                         continue
                     cite_checked += 1
                     cpath, lspec = fm.group(1), fm.group(2)
-                    tp = wt / cpath
-                    if not tp.is_file():
+                    if cpath not in line_count_cache:
+                        if use_pinned:
+                            target_in_git = cpath
+                            for _ in range(4):
+                                tree_info = subprocess.run(
+                                    ["git", "-C", str(wt), "ls-tree", str(pinned_sha), "--", target_in_git],
+                                    capture_output=True,
+                                    text=True,
+                                )
+                                if tree_info.returncode != 0 or not tree_info.stdout.strip():
+                                    target_in_git = ""
+                                    break
+                                mode = tree_info.stdout.split()[0]
+                                if mode == "120000":
+                                    link_res = subprocess.run(
+                                        ["git", "-C", str(wt), "show", f"{pinned_sha}:{target_in_git}"],
+                                        capture_output=True,
+                                        text=True,
+                                    )
+                                    rel_target = link_res.stdout.strip()
+                                    target_in_git = str((Path(target_in_git).parent / rel_target).as_posix())
+                                    # normalize ../ segments
+                                    parts: list[str] = []
+                                    for seg in target_in_git.split("/"):
+                                        if seg in ("", "."):
+                                            continue
+                                        if seg == ".." and parts:
+                                            parts.pop()
+                                        else:
+                                            parts.append(seg)
+                                    target_in_git = "/".join(parts)
+                                    continue
+                                break
+                            if not target_in_git:
+                                line_count_cache[cpath] = -1
+                            else:
+                                res = subprocess.run(
+                                    ["git", "-C", str(wt), "show", f"{pinned_sha}:{target_in_git}"],
+                                    capture_output=True,
+                                )
+                                if res.returncode != 0:
+                                    line_count_cache[cpath] = -1
+                                else:
+                                    line_count_cache[cpath] = len(res.stdout.decode("utf-8", errors="replace").splitlines())
+                        else:
+                            tp = wt / cpath
+                            if not tp.is_file():
+                                line_count_cache[cpath] = -1
+                            else:
+                                line_count_cache[cpath] = len(tp.read_text(encoding="utf-8", errors="replace").splitlines())
+                    max_l = line_count_cache[cpath]
+                    if max_l < 0:
                         all_errors.append(f"Citation missing target file in {rel_cdp}:{lno}: {cpath}")
                         continue
-                    if tp not in line_count_cache:
-                        line_count_cache[tp] = len(tp.read_text(encoding="utf-8", errors="replace").splitlines())
-                    max_l = line_count_cache[tp]
                     nums = [int(x) for x in re.findall(r"\d+", lspec)]
                     if max_l == 0 and nums == [0, 0] or (max_l == 0 and nums == [0]):
                         continue

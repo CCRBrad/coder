@@ -1,7 +1,7 @@
 # Assumptions Register
-Title: Adopted Defaults and Architectural Assumptions | Pack version: 1 | Generated: 2026-11-22T02:45:00-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Final | Related: [open-questions.md](open-questions.md), [risk-register.md](risk-register.md), [../02-product/PRD.md](../02-product/PRD.md)
+Title: Adopted Defaults and Architectural Assumptions | Pack version: 1 | Generated: 2026-11-22T02:45:00-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Approved (`2026-11-23`) | Related: [open-questions.md](open-questions.md), [risk-register.md](risk-register.md), [../02-product/PRD.md](../02-product/PRD.md)
 
-In `MODE = autonomous`, recommended defaults below are adopted so the Planning Pack is 100% dispatch-ready while surfacing one-way-door items for owner confirmation at `T-0009` (`SP-02`).
+Owner sign-off (`2026-11-23`): Recommended defaults `ASM-001`..`ASM-006` confirmed for active sprint execution (`SP-01`+), with architectural/schema invariants enforced in **`T-0009` (`SP-02`)** and downstream verification suites.
 
 | ID | Assumption | Basis | Impact if Wrong | How and When Validated |
 |---|---|---|---|---|
