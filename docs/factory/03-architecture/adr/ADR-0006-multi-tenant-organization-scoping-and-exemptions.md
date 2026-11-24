@@ -2,7 +2,7 @@
 Title: ADR-0006 Multi-Tenant Organization Scoping and Explicit Allowlist | Pack version: 1 | Generated: 2026-11-22T02:40:30-05:00 | Source: https://github.com/coder/coder.git@9839406ff7c97859434761d2a356d7b07183502d | Status: Final | Related: [../data-model.md](../data-model.md), [../../05-plan/open-questions.md](../../05-plan/open-questions.md), [../../05-plan/tasks/T-0009.md](../../05-plan/tasks/T-0009.md)
 
 ## Status
-Proposed (Adopted Default via `ASM-002`; Pending Owner Sign-Off via `Q-002` + `T-0009` `A1` Gate) | **Door Type:** One-way door (core multi-tenancy schema boundary)
+Accepted (Signed off via Q-002 and enforced by T-0009 A1 gate) | **Door Type:** One-way door (core multi-tenancy schema boundary)
 
 ## Context and Problem Statement
 `AGENTS.md` states that every new resource must be scoped to an organization (`organization_id` column, org-scoped RBAC and routes), never deployment-wide (`CLM-012`) [E: AGENTS.md:L73 · Repository guardrails]. However, verified docs and schema intentionally split ownership: `organizations.md` documents deployment-wide AI Providers vs organization-scoped models, MCP servers, skills, and conversations [E: docs/ai-coder/agents/platform-controls/organizations.md:L14-L40 · What each scope owns], while `dump.sql` places `ai_providers`, `ai_model_prices`, `aigateway_keys`, and `chat_advisor_config` at deployment scope, `user_secrets` at user-personal scope, and `chat_model_configs`, `mcp_server_configs`, `chats`, `chat_projects`, and `skills` (`organization_id`) at organization scope (`DRF-001`) [E: coderd/database/migrations/000621_skills.up.sql:L1-L25 · skills]. Without an automated schema gate, future resources risk accidentally omitting `organization_id`.

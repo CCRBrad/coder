@@ -201,7 +201,7 @@ tasks:
     exemplar: false
     follows: []
     verify: ["go test -race -count=1 ./coderd/aibridged/... ./coderd/aibridgedserver/... ./coderd/audit/... ./coderd/connectionlog/...", "sh -ec 'pkgs=$(go list -buildvcs=false -f \"{{if and .Module (eq .Module.Path \\\"github.com/coder/coder/v2\\\")}}{{range .Imports}}{{if eq . \\\"testing\\\"}}{{$.ImportPath}}{{end}}{{end}}{{end}}\" -deps ./cmd/coder); test -z \"$pkgs\"'"]
-    status: todo
+    status: done
   - id: T-0006
     title: "Repair vacuous and goroutine-unsafe Go tests and pin backend characterization suites"
     spec: 05-plan/tasks/T-0006.md
@@ -222,7 +222,7 @@ tasks:
     exemplar: false
     follows: []
     verify: ["go test -race -count=1 ./coderd/agentmetrics/... ./coderd/x/chatd/chatstate/...", "go test -race -count=1 -run \"TestMemoryResourceMonitor|TestVolumeResourceMonitor\" ./coderd/agentapi", "go test -count=1 -run \"TestAPIKey_OK\" ./coderd && go test -count=1 -run \"TestProposeChatTitle_DebugRun|TestResolveFallbackModelConfigID\" ./coderd/x/chatd"]
-    status: todo
+    status: done
   - id: T-0007
     title: "Eliminate nil-slice panics, missing fallback returns, and in-transaction HTTP double writes"
     spec: 05-plan/tasks/T-0007.md
@@ -264,7 +264,7 @@ tasks:
     exemplar: true
     follows: []
     verify: ["pnpm --dir site test TemplateFilesPage WorkspaceBuildPage SecretsPageView WorkspacesPage", "pnpm --dir site run lint:check && pnpm --dir site run lint:oxlint && pnpm --dir site run lint:types"]
-    status: todo
+    status: done
   - id: T-0009
     title: "Codify multi-tenant table allowlist test and non-widening SQL migration contract"
     spec: 05-plan/tasks/T-0009.md
@@ -285,7 +285,7 @@ tasks:
     exemplar: false
     follows: []
     verify: ["go test -race -count=1 -run \"TestSchemaTenancyScoping\" ./coderd/database", "test $(wc -l < AGENTS.md) -le 150"]
-    status: todo
+    status: done
   - id: T-0010
     title: "Add NoActorErrorTest characterization across dbauthz SQL-filtered methods and dbpurge RBAC"
     spec: 05-plan/tasks/T-0010.md
