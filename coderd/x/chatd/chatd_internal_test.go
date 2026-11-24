@@ -4114,12 +4114,13 @@ func TestResolveFallbackModelConfigID(t *testing.T) {
 		ctx := testutil.Context(t, testutil.WaitShort)
 
 		owner := dbgen.User(t, db, database.User{})
+		orgID := newModelConfigOrg(t, db)
 		disabledProvider := newProvider(t, db, false)
-		model := newModelConfig(t, db, newModelConfigOrg(t, db), disabledProvider.ID, false)
+		model := newModelConfig(t, db, orgID, disabledProvider.ID, false)
 		server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{})
 
 		_, err := server.CreateChat(ctx, CreateOptions{
-			OrganizationID: uuid.New(),
+			OrganizationID: orgID,
 			OwnerID:        owner.ID,
 			Title:          "provider disabled create",
 			ModelConfigID:  model.ID,
