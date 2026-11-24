@@ -14,7 +14,7 @@ Pack version: 1 | Generated: 2026-11-22T13:45:00-05:00 | Source: https://github.
 - OUTPUT_DIR: `docs/factory/` on branch `factory/plan-20261119` in worktree `/Users/bradstrawbridge/.agents/workspaces/coder-factory-plan-20261119`
 
 ## Current Step
-- Step: COMPLETE (Phases A0 through A10, Part D1 Validator `0` errors, Part D2.1 Independent Claim Audit `98.21%` `PASS` across `670` citations / `4,062` cumulative audited citations, Part D2.2 Zero-Context Executability Audit `5 / 5 PASS` with `0` questions, and Part D3 Final Report).
+- Step: `SP-01` (`PH-0`) COMPLETE AND VERIFIED on `factory/exec-ph0` (`T-0001`, `T-0002`, `T-0003`, `T-0004` `done`; `VERIFIER_APPROVED`; `A2` exemplar sign-off complete on `T-0002` and `T-0004`; integrated `-race`, `go vet`, architecture, agent readiness, and slim CLI build gates green).
 
 ## Completed Items
 - [x] A0 Bootstrap, A1 Census (`13,258` files, `80` modules), A2 Intent Layer (`27` docs + deleted `.github/CODEOWNERS`, `80` claims), A3 Deep Read (`13,258 / 13,258` files `VERIFIED`, `1,864,032` FULL lines), A4 Cross-Cutting, A5 Git History, A6 Sandbox Reality Check, A7 Test Assessment, A8 Synthesis.
@@ -23,15 +23,16 @@ Pack version: 1 | Generated: 2026-11-22T13:45:00-05:00 | Source: https://github.
 - [x] Part D2.1 Independent Claim Audit (`07-verification/claim-audit.md`: Round 6 `658 / 670 = 98.21%` `PASS` >= `98.00%` bar; all 12 residual Round 6 notes also patched post-audit).
 - [x] Part D2.2 Independent Zero-Context Executability Audit (`07-verification/executability-audit.md`: `5 / 5 PASS`, `0` questions across `T-0001`, `T-0004`, `T-0015`, `T-0023`, `T-0024`).
 - [x] Part D3 Final Report written in `00-INDEX.md` and delivered to owner.
+- [x] `SP-01` (`PH-0`) Execution & Integration (`factory/exec-ph0`): Owner defaults `Q-001`..`Q-006` (`ASM-001`..`ASM-006`) signed off (`2026-11-23`); `T-0001`, `T-0002` (`A2` exemplar), `T-0003`, and `T-0004` (`A2` exemplar) verified read-only (`VERIFIER_APPROVED`), merged cleanly, passed integrated `-race` exit gate, and `05-plan/inbox.md` triaged (`7` rows).
 
 ## Ledger Totals (Verified)
 - Total files: `13,258` (`100.0%` `VERIFIED`: `9,074` `FULL` / `1,864,032` lines + `93` `STRUCTURED` + `4,091` `CATALOG`, `0` `PENDING`)
 
 ## In-Flight Items
-- None (`100%` complete).
+- None between sprints (`SP-01` complete).
 
 ## Next Concrete Action
-- Ready for owner confirmation of `Q-001`..`Q-006` defaults and `SP-01` 4-lane dispatch (`T-0001`..`T-0004`) via `06-factory/dispatch-prompts.md`.
+- Launch `SP-02` (`PH-0`): dispatch `T-0005`, `T-0006`, `T-0008` (`A2` FE1 exemplar), and `T-0009` (`A1` tenancy/migration gate & `Q-001`/`Q-002` human gate) in isolated task worktrees branched from `factory/exec-ph0`.
 
 ## Blockers
 - None.

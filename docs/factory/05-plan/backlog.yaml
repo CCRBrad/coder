@@ -117,7 +117,7 @@ tasks:
     exemplar: false
     follows: []
     verify: ["./scripts/check_architecture.sh", "go build -tags slim -o /tmp/coder-t0001 ./cmd/coder && rm -f /tmp/coder-t0001", "test $(wc -l < AGENTS.md) -le 150"]
-    status: todo
+    status: done
   - id: T-0002
     title: "Isolate chat Git OAuth token lookup by origin host and chat owner"
     spec: 05-plan/tasks/T-0002.md
@@ -138,7 +138,7 @@ tasks:
     exemplar: true
     follows: []
     verify: ["go test -race -count=1 -run \"TestResolveChatGitAccessToken|TestGetChatDiffContents\" ./coderd", "go vet ./coderd"]
-    status: todo
+    status: done
   - id: T-0003
     title: "Fix Terraform SafeEnviron canary split and isolate externalauth HTTP transport"
     spec: 05-plan/tasks/T-0003.md
@@ -159,7 +159,7 @@ tasks:
     exemplar: false
     follows: []
     verify: ["go test -race -count=1 ./provisioner/terraform/... ./coderd/externalauth/...", "go vet ./provisioner/terraform/... ./coderd/externalauth/..."]
-    status: todo
+    status: done
   - id: T-0004
     title: "Harden subjectCryptoKeyReader, OPA cancel-error handling, and regosql AST safety"
     spec: 05-plan/tasks/T-0004.md
@@ -180,7 +180,7 @@ tasks:
     exemplar: true
     follows: []
     verify: ["go test -race -count=1 ./coderd/rbac/...", "go test -race -count=1 -run \"TestAsKeyReader\" ./coderd/database/dbauthz"]
-    status: todo
+    status: done
   - id: T-0005
     title: "Bind AI Gateway delegated KeyId auth to in-memory transport and strip production testing import"
     spec: 05-plan/tasks/T-0005.md
