@@ -707,7 +707,7 @@ func TestAPIKey_OK(t *testing.T) {
 	// Then: the diff MUST NOT contain the generated key.
 	raw, err := json.Marshal(al)
 	require.NoError(t, err)
-	require.NotContains(t, res.Key, string(raw))
+	require.NotContains(t, string(raw), res.Key)
 }
 
 func TestAPIKey_Deleted(t *testing.T) {

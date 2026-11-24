@@ -323,6 +323,10 @@ func TestMemoryResourceMonitor(t *testing.T) {
 			} else {
 				require.Len(t, sent, 0)
 			}
+
+			monitor, err := api.Database.FetchMemoryResourceMonitorsByAgentID(context.Background(), api.AgentID)
+			require.NoError(t, err)
+			require.Equal(t, tt.expectState, monitor.State)
 		})
 	}
 }
@@ -772,6 +776,11 @@ func TestVolumeResourceMonitor(t *testing.T) {
 			} else {
 				require.Len(t, sent, 0)
 			}
+
+			monitors, err := api.Database.FetchVolumesResourceMonitorsByAgentID(context.Background(), api.AgentID)
+			require.NoError(t, err)
+			require.Len(t, monitors, 1)
+			require.Equal(t, tt.expectState, monitors[0].State)
 		})
 	}
 }
