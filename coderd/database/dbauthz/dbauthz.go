@@ -80,7 +80,7 @@ func logNotAuthorizedError(ctx context.Context, logger slog.Logger, err error) e
 	internalError := new(rbac.UnauthorizedError)
 	if err != nil && xerrors.As(err, &internalError) {
 		e := new(topdown.Error)
-		if xerrors.As(err, &e) || e.Code == topdown.CancelErr {
+		if xerrors.As(err, &e) && e != nil && e.Code == topdown.CancelErr {
 			// For some reason rego changes a canceled context to a topdown.CancelErr. We
 			// expect to check for canceled context errors if the user cancels the request,
 			// so we should change the error to a context.Canceled error.
@@ -352,10 +352,10 @@ var (
 		ID:           uuid.Nil.String(),
 		Roles: rbac.Roles([]rbac.Role{
 			{
-				Identifier:  rbac.RoleIdentifier{Name: "keyrotator"},
-				DisplayName: "Key Rotator",
+				Identifier:  rbac.RoleIdentifier{Name: "keyreader"},
+				DisplayName: "Key Reader",
 				Site: rbac.Permissions(map[string][]policy.Action{
-					rbac.ResourceCryptoKey.Type: {policy.WildcardSymbol},
+					rbac.ResourceCryptoKey.Type: {policy.ActionRead},
 				}),
 				User:    []rbac.Permission{},
 				ByOrgID: map[string]rbac.OrgPermissions{},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/brianvoe/gofakeit/v7"
 	"github.com/google/uuid"
+	"github.com/open-policy-agent/opa/topdown"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/require"
@@ -8518,5 +8520,118 @@ func TestAsExternalAuthChecker(t *testing.T) {
 			err := auth.Authorize(ctx, actor, policy.ActionRead, res)
 			require.Error(t, err, "%s read should be denied", res.Type)
 		}
+	})
+}
+
+func TestAsKeyReader_ReadOnly(t *testing.T) {
+	t.Parallel()
+
+	ctx := dbauthz.AsKeyReader(context.Background())
+	actor, ok := dbauthz.ActorFromContext(ctx)
+	require.True(t, ok, "actor must be present")
+	require.Equal(t, rbac.SubjectTypeCryptoKeyReader, actor.Type)
+
+	t.Run("RoleMetadata", func(t *testing.T) {
+		t.Parallel()
+		require.Equal(t, []rbac.RoleIdentifier{{Name: "keyreader"}}, actor.SafeRoleNames())
+		roles, err := actor.Roles.Expand()
+		require.NoError(t, err)
+		require.Len(t, roles, 1)
+		require.Equal(t, "Key Reader", roles[0].DisplayName)
+	})
+
+	newQuerier := func(t *testing.T) (*dbmock.MockStore, database.Store) {
+		t.Helper()
+		db := dbmock.NewMockStore(gomock.NewController(t))
+		db.EXPECT().Wrappers().Return([]string{}).Times(1)
+		auth := rbac.NewStrictCachingAuthorizer(prometheus.NewRegistry())
+		return db, dbauthz.New(db, auth, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+	}
+
+	t.Run("GetCryptoKeys_Allowed", func(t *testing.T) {
+		t.Parallel()
+		db, q := newQuerier(t)
+		db.EXPECT().GetCryptoKeys(gomock.Any()).Return([]database.CryptoKey{}, nil).Times(1)
+
+		keys, err := q.GetCryptoKeys(ctx)
+		require.NoError(t, err)
+		require.Empty(t, keys)
+	})
+
+	t.Run("InsertCryptoKey_Denied", func(t *testing.T) {
+		t.Parallel()
+		db, q := newQuerier(t)
+		arg := database.InsertCryptoKeyParams{Feature: database.CryptoKeyFeatureWorkspaceAppsAPIKey}
+		db.EXPECT().InsertCryptoKey(gomock.Any(), arg).Return(database.CryptoKey{}, nil).AnyTimes()
+
+		_, err := q.InsertCryptoKey(ctx, arg)
+		require.Error(t, err)
+		require.ErrorAs(t, err, &dbauthz.NotAuthorizedError{})
+	})
+
+	t.Run("UpdateCryptoKeyDeletesAt_Denied", func(t *testing.T) {
+		t.Parallel()
+		db, q := newQuerier(t)
+		arg := database.UpdateCryptoKeyDeletesAtParams{
+			Feature:   database.CryptoKeyFeatureWorkspaceAppsAPIKey,
+			Sequence:  4,
+			DeletesAt: sql.NullTime{Time: time.Now(), Valid: true},
+		}
+		db.EXPECT().UpdateCryptoKeyDeletesAt(gomock.Any(), arg).Return(database.CryptoKey{}, nil).AnyTimes()
+
+		_, err := q.UpdateCryptoKeyDeletesAt(ctx, arg)
+		require.Error(t, err)
+		require.ErrorAs(t, err, &dbauthz.NotAuthorizedError{})
+	})
+
+	t.Run("DeleteCryptoKey_Denied", func(t *testing.T) {
+		t.Parallel()
+		db, q := newQuerier(t)
+		arg := database.DeleteCryptoKeyParams{
+			Feature:  database.CryptoKeyFeatureWorkspaceAppsAPIKey,
+			Sequence: 4,
+		}
+		db.EXPECT().DeleteCryptoKey(gomock.Any(), arg).Return(database.CryptoKey{}, nil).AnyTimes()
+
+		_, err := q.DeleteCryptoKey(ctx, arg)
+		require.Error(t, err)
+		require.ErrorAs(t, err, &dbauthz.NotAuthorizedError{})
+	})
+}
+
+func TestLogNotAuthorizedError_NonCancelTopdown(t *testing.T) {
+	t.Parallel()
+
+	t.Run("NonCancelTopdownNotCanceled", func(t *testing.T) {
+		t.Parallel()
+		db := dbmock.NewMockStore(gomock.NewController(t))
+		db.EXPECT().Wrappers().Return([]string{}).Times(1)
+		topErr := &topdown.Error{Code: topdown.InternalErr, Message: "internal evaluation failure"}
+		az := (&coderdtest.FakeAuthorizer{}).AlwaysReturn(
+			rbac.ForbiddenWithInternal(topErr, rbac.Subject{ID: "u1"}, policy.ActionRead, rbac.ResourceCryptoKey, nil),
+		)
+		q := dbauthz.New(db, az, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+		ctx := dbauthz.As(context.Background(), coderdtest.RandomRBACSubject())
+
+		_, err := q.GetCryptoKeys(ctx)
+		require.Error(t, err)
+		require.False(t, errors.Is(err, context.Canceled), "non-cancel topdown error must not become context.Canceled: %v", err)
+		require.ErrorAs(t, err, &dbauthz.NotAuthorizedError{})
+	})
+
+	t.Run("CancelTopdownConvertedToCanceled", func(t *testing.T) {
+		t.Parallel()
+		db := dbmock.NewMockStore(gomock.NewController(t))
+		db.EXPECT().Wrappers().Return([]string{}).Times(1)
+		topErr := &topdown.Error{Code: topdown.CancelErr, Message: "canceled"}
+		az := (&coderdtest.FakeAuthorizer{}).AlwaysReturn(
+			rbac.ForbiddenWithInternal(topErr, rbac.Subject{ID: "u1"}, policy.ActionRead, rbac.ResourceCryptoKey, nil),
+		)
+		q := dbauthz.New(db, az, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+		ctx := dbauthz.As(context.Background(), coderdtest.RandomRBACSubject())
+
+		_, err := q.GetCryptoKeys(ctx)
+		require.Error(t, err)
+		require.ErrorIs(t, err, context.Canceled)
 	})
 }
