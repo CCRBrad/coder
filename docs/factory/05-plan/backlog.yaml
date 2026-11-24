@@ -195,12 +195,12 @@ tasks:
     risk: High
     autonomy: A2
     depends_on: [T-0001]
-    owns: ["coderd/aibridged/http.go", "coderd/aibridged/testhooks.go", "coderd/aibridged/export_test.go", "coderd/aibridged/aibridged_test.go", "coderd/aibridgedserver/aibridgedserver.go", "coderd/aibridgedserver/aibridgedserver_test.go"]
+    owns: ["coderd/aibridged.go", "coderd/aibridged/http.go", "coderd/aibridged/testhooks.go", "coderd/aibridged/export_test.go", "coderd/aibridged/aibridged_test.go", "coderd/aibridgedserver/aibridgedserver.go", "coderd/aibridgedserver/aibridgedserver_test.go", "coderd/audit/audit.go", "coderd/connectionlog/connectionlog.go"]
     hot_files: []
     traces_to: [FR-004, NFR-004, NFR-009, SEC-004, BUG-005, DRF-017, ADR-0005, RISK-002]
     exemplar: false
     follows: []
-    verify: ["go test -race -count=1 ./coderd/aibridged/... ./coderd/aibridgedserver/...", "sh -c '! go list -deps ./cmd/coder | grep -qx testing'"]
+    verify: ["go test -race -count=1 ./coderd/aibridged/... ./coderd/aibridgedserver/... ./coderd/audit/... ./coderd/connectionlog/...", "sh -ec 'pkgs=$(go list -buildvcs=false -f \"{{if and .Module (eq .Module.Path \\\"github.com/coder/coder/v2\\\")}}{{range .Imports}}{{if eq . \\\"testing\\\"}}{{$.ImportPath}}{{end}}{{end}}{{end}}\" -deps ./cmd/coder); test -z \"$pkgs\"'"]
     status: todo
   - id: T-0006
     title: "Repair vacuous and goroutine-unsafe Go tests and pin backend characterization suites"
