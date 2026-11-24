@@ -483,6 +483,12 @@ func childBuildRequestFromOrchestration(orchestration database.WorkspaceBuildOrc
 	return request, nil
 }
 
+type noopUsageChecker struct{}
+
+func (noopUsageChecker) CheckBuildUsage(context.Context, database.Store, *database.TemplateVersion, database.WorkspaceTransition) (wsbuilder.UsageCheckResponse, error) {
+	return wsbuilder.UsageCheckResponse{Permitted: true}, nil
+}
+
 func (o *Orchestrator) createBuild(
 	ctx context.Context,
 	tx database.Store,
@@ -491,7 +497,13 @@ func (o *Orchestrator) createBuild(
 	request codersdk.CreateWorkspaceBuildRequest,
 ) (*database.WorkspaceBuild, *database.ProvisionerJob, error) {
 	transition := database.WorkspaceTransition(request.Transition)
-	builder := wsbuilder.New(workspace, transition, *o.buildUsageChecker.Load()).
+	var usageChecker wsbuilder.UsageChecker = noopUsageChecker{}
+	if o.buildUsageChecker != nil {
+		if checker := o.buildUsageChecker.Load(); checker != nil && *checker != nil {
+			usageChecker = *checker
+		}
+	}
+	builder := wsbuilder.New(workspace, transition, usageChecker).
 		Initiator(initiatorID).
 		RichParameterValues(request.RichParameterValues).
 		LogLevel(string(request.LogLevel)).

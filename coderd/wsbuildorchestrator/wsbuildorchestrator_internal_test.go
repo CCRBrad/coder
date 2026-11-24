@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -17,6 +18,8 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/database/pubsub"
+	"github.com/coder/coder/v2/coderd/files"
+	"github.com/coder/coder/v2/coderd/wsbuilder"
 	"github.com/coder/coder/v2/coderd/wspubsub"
 	"github.com/coder/coder/v2/testutil"
 	"github.com/coder/quartz"
@@ -424,4 +427,124 @@ func TestWorkspaceBuildOrchestratorRetriesUnexpectedError(t *testing.T) {
 	require.False(t, store.retryParams.NextRetryAfter.IsZero())
 	require.True(t, store.retryParams.Error.Valid)
 	require.Contains(t, store.retryParams.Error.String, "boom")
+}
+
+func TestNilBuildUsageChecker(t *testing.T) {
+	t.Parallel()
+
+	var nilInterfaceChecker wsbuilder.UsageChecker
+	nilInterfacePtr := &atomic.Pointer[wsbuilder.UsageChecker]{}
+	nilInterfacePtr.Store(&nilInterfaceChecker)
+
+	cases := []struct {
+		name              string
+		buildUsageChecker *atomic.Pointer[wsbuilder.UsageChecker]
+		useOtherInitiator bool
+	}{
+		{
+			name:              "NilAtomicPointer",
+			buildUsageChecker: nil,
+		},
+		{
+			name:              "UninitializedAtomicPointerLoadNil",
+			buildUsageChecker: &atomic.Pointer[wsbuilder.UsageChecker]{},
+		},
+		{
+			name:              "PointerHoldingNilInterface",
+			buildUsageChecker: nilInterfacePtr,
+		},
+		{
+			// Pins the intentional nil authFunc invariant at createBuild
+			// (wsbuildorchestrator.go:512-523): child builds are authorized
+			// when the orchestration row is created, so createBuild passes
+			// nil authFunc even when the initiator is a separate user and
+			// ctx carries no user RBAC subject.
+			name:              "IntentionalNilAuthFuncAllowsSeparateInitiator",
+			buildUsageChecker: &atomic.Pointer[wsbuilder.UsageChecker]{},
+			useOtherInitiator: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := testutil.Context(t, testutil.WaitShort)
+			db, _, rawDB := dbtestutil.NewDBWithSQLDB(t)
+
+			now := dbtime.Now()
+			org := dbgen.Organization(t, db, database.Organization{})
+			owner := dbgen.User(t, db, database.User{})
+			initiator := owner
+			if tc.useOtherInitiator {
+				initiator = dbgen.User(t, db, database.User{})
+			}
+			versionJob := dbgen.ProvisionerJob(t, db, nil, database.ProvisionerJob{
+				OrganizationID: org.ID,
+				Type:           database.ProvisionerJobTypeTemplateVersionImport,
+				Provisioner:    database.ProvisionerTypeEcho,
+				StartedAt:      sql.NullTime{Time: now, Valid: true},
+				CompletedAt:    sql.NullTime{Time: now, Valid: true},
+			})
+			version := dbgen.TemplateVersion(t, db, database.TemplateVersion{
+				OrganizationID: org.ID,
+				JobID:          versionJob.ID,
+				CreatedBy:      owner.ID,
+			})
+			template := dbgen.Template(t, db, database.Template{
+				OrganizationID:  org.ID,
+				ActiveVersionID: version.ID,
+				CreatedBy:       owner.ID,
+			})
+			_, err := rawDB.ExecContext(ctx, "UPDATE template_versions SET template_id = $1 WHERE id = $2", template.ID, version.ID)
+			require.NoError(t, err)
+			workspace := dbgen.Workspace(t, db, database.WorkspaceTable{
+				OwnerID:        owner.ID,
+				OrganizationID: org.ID,
+				TemplateID:     template.ID,
+			})
+			parentJob := dbgen.ProvisionerJob(t, db, nil, database.ProvisionerJob{
+				OrganizationID: org.ID,
+				InitiatorID:    initiator.ID,
+				Type:           database.ProvisionerJobTypeWorkspaceBuild,
+				Provisioner:    database.ProvisionerTypeEcho,
+				StartedAt:      sql.NullTime{Time: now, Valid: true},
+				CompletedAt:    sql.NullTime{Time: now, Valid: true},
+			})
+			parentBuild := dbgen.WorkspaceBuild(t, db, database.WorkspaceBuild{
+				WorkspaceID:       workspace.ID,
+				TemplateVersionID: version.ID,
+				JobID:             parentJob.ID,
+				InitiatorID:       initiator.ID,
+				Transition:        database.WorkspaceTransitionStop,
+				Reason:            database.BuildReasonInitiator,
+			})
+			_, err = db.InsertWorkspaceBuildOrchestration(ctx, database.InsertWorkspaceBuildOrchestrationParams{
+				ID:                       uuid.New(),
+				CreatedAt:                now,
+				UpdatedAt:                now,
+				ParentBuildID:            parentBuild.ID,
+				ChildTransition:          database.WorkspaceTransitionStart,
+				ChildRichParameterValues: json.RawMessage("[]"),
+			})
+			require.NoError(t, err)
+
+			o := New(Options{
+				Logger:            testutil.Logger(t),
+				Database:          db,
+				Pubsub:            pubsub.NewInMemory(),
+				FileCache:         files.New(nil, nil),
+				BuildUsageChecker: tc.buildUsageChecker,
+			})
+
+			found, err := o.processNext(ctx)
+			require.NoError(t, err)
+			require.True(t, found)
+
+			orchestration, err := dbtestutil.GetWorkspaceBuildOrchestrationByParentBuildID(ctx, rawDB, parentBuild.ID)
+			require.NoError(t, err)
+			require.Equal(t, "completed", orchestration.Status, "orchestration error: %s", orchestration.Error.String)
+			require.True(t, orchestration.ChildBuildID.Valid)
+		})
+	}
 }
