@@ -153,7 +153,7 @@ tasks:
     risk: Medium
     autonomy: A2
     depends_on: []
-    owns: ["provisioner/terraform/safeenv.go", "provisioner/terraform/safeenv_internal_test.go", "coderd/externalauth/externalauth.go", "coderd/externalauth/externalauth_test.go"]
+    owns: ["provisioner/terraform/safeenv.go", "provisioner/terraform/safeenv_internal_test.go", "coderd/externalauth/externalauth.go", "coderd/externalauth/externalauth_internal_test.go", "coderd/externalauth/externalauth_test.go"]
     hot_files: []
     traces_to: [FR-002, FR-003, NFR-004, SEC-002, SEC-003, DEAD-001, PPR-024, RISK-001]
     exemplar: false
