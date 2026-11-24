@@ -9,3 +9,6 @@ Do **not** expand your task scope or edit files outside your task's `Owns` list 
 
 | Discovered At (ISO-8601) | Discovering Task | Severity (`P0`-`P3`) | Location (`[E: path:Lx-Ly · symbol]`) | Summary of Discovered Issue | Triage Status (`NEW` / `PROMOTED` / `DEFERRED`) |
 |---|---|---|---|---|---|
+| 2026-11-24T02:16:00Z | T-0001 | P2 | [E: scripts/githooks/pre-commit:L31-L38 · pre-commit] | Linked worktrees under `.agents/workspaces/` have `.git` as a pointer file, so Go 1.26 (`vcs.isVCSRoot` `isDir: true`) walks up to `.agents/.git` and exits 128 on `go build` unless `-buildvcs=false` or `GOFLAGS=-buildvcs=false` is set. | NEW |
+| 2026-11-24T02:16:00Z | T-0001 | P3 | [E: docs/factory/_working/validate_pack.py:L519-L520 · main] | `validate_pack.py` defaults `--worktree` to `coder-factory-plan-20261119` instead of the current working directory; worker worktrees must pass `--worktree .`. | NEW |
+| 2026-11-24T02:17:00Z | T-0001 | P3 | [E: scripts/githooks/pre-commit:L40-L43 · pre-commit] | `scripts/githooks/pre-commit` runs `git config --worktree core.hooksPath scripts/githooks` under `set -euo pipefail`, which exits 128 in linked worktrees unless `extensions.worktreeConfig` is enabled first. | NEW |
