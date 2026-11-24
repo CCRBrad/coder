@@ -3,7 +3,9 @@ package coderd_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -2710,4 +2712,150 @@ func TestTemplateVersionHasExternalAgent(t *testing.T) {
 	version, err := client.TemplateVersion(ctx, version.ID)
 	require.NoError(t, err)
 	require.True(t, version.HasExternalAgent)
+}
+
+type emptyJobsTemplateVersionStore struct {
+	database.Store
+	returnEmptyJobs        bool
+	returnNoVersionRows    bool
+	failInsertProvisionJob bool
+}
+
+func (s emptyJobsTemplateVersionStore) InTx(fn func(database.Store) error, txOpts *database.TxOptions) error {
+	return s.Store.InTx(func(tx database.Store) error {
+		return fn(emptyJobsTemplateVersionStore{
+			Store:                  tx,
+			returnEmptyJobs:        s.returnEmptyJobs,
+			returnNoVersionRows:    s.returnNoVersionRows,
+			failInsertProvisionJob: s.failInsertProvisionJob,
+		})
+	}, txOpts)
+}
+
+func (s emptyJobsTemplateVersionStore) GetProvisionerJobsByIDsWithQueuePosition(ctx context.Context, arg database.GetProvisionerJobsByIDsWithQueuePositionParams) ([]database.GetProvisionerJobsByIDsWithQueuePositionRow, error) {
+	if s.returnEmptyJobs {
+		return nil, nil
+	}
+	return s.Store.GetProvisionerJobsByIDsWithQueuePosition(ctx, arg)
+}
+
+func (s emptyJobsTemplateVersionStore) GetTemplateVersionsByTemplateID(ctx context.Context, arg database.GetTemplateVersionsByTemplateIDParams) ([]database.TemplateVersion, error) {
+	if s.returnNoVersionRows {
+		return nil, sql.ErrNoRows
+	}
+	return s.Store.GetTemplateVersionsByTemplateID(ctx, arg)
+}
+
+func (s emptyJobsTemplateVersionStore) InsertProvisionerJob(ctx context.Context, arg database.InsertProvisionerJobParams) (database.ProvisionerJob, error) {
+	if s.failInsertProvisionJob {
+		return database.ProvisionerJob{}, errors.New("insert job failed")
+	}
+	return s.Store.InsertProvisionerJob(ctx, arg)
+}
+
+func TestTemplateVersion_EmptyJobsAndInTxSingleWrite(t *testing.T) {
+	t.Parallel()
+
+	t.Run("EmptyJobsSliceReturns500WithoutPanic", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
+		db, ps := dbtestutil.NewDB(t)
+		// Seed a real server to create org, template, and two template versions.
+		seedClient := coderdtest.New(t, &coderdtest.Options{
+			Database:                 db,
+			Pubsub:                   ps,
+			IncludeProvisionerDaemon: true,
+		})
+		user := coderdtest.CreateFirstUser(t, seedClient)
+		v1 := coderdtest.CreateTemplateVersion(t, seedClient, user.OrganizationID, &echo.Responses{
+			Parse:          echo.ParseComplete,
+			ProvisionPlan:  echo.PlanComplete,
+			ProvisionApply: echo.ApplyComplete,
+		})
+		coderdtest.AwaitTemplateVersionJobCompleted(t, seedClient, v1.ID)
+		tpl := coderdtest.CreateTemplate(t, seedClient, user.OrganizationID, v1.ID)
+		v2 := coderdtest.CreateTemplateVersion(t, seedClient, user.OrganizationID, &echo.Responses{
+			Parse:          echo.ParseComplete,
+			ProvisionPlan:  echo.PlanComplete,
+			ProvisionApply: echo.ApplyComplete,
+		}, func(req *codersdk.CreateTemplateVersionRequest) {
+			req.TemplateID = tpl.ID
+		})
+		coderdtest.AwaitTemplateVersionJobCompleted(t, seedClient, v2.ID)
+
+		// Serve over the wrapped store that returns ([]row{}, nil) for job lookups.
+		wrappedClient := coderdtest.New(t, &coderdtest.Options{
+			Database: emptyJobsTemplateVersionStore{Store: db, returnEmptyJobs: true},
+			Pubsub:   ps,
+		})
+		wrappedClient.SetSessionToken(seedClient.SessionToken())
+
+		// 1. templateVersion
+		_, err := wrappedClient.TemplateVersion(ctx, v2.ID)
+		require.Equal(t, http.StatusInternalServerError, coderdtest.SDKError(t, err).StatusCode())
+		// 2. patchTemplateVersion (updates name in InTx before post-tx job fetch fails)
+		const patchedName = "renamed-v2"
+		_, err = wrappedClient.UpdateTemplateVersion(ctx, v2.ID, codersdk.PatchTemplateVersionRequest{Name: patchedName})
+		require.Equal(t, http.StatusInternalServerError, coderdtest.SDKError(t, err).StatusCode())
+		// 3. templateVersionByName
+		_, err = wrappedClient.TemplateVersionByName(ctx, tpl.ID, patchedName)
+		require.Equal(t, http.StatusInternalServerError, coderdtest.SDKError(t, err).StatusCode())
+		// 4. templateVersionByOrganizationTemplateAndName
+		resp, err := wrappedClient.Request(ctx, http.MethodGet, "/api/v2/organizations/"+user.OrganizationID.String()+"/templates/"+tpl.Name+"/versions/"+patchedName, nil)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+		_ = resp.Body.Close()
+		// 5. previousTemplateVersionByOrganizationTemplateAndName
+		resp, err = wrappedClient.Request(ctx, http.MethodGet, "/api/v2/organizations/"+user.OrganizationID.String()+"/templates/"+tpl.Name+"/versions/"+patchedName+"/previous", nil)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+		_ = resp.Body.Close()
+		// 6. templateVersionsByTemplate (!exists branch after InTx)
+		_, err = wrappedClient.TemplateVersionsByTemplate(ctx, codersdk.TemplateVersionsByTemplateRequest{TemplateID: tpl.ID})
+		require.Equal(t, http.StatusInternalServerError, coderdtest.SDKError(t, err).StatusCode())
+	})
+
+	t.Run("TemplateVersionsByTemplate_NoRowsReturns200EmptySlice", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
+		db, ps := dbtestutil.NewDB(t)
+		seedClient := coderdtest.New(t, &coderdtest.Options{Database: db, Pubsub: ps})
+		user := coderdtest.CreateFirstUser(t, seedClient)
+		v1 := coderdtest.CreateTemplateVersion(t, seedClient, user.OrganizationID, nil)
+		tpl := coderdtest.CreateTemplate(t, seedClient, user.OrganizationID, v1.ID)
+
+		wrappedClient := coderdtest.New(t, &coderdtest.Options{
+			Database: emptyJobsTemplateVersionStore{Store: db, returnNoVersionRows: true},
+			Pubsub:   ps,
+		})
+		wrappedClient.SetSessionToken(seedClient.SessionToken())
+
+		versions, err := wrappedClient.TemplateVersionsByTemplate(ctx, codersdk.TemplateVersionsByTemplateRequest{TemplateID: tpl.ID})
+		require.NoError(t, err)
+		require.Empty(t, versions)
+	})
+
+	t.Run("PostTemplateVersionsByOrganization_InTxErrorWritesSingleResponse", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
+		db, ps := dbtestutil.NewDB(t)
+		seedClient := coderdtest.New(t, &coderdtest.Options{Database: db, Pubsub: ps})
+		user := coderdtest.CreateFirstUser(t, seedClient)
+
+		wrappedClient := coderdtest.New(t, &coderdtest.Options{
+			Database: emptyJobsTemplateVersionStore{Store: db, failInsertProvisionJob: true},
+			Pubsub:   ps,
+		})
+		wrappedClient.SetSessionToken(seedClient.SessionToken())
+
+		file, err := wrappedClient.Upload(ctx, codersdk.ContentTypeTar, bytes.NewReader([]byte{}))
+		require.NoError(t, err)
+		_, err = wrappedClient.CreateTemplateVersion(ctx, user.OrganizationID, codersdk.CreateTemplateVersionRequest{
+			Name:          "tx-err-test",
+			StorageMethod: codersdk.ProvisionerStorageMethodFile,
+			FileID:        file.ID,
+			Provisioner:   codersdk.ProvisionerTypeEcho,
+		})
+		require.Equal(t, http.StatusInternalServerError, coderdtest.SDKError(t, err).StatusCode())
+	})
 }
