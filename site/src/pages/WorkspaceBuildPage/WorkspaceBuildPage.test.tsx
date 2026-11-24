@@ -116,11 +116,13 @@ describe("WorkspaceBuildPage", () => {
 		);
 
 		expect(mockServer).toBeDefined();
-		mockServer?.publishMessage(
-			new MessageEvent("message", {
-				data: JSON.stringify(MockWorkspaceAgentLogs),
-			}),
-		);
+		act(() => {
+			mockServer?.publishMessage(
+				new MessageEvent("message", {
+					data: JSON.stringify(MockWorkspaceAgentLogs),
+				}),
+			);
+		});
 
 		await screen.findByText(MockWorkspaceAgentLogs[0].output);
 	});

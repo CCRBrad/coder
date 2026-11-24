@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
 	type CreateUserSecretRequest,
@@ -17,11 +17,11 @@ import {
 import { render } from "#/testHelpers/renderHelpers";
 import { SecretsPageView } from "./SecretsPageView";
 
-const visibleSecrets = MockUserSecrets.slice(0, 4);
+const mockVisibleSecrets = MockUserSecrets.slice(0, 4);
 const TEST_SECRET_VALUE = "test-value";
 
 const findVisibleSecretByName = (name: string): UserSecret => {
-	const secret = visibleSecrets.find((item) => item.name === name);
+	const secret = mockVisibleSecrets.find((item) => item.name === name);
 	if (!secret) {
 		throw new Error(`Expected visible secret named ${name}`);
 	}
@@ -63,7 +63,7 @@ const renderSecretsPageView = (overrides: SecretsPageViewOverrides = {}) => {
 
 	render(
 		<SecretsPageView
-			secrets={visibleSecrets}
+			secrets={mockVisibleSecrets}
 			filePathEnabled
 			isLoading={false}
 			hasLoaded
@@ -187,8 +187,7 @@ describe("SecretsPageView", () => {
 
 		await waitFor(() => expect(onCreateSecret).toHaveBeenCalledTimes(1));
 
-		const envInput = screen.getByLabelText("Environment variable");
-		await user.clear(envInput);
+		await user.clear(screen.getByLabelText("Environment variable"));
 		await user.paste("UNIQUE_API_KEY");
 		await user.click(screen.getByRole("button", { name: "Save" }));
 
@@ -235,8 +234,7 @@ describe("SecretsPageView", () => {
 
 		await openEditSecretDialog(user, secret.name);
 
-		const description = screen.getByLabelText("Description");
-		await user.clear(description);
+		await user.clear(screen.getByLabelText("Description"));
 		await user.paste("Updated example description");
 		await user.click(screen.getByRole("button", { name: "Update" }));
 
@@ -305,8 +303,7 @@ describe("SecretsPageView", () => {
 
 		await openEditSecretDialog(user, secret.name);
 
-		const description = screen.getByLabelText("Description");
-		await user.clear(description);
+		await user.clear(screen.getByLabelText("Description"));
 		await user.paste("Retried description");
 		await user.click(screen.getByLabelText("Value"));
 		await user.paste(TEST_SECRET_VALUE);
@@ -409,7 +406,10 @@ describe("SecretsPageView", () => {
 		await user.upload(input, new File(["B=2"], "second.env"));
 		expect(onImportSecrets).toHaveBeenCalledTimes(1);
 
-		deferred.resolve(MockImportedUserSecrets);
+		await act(async () => {
+			deferred.resolve(MockImportedUserSecrets);
+			await deferred.promise;
+		});
 	});
 
 	it("skips import when reading the selected file fails", async () => {
@@ -437,7 +437,7 @@ describe("SecretsPageView", () => {
 		const enabledSecret = findVisibleSecretByName("EXAMPLE_TOKEN");
 		const targetlessSecret = findVisibleSecretByName("SERVICE_PASSWORD");
 		const { onToggleSecretEnabled } = renderSecretsPageView({
-			secrets: [...visibleSecrets, MockDisabledFileOnlyUserSecret],
+			secrets: [...mockVisibleSecrets, MockDisabledFileOnlyUserSecret],
 			filePathEnabled: false,
 		});
 

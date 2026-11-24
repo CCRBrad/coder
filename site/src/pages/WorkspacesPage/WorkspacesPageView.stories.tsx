@@ -62,7 +62,6 @@ const workspaces = WorkspaceStatuses.map((status) =>
 	createWorkspace(status, status),
 );
 
-// Additional Workspaces with deterministic timestamps
 const additionalWorkspaces: Record<string, Workspace> = {
 	today: createWorkspace(
 		"running-outdated",

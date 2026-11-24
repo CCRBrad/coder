@@ -44,12 +44,6 @@ const mockOutdatedWorkspace: Workspace = {
 	name: "ws-outdated",
 };
 
-const mockDormantWorkspace: Workspace = {
-	...MockDormantOutdatedWorkspace,
-	id: "ws-dormant",
-	name: "ws-dormant",
-};
-
 type CapturedWorkspaceQuery = {
 	q: string | null;
 	limit: string | null;
@@ -265,7 +259,7 @@ describe("WorkspacesPage", () => {
 		const user = userEvent.setup();
 		const { buildMutations } = setupWorkspaceHandlers([
 			mockOutdatedWorkspace,
-			mockDormantWorkspace,
+			MockDormantOutdatedWorkspace,
 			mockStoppedWorkspace,
 		]);
 

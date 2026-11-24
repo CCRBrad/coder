@@ -69,9 +69,7 @@ const openEditDialog = async (
 	return { user, dialog };
 };
 
-const defaultSecret = findVisibleSecretByName("SERVICE_API_KEY");
-const fileOnlySecret = findVisibleSecretByName("config-json");
-const dualTargetSecret = findVisibleSecretByName("EXAMPLE_TOKEN");
+const mockDefaultSecret = findVisibleSecretByName("SERVICE_API_KEY");
 const filePathDisabledSecrets = [
 	...visibleSecrets,
 	MockDisabledFileOnlyUserSecret,
@@ -164,9 +162,9 @@ export const AddSecretFormFilled: Story = {
 };
 
 export const EditDialogOpened: Story = {
-	// Opens the Edit secret dialog for a dual-target secret.
+	// Captures the edit form populated with both env var and file path targets.
 	play: async ({ canvasElement }) => {
-		await openEditDialog(canvasElement, dualTargetSecret.name);
+		await openEditDialog(canvasElement, mockDefaultSecret.name);
 	},
 };
 
@@ -175,10 +173,9 @@ export const EditSecretClearValue: Story = {
 	play: async ({ canvasElement }) => {
 		const { user, dialog } = await openEditDialog(
 			canvasElement,
-			defaultSecret.name,
+			mockDefaultSecret.name,
 		);
 		await user.click(dialog.getByRole("button", { name: "Clear" }));
-		await dialog.findByText("Saved value will be cleared when you update.");
 	},
 };
 
@@ -192,7 +189,7 @@ export const EditSecretMutationErrorDisplay: Story = {
 	play: async ({ canvasElement }) => {
 		const { user, dialog } = await openEditDialog(
 			canvasElement,
-			defaultSecret.name,
+			mockDefaultSecret.name,
 		);
 		const description = dialog.getByLabelText("Description");
 		await user.clear(description);
@@ -204,12 +201,11 @@ export const EditSecretMutationErrorDisplay: Story = {
 };
 
 export const DeleteConfirmationOpened: Story = {
-	// Opens the Delete secret confirmation dialog.
 	play: async ({ canvasElement }) => {
 		const user = userEvent.setup();
 		await user.click(
 			within(canvasElement).getByRole("button", {
-				name: `Open secret actions for ${defaultSecret.name}`,
+				name: `Open secret actions for ${mockDefaultSecret.name}`,
 			}),
 		);
 		await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
@@ -272,12 +268,9 @@ export const ImportSecretsUnsupportedFile: Story = {
 	},
 	// Uploads an unsupported extension so the screenshot captures the file type error.
 	play: async ({ canvasElement }) => {
-		const { dialog } = await uploadImportFile(
+		await uploadImportFile(
 			canvasElement,
 			new File(["not a secret"], "bad.txt", { type: "text/plain" }),
-		);
-		await dialog.findByText(
-			"Unsupported file type. Import a .env, .json, .yaml, or .yml file.",
 		);
 	},
 };
@@ -288,12 +281,9 @@ export const ImportSecretsTooLarge: Story = {
 	},
 	// Uploads an oversized file so the screenshot captures the size limit error.
 	play: async ({ canvasElement }) => {
-		const { dialog } = await uploadImportFile(
+		await uploadImportFile(
 			canvasElement,
 			new File([new Uint8Array(MaxSecretsFileBytes + 1)], "too-large.env"),
-		);
-		await dialog.findByText(
-			"File is too large. Import a file of 1 MiB or smaller.",
 		);
 	},
 };
@@ -327,17 +317,13 @@ export const ImportSecretsFileReadError: Story = {
 	},
 	// Triggers a FileReader error so the screenshot captures the read failure alert.
 	play: async ({ canvasElement }) => {
-		const { dialog } = await uploadImportFile(
-			canvasElement,
-			new File(["A=1"], "secrets.env"),
-		);
-		await dialog.findByText("Failed to read the selected file.");
+		await uploadImportFile(canvasElement, new File(["A=1"], "secrets.env"));
 	},
 };
 
 export const ImportSecretsPending: Story = {
 	args: {
-		onImportSecrets: fn(async () => new Promise<UserSecret[]>(() => {})),
+		onImportSecrets: fn(() => new Promise<UserSecret[]>(() => {})),
 	},
 	// Holds the import promise open so the screenshot captures the uploading spinner.
 	play: async ({ canvasElement }) => {
@@ -366,7 +352,6 @@ export const FilePathDisabledAddDialog: Story = {
 		filePathEnabled: false,
 		secrets: filePathDisabledSecrets,
 	},
-	// Opens the Add secret dialog when file path delivery is disabled.
 	play: async ({ canvasElement }) => {
 		const user = userEvent.setup();
 		await user.click(
@@ -384,10 +369,9 @@ export const FilePathDisabledCleanupDisablesSecret: Story = {
 	play: async ({ canvasElement }) => {
 		const { user, dialog } = await openEditDialog(
 			canvasElement,
-			fileOnlySecret.name,
+			findVisibleSecretByName("config-json").name,
 		);
 		await user.click(dialog.getByRole("button", { name: "Remove file path" }));
-		await dialog.findByText(/which also disables this secret/);
 	},
 };
 

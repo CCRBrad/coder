@@ -11,8 +11,7 @@ import TemplateFilesPage from "./TemplateFilesPage";
 
 const syntaxHighlighterSpy = vi.fn();
 
-// Mock SyntaxHighlighter to avoid HTML5 canvas errors in unit tests while
-// capturing the file props passed by TemplateFiles.
+// Avoid HTML5 canvas errors from Monaco in unit tests.
 vi.mock("#/components/SyntaxHighlighter/SyntaxHighlighter", () => ({
 	SyntaxHighlighter: (props: {
 		language?: string;
