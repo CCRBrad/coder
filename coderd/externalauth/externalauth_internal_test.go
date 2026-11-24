@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"cdr.dev/slog/v3/sloggers/slogjson"
 	"github.com/coder/coder/v2/coderd/promoauth"
 	"github.com/coder/coder/v2/codersdk"
+	"github.com/coder/coder/v2/testutil"
 )
 
 func TestLogThrottle(t *testing.T) {
@@ -415,6 +417,227 @@ func TestUntyped(t *testing.T) {
 			t.Parallel()
 			applyDefaultsToConfig(&c.input)
 			require.Equal(t, c.input, c.expected)
+		})
+	}
+}
+
+//nolint:paralleltest // Exercises global http.DefaultClient; must not run in parallel.
+func TestExchangeWithClientSecret_DoesNotMutateDefaultClient(t *testing.T) {
+	origTransport := http.DefaultClient.Transport
+	t.Cleanup(func() {
+		http.DefaultClient.Transport = origTransport
+	})
+
+	const clientSecret = "test-client-secret"
+	var (
+		tokenRequests     atomic.Int64
+		tokenAuthMismatch atomic.Int64
+		leakedAuthHeaders atomic.Int64
+	)
+
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tokenRequests.Add(1)
+		if r.Header.Get("Authorization") != "Bearer "+clientSecret {
+			tokenAuthMismatch.Add(1)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"tok","token_type":"bearer","expires_in":3600}`))
+	}))
+	defer tokenSrv.Close()
+
+	unrelatedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			leakedAuthHeaders.Add(1)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer unrelatedSrv.Close()
+
+	exchanger := &exchangeWithClientSecret{
+		Config: &oauth2.Config{
+			ClientID:     "client-id",
+			ClientSecret: clientSecret,
+			Endpoint: oauth2.Endpoint{
+				TokenURL: tokenSrv.URL,
+			},
+		},
+	}
+
+	const workers = 20
+	ctx := testutil.Context(t, testutil.WaitShort)
+	exchangeErrs := make([]error, workers)
+	getErrs := make([]error, workers)
+
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Go(func() {
+			// Pass ctx without oauth2.HTTPClient (nil lookup) so Exchange falls
+			// back to http.DefaultClient when resolving its base client.
+			_, err := exchanger.Exchange(ctx, "auth-code")
+			exchangeErrs[i] = err
+		})
+		wg.Go(func() {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, unrelatedSrv.URL, nil)
+			if err != nil {
+				getErrs[i] = err
+				return
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			getErrs[i] = err
+		})
+	}
+	wg.Wait()
+
+	for i := range workers {
+		require.NoError(t, exchangeErrs[i], "exchange goroutine %d failed", i)
+		require.NoError(t, getErrs[i], "unrelated GET goroutine %d failed", i)
+	}
+	if origTransport == nil {
+		require.Nil(t, http.DefaultClient.Transport, "http.DefaultClient.Transport must remain unmodified")
+	} else {
+		require.Same(t, origTransport, http.DefaultClient.Transport, "http.DefaultClient.Transport must remain unmodified")
+	}
+	require.EqualValues(t, 0, leakedAuthHeaders.Load(), "unrelated server must not receive Authorization headers")
+	require.EqualValues(t, workers, tokenRequests.Load())
+	require.EqualValues(t, 0, tokenAuthMismatch.Load(), "token endpoint must receive Bearer ClientSecret")
+
+	// Also verify a typed-nil *http.Client in ctx does not mutate http.DefaultClient.
+	typedNilCtx := context.WithValue(ctx, oauth2.HTTPClient, (*http.Client)(nil))
+	_, err := exchanger.Exchange(typedNilCtx, "auth-code")
+	require.NoError(t, err)
+	if origTransport == nil {
+		require.Nil(t, http.DefaultClient.Transport, "typed-nil HTTPClient must not mutate http.DefaultClient.Transport")
+	} else {
+		require.Same(t, origTransport, http.DefaultClient.Transport, "typed-nil HTTPClient must not mutate http.DefaultClient.Transport")
+	}
+}
+
+func TestExchangeWithClientSecret_DoesNotMutateCustomClient(t *testing.T) {
+	t.Parallel()
+
+	const clientSecret = "custom-client-secret"
+	var seenAuth atomic.Int64
+	baseRT := roundTripper(func(req *http.Request) (*http.Response, error) {
+		if req.Header.Get("Authorization") == "Bearer "+clientSecret {
+			seenAuth.Add(1)
+		}
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Content-Type", "application/json")
+		rec.WriteHeader(http.StatusOK)
+		_, err := rec.WriteString(`{"access_token":"ok","token_type":"bearer","expires_in":3600}`)
+		return rec.Result(), err
+	})
+	customClient := &http.Client{Transport: baseRT}
+
+	exchanger := &exchangeWithClientSecret{
+		Config: &oauth2.Config{
+			ClientID:     "client-id",
+			ClientSecret: clientSecret,
+			Endpoint: oauth2.Endpoint{
+				TokenURL: "https://example.invalid/token",
+			},
+		},
+	}
+
+	ctx := context.WithValue(testutil.Context(t, testutil.WaitShort), oauth2.HTTPClient, customClient)
+	_, err := exchanger.Exchange(ctx, "auth-code")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, seenAuth.Load())
+
+	// Passing a fresh request through customClient directly must not carry any
+	// wrapped roundTripper or injected Authorization header.
+	req, err := http.NewRequestWithContext(testutil.Context(t, testutil.WaitShort), http.MethodGet, "https://example.invalid/other", nil)
+	require.NoError(t, err)
+	resp, err := customClient.Do(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	require.Empty(t, req.Header.Get("Authorization"), "custom client must not mutate requests after Exchange")
+	require.EqualValues(t, 1, seenAuth.Load(), "custom client Transport must not retain Bearer wrapper")
+}
+
+func TestExternalAuthPathBounds(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		authURL      string
+		wantTokenURL string
+	}{
+		{
+			name:         "Empty",
+			authURL:      "",
+			wantTokenURL: "",
+		},
+		{
+			name:         "RootSlash",
+			authURL:      "/",
+			wantTokenURL: "",
+		},
+		{
+			name:         "SingleSegment",
+			authURL:      "/tenant",
+			wantTokenURL: "",
+		},
+		{
+			name:         "EmptyTenantID",
+			authURL:      "//oauth2/authorize",
+			wantTokenURL: "",
+		},
+		{
+			name:         "WrongSegment",
+			authURL:      "/tenant/wrong/authorize",
+			wantTokenURL: "",
+		},
+		{
+			name:         "URLEmptyPath",
+			authURL:      "https://login.microsoftonline.com",
+			wantTokenURL: "",
+		},
+		{
+			name:         "URLRootSlash",
+			authURL:      "https://login.microsoftonline.com/",
+			wantTokenURL: "",
+		},
+		{
+			name:         "URLSingleSegment",
+			authURL:      "https://login.microsoftonline.com/tenant",
+			wantTokenURL: "",
+		},
+		{
+			name:         "URLTwoSegments",
+			authURL:      "https://login.microsoftonline.com/tenant/oauth2",
+			wantTokenURL: "",
+		},
+		{
+			name:         "URLEmptyTenantID",
+			authURL:      "https://login.microsoftonline.com//oauth2/authorize",
+			wantTokenURL: "",
+		},
+		{
+			name:         "URLWrongSegment",
+			authURL:      "https://login.microsoftonline.com/tenant/wrong/authorize",
+			wantTokenURL: "",
+		},
+		{
+			name:         "URLValidEntraPath",
+			authURL:      "https://login.microsoftonline.com/tenant-123/oauth2/authorize",
+			wantTokenURL: "https://login.microsoftonline.com/tenant-123/oauth2/token",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var got codersdk.ExternalAuthConfig
+			require.NotPanics(t, func() {
+				got = azureDevopsEntraDefaults(&codersdk.ExternalAuthConfig{
+					AuthURL: tc.authURL,
+				})
+			})
+			require.Equal(t, tc.wantTokenURL, got.TokenURL)
 		})
 	}
 }

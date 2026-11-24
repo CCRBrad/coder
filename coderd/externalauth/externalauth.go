@@ -1498,7 +1498,7 @@ func azureDevopsEntraDefaults(config *codersdk.ExternalAuthConfig) codersdk.Exte
 	// Only extract the tenant ID if the path is what we expect.
 	// The path should be /{tenantId}/oauth2/authorize.
 	parts := strings.Split(auth.Path, "/")
-	if len(parts) < 4 && parts[2] != "oauth2" || parts[3] != "authorize" {
+	if len(parts) < 4 || parts[1] == "" || parts[2] != "oauth2" || parts[3] != "authorize" {
 		// Not sure what this path is, abort.
 		return defaults
 	}
@@ -1655,19 +1655,23 @@ type exchangeWithClientSecret struct {
 }
 
 func (e *exchangeWithClientSecret) Exchange(ctx context.Context, code string, opts ...oauth2.AuthCodeOption) (*oauth2.Token, error) {
-	httpClient, ok := ctx.Value(oauth2.HTTPClient).(*http.Client)
-	if httpClient == nil || !ok {
-		httpClient = http.DefaultClient
+	baseClient, ok := ctx.Value(oauth2.HTTPClient).(*http.Client)
+	if !ok || baseClient == nil {
+		baseClient = http.DefaultClient
 	}
-	oldTransport := httpClient.Transport
-	if oldTransport == nil {
-		oldTransport = http.DefaultTransport
+	// Clone the client struct so we never mutate http.DefaultClient or a
+	// caller-supplied *http.Client across concurrent Exchange calls.
+	clientCopy := *baseClient
+	baseTransport := clientCopy.Transport
+	if baseTransport == nil {
+		baseTransport = http.DefaultTransport
 	}
-	httpClient.Transport = roundTripper(func(req *http.Request) (*http.Response, error) {
-		req.Header.Set("Authorization", "Bearer "+e.ClientSecret)
-		return oldTransport.RoundTrip(req)
+	clientCopy.Transport = roundTripper(func(req *http.Request) (*http.Response, error) {
+		reqClone := req.Clone(req.Context())
+		reqClone.Header.Set("Authorization", "Bearer "+e.ClientSecret)
+		return baseTransport.RoundTrip(reqClone)
 	})
-	return e.Config.Exchange(context.WithValue(ctx, oauth2.HTTPClient, httpClient), code, opts...)
+	return e.Config.Exchange(context.WithValue(ctx, oauth2.HTTPClient, &clientCopy), code, opts...)
 }
 
 type roundTripper func(req *http.Request) (*http.Response, error)
