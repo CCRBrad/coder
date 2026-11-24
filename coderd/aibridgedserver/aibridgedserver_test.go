@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"sync/atomic"
 	"testing"
@@ -51,6 +53,7 @@ import (
 	codermcp "github.com/coder/coder/v2/coderd/mcp"
 	"github.com/coder/coder/v2/coderd/notifications"
 	"github.com/coder/coder/v2/coderd/notifications/notificationstest"
+	"github.com/coder/coder/v2/coderd/promoauth"
 	"github.com/coder/coder/v2/coderd/provisionerdserver"
 	coderdpubsub "github.com/coder/coder/v2/coderd/pubsub"
 	"github.com/coder/coder/v2/coderd/rbac"
@@ -401,13 +404,14 @@ func TestAuthorization_Delegated(t *testing.T) {
 			}
 
 			srv, err := aibridgedserver.NewServer(t.Context(), aibridgedserver.Options{
-				Store:         db,
-				AISeatTracker: agplaiseats.Noop{},
-				AccessURL:     "/",
-				GatewayCfg:    codersdk.AIBridgeConfig{},
-				Experiments:   requiredExperiments,
-				Logger:        logger,
-				Clock:         quartz.NewReal(),
+				Store:               db,
+				AISeatTracker:       agplaiseats.Noop{},
+				AccessURL:           "/",
+				GatewayCfg:          codersdk.AIBridgeConfig{},
+				Experiments:         requiredExperiments,
+				Logger:              logger,
+				Clock:               quartz.NewReal(),
+				AllowDelegatedKeyID: true,
 			})
 			require.NoError(t, err)
 			require.NotNil(t, srv)
@@ -504,7 +508,14 @@ func TestAuthorization_WorkspaceAttribution(t *testing.T) {
 			require.NoError(t, err)
 			secret, hashedSecret, err := apikey.GenerateSecret(22)
 			require.NoError(t, err)
-			key := database.APIKey{ID: keyID, UserID: user.ID, HashedSecret: hashedSecret, ExpiresAt: now.Add(time.Hour), LoginType: database.LoginTypePassword}
+			key := database.APIKey{
+				ID:           keyID,
+				UserID:       user.ID,
+				HashedSecret: hashedSecret,
+				ExpiresAt:    now.Add(time.Hour),
+				LoginType:    database.LoginTypePassword,
+				Scopes:       database.APIKeyScopes{database.ApiKeyScopeCoderAll},
+			}
 			tt.configure(&key, user, workspaceID)
 
 			db.EXPECT().GetAPIKeyByID(gomock.Any(), key.ID).Return(key, nil)
@@ -813,13 +824,14 @@ func TestAuthorization_EffectiveGroupOrgResolution(t *testing.T) {
 			}
 
 			srv, err := aibridgedserver.NewServer(ctx, aibridgedserver.Options{
-				Store:         authzDB,
-				AISeatTracker: agplaiseats.Noop{},
-				AccessURL:     "/",
-				GatewayCfg:    codersdk.AIBridgeConfig{},
-				Experiments:   requiredExperiments,
-				Logger:        logger,
-				Clock:         quartz.NewReal(),
+				Store:               authzDB,
+				AISeatTracker:       agplaiseats.Noop{},
+				AccessURL:           "/",
+				GatewayCfg:          codersdk.AIBridgeConfig{},
+				Experiments:         requiredExperiments,
+				Logger:              logger,
+				Clock:               quartz.NewReal(),
+				AllowDelegatedKeyID: tt.delegated,
 			})
 			require.NoError(t, err)
 
@@ -5746,4 +5758,337 @@ func TestRecordInterceptionAISeat(t *testing.T) {
 			require.Equal(t, tc.expectedCalls, tracker.calls.Load())
 		})
 	}
+}
+
+func TestIsAuthorized_RejectsExternalKeyIDOnly(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	db := dbmock.NewMockStore(ctrl)
+	logger := testutil.Logger(t)
+
+	// Default Options leaves AllowDelegatedKeyID false, matching the network
+	// /api/v2/ai-gateway/serve listener. No DB lookups should occur for a
+	// KeyId-only request.
+	srv, err := aibridgedserver.NewServer(t.Context(), aibridgedserver.Options{
+		Store:         db,
+		AISeatTracker: agplaiseats.Noop{},
+		AccessURL:     "/",
+		GatewayCfg:    codersdk.AIBridgeConfig{},
+		Experiments:   requiredExperiments,
+		Logger:        logger,
+		Clock:         quartz.NewReal(),
+	})
+	require.NoError(t, err)
+
+	keyID, err := cryptorand.String(10)
+	require.NoError(t, err)
+
+	resp, err := srv.IsAuthorized(t.Context(), &proto.IsAuthorizedRequest{KeyId: keyID})
+	require.ErrorIs(t, err, aibridgedserver.ErrInvalidKey)
+	require.Nil(t, resp)
+
+	// Sending an empty or malformed Key without KeyId also fails with ErrInvalidKey.
+	resp, err = srv.IsAuthorized(t.Context(), &proto.IsAuthorizedRequest{Key: "wrong"})
+	require.ErrorIs(t, err, aibridgedserver.ErrInvalidKey)
+	require.Nil(t, resp)
+
+	// Sending KeyId together with a wrong Key is also rejected (never bypasses secret check).
+	resp, err = srv.IsAuthorized(t.Context(), &proto.IsAuthorizedRequest{KeyId: keyID, Key: "wrong"})
+	require.Error(t, err)
+	require.Nil(t, resp)
+
+	// Trusted in-process server (AllowDelegatedKeyID: true) accepts KeyId-only.
+	user := database.User{
+		ID:       uuid.New(),
+		Email:    "delegated@coder.com",
+		Username: "delegated",
+		Status:   database.UserStatusActive,
+	}
+	orgID := uuid.New()
+	db.EXPECT().GetAPIKeyByID(gomock.Any(), keyID).Times(1).Return(database.APIKey{
+		ID:        keyID,
+		UserID:    user.ID,
+		LoginType: database.LoginTypePassword,
+		Scopes:    database.APIKeyScopes{database.ApiKeyScopeCoderAll},
+		ExpiresAt: dbtime.Now().Add(time.Hour),
+	}, nil)
+	db.EXPECT().GetUserByID(gomock.Any(), user.ID).Times(1).Return(user, nil)
+	expectSiteWideEveryoneBudgetFallback(db, user.ID, orgID)
+
+	inMemSrv, err := aibridgedserver.NewServer(t.Context(), aibridgedserver.Options{
+		Store:               db,
+		AISeatTracker:       agplaiseats.Noop{},
+		AccessURL:           "/",
+		GatewayCfg:          codersdk.AIBridgeConfig{},
+		Experiments:         requiredExperiments,
+		Logger:              logger,
+		Clock:               quartz.NewReal(),
+		AllowDelegatedKeyID: true,
+	})
+	require.NoError(t, err)
+
+	resp, err = inMemSrv.IsAuthorized(t.Context(), &proto.IsAuthorizedRequest{KeyId: keyID})
+	require.NoError(t, err)
+	require.Equal(t, user.ID.String(), resp.GetOwnerId())
+}
+
+func TestIsAuthorized_EnforcesScopeAndIdleLifetime(t *testing.T) {
+	t.Parallel()
+
+	baseTime := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
+
+	cases := []struct {
+		name               string
+		delegated          bool
+		allowDelegated     bool
+		loginType          database.LoginType
+		syntheticTokenName bool
+		scopes             database.APIKeyScopes
+		lastUsed           time.Time
+		lifetimeSec        int64
+		advance            time.Duration
+		nilClock           bool
+		expectedErr        error
+	}{
+		{
+			name:        "coder:all scope allowed",
+			scopes:      database.APIKeyScopes{database.ApiKeyScopeCoderAll},
+			lastUsed:    baseTime,
+			lifetimeSec: 3600,
+		},
+		{
+			name:        "aibridge_interception:create scope allowed",
+			scopes:      database.APIKeyScopes{database.ApiKeyScopeAibridgeInterceptionCreate},
+			lastUsed:    baseTime,
+			lifetimeSec: 3600,
+		},
+		{
+			name:        "aibridge_interception:* scope allowed",
+			scopes:      database.APIKeyScopes{database.ApiKeyScopeAibridgeInterception},
+			lastUsed:    baseTime,
+			lifetimeSec: 3600,
+		},
+		{
+			name:               "chatd synthetic delegated key allowed with api_key:read",
+			delegated:          true,
+			allowDelegated:     true,
+			loginType:          database.LoginTypePassword,
+			syntheticTokenName: true,
+			scopes:             database.APIKeyScopes{database.ApiKeyScopeApiKeyRead},
+			lastUsed:           time.Unix(0, 0).UTC(),
+			lifetimeSec:        3600,
+		},
+		{
+			name:               "user token with synthetic name and api_key:read rejected",
+			delegated:          true,
+			allowDelegated:     true,
+			loginType:          database.LoginTypeToken,
+			syntheticTokenName: true,
+			scopes:             database.APIKeyScopes{database.ApiKeyScopeApiKeyRead},
+			lastUsed:           baseTime,
+			lifetimeSec:        3600,
+			expectedErr:        aibridgedserver.ErrInvalidKey,
+		},
+		{
+			name:               "non-delegated bearer token with synthetic name and api_key:read rejected",
+			loginType:          database.LoginTypePassword,
+			syntheticTokenName: true,
+			scopes:             database.APIKeyScopes{database.ApiKeyScopeApiKeyRead},
+			lastUsed:           baseTime,
+			lifetimeSec:        3600,
+			expectedErr:        aibridgedserver.ErrInvalidKey,
+		},
+		{
+			name:        "nil clock fallback works",
+			scopes:      database.APIKeyScopes{database.ApiKeyScopeCoderAll},
+			lastUsed:    dbtime.Now(),
+			lifetimeSec: 3600,
+			nilClock:    true,
+		},
+		{
+			name:        "unrelated scope rejected",
+			scopes:      database.APIKeyScopes{database.ApiKeyScopeWorkspaceRead},
+			lastUsed:    baseTime,
+			lifetimeSec: 3600,
+			expectedErr: aibridgedserver.ErrInvalidKey,
+		},
+		{
+			name:        "empty scopes rejected",
+			scopes:      nil,
+			lastUsed:    baseTime,
+			lifetimeSec: 3600,
+			expectedErr: aibridgedserver.ErrInvalidKey,
+		},
+		{
+			name:        "idle lifetime boundary allowed",
+			scopes:      database.APIKeyScopes{database.ApiKeyScopeCoderAll},
+			lastUsed:    baseTime,
+			lifetimeSec: 3600,
+			advance:     3600 * time.Second,
+		},
+		{
+			name:        "idle lifetime exceeded returns ErrExpired",
+			scopes:      database.APIKeyScopes{database.ApiKeyScopeCoderAll},
+			lastUsed:    baseTime,
+			lifetimeSec: 3600,
+			advance:     3601 * time.Second,
+			expectedErr: aibridgedserver.ErrExpired,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			db := dbmock.NewMockStore(ctrl)
+			logger := testutil.Logger(t)
+
+			var clk quartz.Clock
+			now := dbtime.Now()
+			if !tc.nilClock {
+				mockClk := quartz.NewMock(t)
+				mockClk.Set(baseTime)
+				if tc.advance > 0 {
+					mockClk.Advance(tc.advance)
+				}
+				clk = mockClk
+				now = mockClk.Now()
+			}
+
+			user := database.User{
+				ID:       uuid.New(),
+				Email:    "scope@coder.com",
+				Username: "scopeuser",
+				Status:   database.UserStatusActive,
+			}
+			keyID, err := cryptorand.String(10)
+			require.NoError(t, err)
+			secret, hashed, err := apikey.GenerateSecret(22)
+			require.NoError(t, err)
+
+			loginType := tc.loginType
+			if loginType == "" {
+				loginType = database.LoginTypeToken
+			}
+			var tokenName string
+			if tc.syntheticTokenName {
+				tokenName = "chatd_" + user.ID.String() + "_session_token"
+			}
+
+			apiKey := database.APIKey{
+				ID:              keyID,
+				UserID:          user.ID,
+				HashedSecret:    hashed,
+				LoginType:       loginType,
+				TokenName:       tokenName,
+				Scopes:          tc.scopes,
+				LastUsed:        tc.lastUsed,
+				LifetimeSeconds: tc.lifetimeSec,
+				ExpiresAt:       now.Add(24 * time.Hour),
+			}
+
+			db.EXPECT().GetAPIKeyByID(gomock.Any(), keyID).Times(1).Return(apiKey, nil)
+			if tc.expectedErr == nil {
+				orgID := uuid.New()
+				db.EXPECT().GetUserByID(gomock.Any(), user.ID).Times(1).Return(user, nil)
+				expectSiteWideEveryoneBudgetFallback(db, user.ID, orgID)
+			}
+
+			srv, err := aibridgedserver.NewServer(t.Context(), aibridgedserver.Options{
+				Store:               db,
+				AISeatTracker:       agplaiseats.Noop{},
+				AccessURL:           "/",
+				GatewayCfg:          codersdk.AIBridgeConfig{},
+				Experiments:         requiredExperiments,
+				Logger:              logger,
+				Clock:               clk,
+				AllowDelegatedKeyID: tc.allowDelegated,
+			})
+			require.NoError(t, err)
+
+			req := &proto.IsAuthorizedRequest{Key: keyID + "-" + secret}
+			if tc.delegated {
+				req = &proto.IsAuthorizedRequest{KeyId: keyID}
+			}
+			resp, err := srv.IsAuthorized(t.Context(), req)
+			if tc.expectedErr != nil {
+				require.ErrorIs(t, err, tc.expectedErr)
+				require.Nil(t, resp)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, user.ID.String(), resp.GetOwnerId())
+		})
+	}
+}
+
+func TestGetMCPServerAccessTokensBatch_PreservesUpstreamError(t *testing.T) {
+	t.Parallel()
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "upstream failure", http.StatusInternalServerError)
+	}))
+	t.Cleanup(upstream.Close)
+
+	ctrl := gomock.NewController(t)
+	db := dbmock.NewMockStore(ctrl)
+	logger := testutil.Logger(t)
+
+	factory := promoauth.NewFactory(prometheus.NewRegistry())
+	eacs, err := externalauth.ConvertConfig(t.Context(), logger, factory, []codersdk.ExternalAuthConfig{{
+		ID:           "ext-1",
+		Type:         codersdk.EnhancedExternalAuthProviderGitHub.String(),
+		ClientID:     "id",
+		ClientSecret: "secret",
+		ValidateURL:  upstream.URL,
+	}}, &url.URL{}, nil)
+	require.NoError(t, err)
+	require.Len(t, eacs, 1)
+	eacs[0].MCPURL = "1.com/mcp"
+	eacs[0].HTTPClient = upstream.Client()
+
+	srv, err := aibridgedserver.NewServer(t.Context(), aibridgedserver.Options{
+		Store:         db,
+		AISeatTracker: agplaiseats.Noop{},
+		AccessURL:     "/",
+		GatewayCfg:    codersdk.AIBridgeConfig{},
+		ExternalAuthConfigs: []*externalauth.Config{
+			eacs[0],
+			{
+				ID:     "ext-2",
+				MCPURL: "2.com/mcp",
+			},
+		},
+		Experiments: requiredExperiments,
+		Logger:      logger,
+		Clock:       quartz.NewReal(),
+	})
+	require.NoError(t, err)
+
+	userID := uuid.New()
+	db.EXPECT().GetExternalAuthLinksByUserID(gomock.Any(), userID).Times(1).Return([]database.ExternalAuthLink{
+		{
+			UserID:           userID,
+			ProviderID:       "ext-1",
+			OAuthAccessToken: "ext-1-token",
+			OAuthExpiry:      dbtime.Now().Add(time.Hour),
+		},
+	}, nil)
+
+	reqIDs := []string{"ext-2", "ext-1", "ext-2"}
+	req := &proto.GetMCPServerAccessTokensBatchRequest{
+		UserId:             userID.String(),
+		McpServerConfigIds: reqIDs,
+	}
+	resp, err := srv.GetMCPServerAccessTokensBatch(t.Context(), req)
+	require.Error(t, err)
+	require.ErrorContains(t, err, "status 500")
+	require.NotNil(t, resp)
+	require.Empty(t, resp.GetAccessTokens())
+	require.Contains(t, resp.GetErrors()["ext-1"], "status 500")
+	require.NotContains(t, resp.GetErrors()["ext-1"], aibridgedserver.ErrExpiredOrInvalidOAuthToken.Error())
+	require.Equal(t, aibridgedserver.ErrNoExternalAuthLinkFound.Error(), resp.GetErrors()["ext-2"])
+	require.Equal(t, []string{"ext-2", "ext-1", "ext-2"}, reqIDs, "caller request slice must not be mutated")
 }
