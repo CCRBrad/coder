@@ -237,12 +237,12 @@ tasks:
     risk: Medium
     autonomy: A3
     depends_on: [T-0002, T-0006]
-    owns: ["coderd/templateversions.go", "coderd/templateversions_test.go", "coderd/cachecompress/compress.go", "coderd/cachecompress/compress_internal_test.go", "coderd/insights.go", "coderd/insights_test.go", "coderd/workspaces.go", "coderd/wsbuildorchestrator/wsbuildorchestrator.go", "coderd/wsbuildorchestrator/wsbuildorchestrator_internal_test.go"]
+    owns: ["coderd/templateversions.go", "coderd/templateversions_test.go", "coderd/cachecompress/compress.go", "coderd/cachecompress/compress_internal_test.go", "coderd/insights.go", "coderd/insights_test.go", "coderd/workspaces.go", "coderd/workspaces_internal_test.go", "coderd/wsbuildorchestrator/wsbuildorchestrator.go", "coderd/wsbuildorchestrator/wsbuildorchestrator_internal_test.go"]
     hot_files: []
     traces_to: [FR-007, NFR-002, BUG-001, BUG-002, BUG-006, DRF-026]
     exemplar: false
     follows: [T-0002]
-    verify: ["go test -race -count=1 ./coderd/cachecompress/... ./coderd/wsbuildorchestrator/...", "go test -count=1 -run \"TestTemplateVersion|TestInsights\" ./coderd"]
+    verify: ["go test -race -count=1 ./coderd/cachecompress/... ./coderd/wsbuildorchestrator/...", "go test -count=1 -run \"TestTemplateVersion|TestInsights|TestWatchWorkspace\" ./coderd"]
     status: todo
   - id: T-0008
     title: "Repair broken frontend tests and establish FE1 Vitest characterization exemplar suites"
