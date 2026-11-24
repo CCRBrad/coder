@@ -1,0 +1,4 @@
+D1.1_COVERAGE: total_files=13258 policies={'FULL': 9074, 'STRUCTURED': 93, 'CATALOG': 4091} statuses={'VERIFIED': 13258} modules_verified=80/80 full_lines_read=1864032/1864032 file_line_citations_verified=7072
+D1.2_PLAN_INTEGRITY: {'claims': 80, 'prior_plan_items': 28, 'intent_records': 28, 'adrs': 8, 'phases': 5, 'epics': 8, 'stories': 18, 'sprints': 10, 'tasks': 30, 'open_questions': 6}
+HYGIENE_CHECKS: s5_violations=0 secret_hits=0
+VALIDATION_OK (0 errors)
