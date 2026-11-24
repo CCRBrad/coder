@@ -243,7 +243,7 @@ tasks:
     exemplar: false
     follows: [T-0002]
     verify: ["go test -race -count=1 ./coderd/cachecompress/... ./coderd/wsbuildorchestrator/...", "go test -count=1 -run \"TestTemplateVersion|TestInsights|TestWatchWorkspace\" ./coderd"]
-    status: todo
+    status: done
   - id: T-0008
     title: "Repair broken frontend tests and establish FE1 Vitest characterization exemplar suites"
     spec: 05-plan/tasks/T-0008.md
@@ -306,7 +306,7 @@ tasks:
     exemplar: false
     follows: []
     verify: ["go test -count=1 ./coderd/database/dbpurge/...", "go test -count=1 -run \"TestMethodTestSuite\" ./coderd/database/dbauthz", "sh -c '! grep -n \"time.Sleep\" coderd/database/querier_test.go'"]
-    status: todo
+    status: done
   - id: T-0011
     title: "Enforce ActorFromContext across all dbauthz Authorized methods and fix per-org Rego voting"
     spec: 05-plan/tasks/T-0011.md
