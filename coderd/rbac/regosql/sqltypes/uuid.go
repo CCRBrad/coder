@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/open-policy-agent/opa/ast"
 	"golang.org/x/xerrors"
 )
@@ -75,8 +76,12 @@ func (u astUUIDVar) EqualsSQLString(cfg *SQLGenerator, not bool, other Node) (st
 			}
 			return fmt.Sprintf("%s %s", u.ColumnString, op), nil
 		}
+		parsed, err := uuid.Parse(s.Value)
+		if err != nil {
+			return "", xerrors.Errorf("invalid uuid literal %q: %w", s.Value, err)
+		}
 		return fmt.Sprintf("%s %s '%s'::uuid",
-			u.ColumnString, equalsOp(not), s.Value), nil
+			u.ColumnString, equalsOp(not), parsed.String()), nil
 	case astUUIDVar:
 		return basicSQLEquality(cfg, not, u, other), nil
 	default:
@@ -98,14 +103,32 @@ func (u astUUIDVar) ContainedInSQL(_ *SQLGenerator, haystack Node) (string, erro
 		return "false", nil
 	}
 
-	// Build ARRAY['uuid1'::uuid, 'uuid2'::uuid, ...]
+	// Build ARRAY['uuid1'::uuid, 'uuid2'::uuid, ...], mapping empty strings
+	// to NULL semantics matching EqualsSQLString.
+	hasEmpty := false
 	values := make([]string, 0, len(arr.Value))
 	for _, v := range arr.Value {
 		s, ok := v.(AstString)
 		if !ok {
 			return "", xerrors.Errorf("expected AstString array element, got %T", v)
 		}
-		values = append(values, fmt.Sprintf("'%s'::uuid", s.Value))
+		if s.Value == "" {
+			hasEmpty = true
+			continue
+		}
+		parsed, err := uuid.Parse(s.Value)
+		if err != nil {
+			return "", xerrors.Errorf("invalid uuid literal %q: %w", s.Value, err)
+		}
+		values = append(values, fmt.Sprintf("'%s'::uuid", parsed.String()))
+	}
+
+	if hasEmpty && len(values) == 0 {
+		return fmt.Sprintf("%s IS NULL", u.ColumnString), nil
+	}
+	if hasEmpty {
+		return fmt.Sprintf("(%s IS NULL OR %s = ANY(ARRAY [%s]))",
+			u.ColumnString, u.ColumnString, strings.Join(values, ",")), nil
 	}
 
 	return fmt.Sprintf("%s = ANY(ARRAY [%s])",
