@@ -3024,17 +3024,15 @@ func TestQueuePosition(t *testing.T) {
 	jobCount := 10
 	jobs := []database.ProvisionerJob{}
 	jobIDs := []uuid.UUID{}
+	baseTime := dbtime.Now()
 	for i := 0; i < jobCount; i++ {
 		job := dbgen.ProvisionerJob(t, db, nil, database.ProvisionerJob{
 			OrganizationID: org.ID,
+			CreatedAt:      baseTime.Add(time.Duration(i) * time.Millisecond),
 			Tags:           database.StringMap{},
 		})
 		jobs = append(jobs, job)
 		jobIDs = append(jobIDs, job.ID)
-
-		// We need a slight amount of time between each insertion to ensure that
-		// the queue position is correct... it's sorted by `created_at`.
-		time.Sleep(time.Millisecond)
 	}
 
 	// Create default provisioner daemon:

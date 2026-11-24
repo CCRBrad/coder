@@ -8635,3 +8635,107 @@ func TestLogNotAuthorizedError_NonCancelTopdown(t *testing.T) {
 		require.ErrorIs(t, err, context.Canceled)
 	})
 }
+
+// TestUnguardedAuthorizedPassThroughCharacterization pins the current
+// pass-through behavior of the 7 *Authorized* store methods listed in
+// unguardedAuthorizedPassThroughMethods when called without an actor in context.
+// TODO(T-0011): T-0011 (SEC-007) will enforce ActorFromContext on these methods
+// and move them into noActorCheckedMethods / NoActorErrorTest.
+func TestUnguardedAuthorizedPassThroughCharacterization(t *testing.T) {
+	t.Parallel()
+
+	newPassThroughStore := func(t *testing.T) (*dbmock.MockStore, database.Store) {
+		t.Helper()
+		db := dbmock.NewMockStore(gomock.NewController(t))
+		db.EXPECT().Wrappers().Return([]string{}).Times(1)
+		q := dbauthz.New(db, &coderdtest.FakeAuthorizer{}, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+		return db, q
+	}
+
+	cases := map[string]func(t *testing.T){
+		"ListAuthorizedAIBridgeSessions": func(t *testing.T) {
+			t.Parallel()
+			db, q := newPassThroughStore(t)
+			params := database.ListAIBridgeSessionsParams{}
+			expected := []database.ListAIBridgeSessionsRow{{}}
+			db.EXPECT().ListAuthorizedAIBridgeSessions(gomock.Any(), params, gomock.Any()).Return(expected, nil).Times(1)
+
+			got, err := q.ListAuthorizedAIBridgeSessions(context.Background(), params, emptyPreparedAuthorized{})
+			require.NoError(t, err)
+			require.Equal(t, expected, got)
+		},
+		"CountAuthorizedAIBridgeSessions": func(t *testing.T) {
+			t.Parallel()
+			db, q := newPassThroughStore(t)
+			params := database.CountAIBridgeSessionsParams{}
+			db.EXPECT().CountAuthorizedAIBridgeSessions(gomock.Any(), params, gomock.Any()).Return(int64(3), nil).Times(1)
+
+			got, err := q.CountAuthorizedAIBridgeSessions(context.Background(), params, emptyPreparedAuthorized{})
+			require.NoError(t, err)
+			require.Equal(t, int64(3), got)
+		},
+		"ListAuthorizedAIBridgeSessionThreads": func(t *testing.T) {
+			t.Parallel()
+			db, q := newPassThroughStore(t)
+			params := database.ListAIBridgeSessionThreadsParams{}
+			expected := []database.ListAIBridgeSessionThreadsRow{{}}
+			db.EXPECT().ListAuthorizedAIBridgeSessionThreads(gomock.Any(), params, gomock.Any()).Return(expected, nil).Times(1)
+
+			got, err := q.ListAuthorizedAIBridgeSessionThreads(context.Background(), params, emptyPreparedAuthorized{})
+			require.NoError(t, err)
+			require.Equal(t, expected, got)
+		},
+		"GetAuthorizedChatsByChatFileID": func(t *testing.T) {
+			t.Parallel()
+			db, q := newPassThroughStore(t)
+			fileID := uuid.New()
+			expected := []database.Chat{{ID: uuid.New()}}
+			db.EXPECT().GetAuthorizedChatsByChatFileID(gomock.Any(), fileID, gomock.Any()).Return(expected, nil).Times(1)
+
+			got, err := q.GetAuthorizedChatsByChatFileID(context.Background(), fileID, emptyPreparedAuthorized{})
+			require.NoError(t, err)
+			require.Equal(t, expected, got)
+		},
+		"GetAuthorizedChatModelConfigs": func(t *testing.T) {
+			t.Parallel()
+			db, q := newPassThroughStore(t)
+			orgID := uuid.New()
+			expected := []database.ChatModelConfig{{ID: uuid.New()}}
+			db.EXPECT().GetAuthorizedChatModelConfigs(gomock.Any(), orgID, gomock.Any()).Return(expected, nil).Times(1)
+
+			got, err := q.GetAuthorizedChatModelConfigs(context.Background(), orgID, emptyPreparedAuthorized{})
+			require.NoError(t, err)
+			require.Equal(t, expected, got)
+		},
+		"GetAuthorizedMCPServerConfigs": func(t *testing.T) {
+			t.Parallel()
+			db, q := newPassThroughStore(t)
+			orgID := uuid.New()
+			expected := []database.MCPServerConfig{{ID: uuid.New()}}
+			db.EXPECT().GetAuthorizedMCPServerConfigs(gomock.Any(), orgID, gomock.Any()).Return(expected, nil).Times(1)
+
+			got, err := q.GetAuthorizedMCPServerConfigs(context.Background(), orgID, emptyPreparedAuthorized{})
+			require.NoError(t, err)
+			require.Equal(t, expected, got)
+		},
+		"GetAuthorizedOrganizationSkillMetadata": func(t *testing.T) {
+			t.Parallel()
+			db, q := newPassThroughStore(t)
+			orgID := uuid.New()
+			expected := []database.ListOrganizationSkillMetadataByOrganizationIDRow{{Name: "skill"}}
+			db.EXPECT().GetAuthorizedOrganizationSkillMetadata(gomock.Any(), orgID, gomock.Any()).Return(expected, nil).Times(1)
+
+			got, err := q.GetAuthorizedOrganizationSkillMetadata(context.Background(), orgID, emptyPreparedAuthorized{})
+			require.NoError(t, err)
+			require.Equal(t, expected, got)
+		},
+	}
+
+	require.Len(t, unguardedAuthorizedPassThroughMethods, len(cases))
+	for _, methodName := range unguardedAuthorizedPassThroughMethods {
+		require.NotContains(t, noActorCheckedMethods, methodName)
+		fn, ok := cases[methodName]
+		require.Truef(t, ok, "missing characterization case for %q", methodName)
+		t.Run(methodName, fn)
+	}
+}
