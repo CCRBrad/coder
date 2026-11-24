@@ -1,13 +1,14 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import WS from "jest-websocket-mock";
 import * as apiModule from "#/api/api";
 import { API } from "#/api/api";
+import type { ProvisionerJobLog } from "#/api/typesGenerated";
 import {
 	MockWorkspace,
 	MockWorkspaceAgent,
 	MockWorkspaceAgentLogs,
 	MockWorkspaceBuild,
+	MockWorkspaceBuildLogs,
 } from "#/testHelpers/entities";
 import { renderWithAuth } from "#/testHelpers/renderHelpers";
 import {
@@ -19,7 +20,7 @@ import WorkspaceBuildPage from "./WorkspaceBuildPage";
 import { LOGS_TAB_KEY } from "./WorkspaceBuildPageView";
 
 afterEach(() => {
-	WS.clean();
+	vi.restoreAllMocks();
 });
 
 describe("WorkspaceBuildPage", () => {
@@ -40,34 +41,44 @@ describe("WorkspaceBuildPage", () => {
 		);
 	});
 
-	test("the mock server seamlessly handles JSON protocols", async () => {
-		const server = new WS("ws://localhost:1234", { jsonProtocol: true });
-		const client = new WebSocket("ws://localhost:1234");
-
-		await server.connected;
-		const log = {
-			id: "70459334-4878-4bda-a546-98eee166c4c6",
-			created_at: "2022-05-19T16:46:02.283Z",
-			log_source: "provisioner_daemon",
-			log_level: "info",
-			stage: "Another stage",
-			output: "",
-		};
-		client.send(JSON.stringify(log));
-		expect(await server.nextMessage).toEqual(log);
-		expect(server.messages).toEqual([log]);
-
-		client.onmessage = async () => {
-			renderWithAuth(<WorkspaceBuildPage />, {
-				route: `/@${MockWorkspace.owner_name}/${MockWorkspace.name}/builds/${MockWorkspace.latest_build.build_number}`,
-				path: "/:username/:workspace/builds/:buildNumber",
+	test("streams build logs over WebSocket", async () => {
+		let mockServer: MockWebSocketServer | undefined;
+		const watchBuildLogsSpy = vi
+			.spyOn(apiModule, "watchBuildLogsByBuildId")
+			.mockImplementation((buildId, { onMessage }) => {
+				const [socket, server] = createMockWebSocket(
+					`ws://localhost/api/v2/workspacebuilds/${buildId}/logs`,
+				);
+				mockServer = server;
+				socket.addEventListener("message", (event) => {
+					const parsed: ProvisionerJobLog = JSON.parse(event.data);
+					onMessage(parsed);
+				});
+				return socket;
 			});
 
-			await screen.findByText(MockWorkspaceBuild.workspace_name);
-			await screen.findByText(log.stage);
-		};
+		renderWithAuth(<WorkspaceBuildPage />, {
+			route: `/@${MockWorkspace.owner_name}/${MockWorkspace.name}/builds/${MockWorkspace.latest_build.build_number}`,
+			path: "/:username/:workspace/builds/:buildNumber",
+		});
 
-		server.close();
+		await waitFor(() =>
+			expect(watchBuildLogsSpy).toHaveBeenCalledWith(
+				MockWorkspaceBuild.id,
+				expect.objectContaining({ after: -1 }),
+			),
+		);
+
+		const log = MockWorkspaceBuildLogs[3];
+		expect(mockServer).toBeDefined();
+		act(() => {
+			mockServer?.publishMessage(
+				new MessageEvent("message", { data: JSON.stringify(log) }),
+			);
+		});
+
+		await screen.findByText(log.stage);
+		await screen.findByText(log.output);
 	});
 
 	test("shows selected agent logs", async () => {
