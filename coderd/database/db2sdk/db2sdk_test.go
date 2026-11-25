@@ -1268,3 +1268,150 @@ func TestConnectionLogType(t *testing.T) {
 		})
 	}
 }
+
+func TestMatchedProvisioners_MaxTimestamp(t *testing.T) {
+	t.Parallel()
+
+	now := dbtime.Now()
+	t1 := now.Add(-5 * time.Minute)
+	t2 := now.Add(-2 * time.Minute)
+	t3 := now.Add(-10 * time.Second)
+	staleInterval := time.Minute
+
+	daemons := []database.ProvisionerDaemon{
+		{ID: uuid.New(), LastSeenAt: sql.NullTime{Time: t1, Valid: true}},
+		{ID: uuid.New(), LastSeenAt: sql.NullTime{Valid: false}},
+		{ID: uuid.New(), LastSeenAt: sql.NullTime{Time: t3, Valid: true}},
+		{ID: uuid.New(), LastSeenAt: sql.NullTime{Time: t2, Valid: true}},
+	}
+
+	got := db2sdk.MatchedProvisioners(daemons, now, staleInterval)
+	require.Equal(t, 3, got.Count)
+	require.Equal(t, 1, got.Available)
+	require.True(t, got.MostRecentlySeen.Valid)
+	require.Equal(t, t3, got.MostRecentlySeen.Time)
+}
+
+func TestOAuth2ProviderApp_EmptyRedirectURIs(t *testing.T) {
+	t.Parallel()
+
+	accessURL := &url.URL{Scheme: "https", Host: "coder.example.com"}
+	dbApp := database.OAuth2ProviderApp{
+		ID:           uuid.New(),
+		Name:         "empty-uris-app",
+		ClientType:   "confidential",
+		RedirectUris: []string{},
+	}
+
+	var sdkApp codersdk.OAuth2ProviderApp
+	require.NotPanics(t, func() {
+		sdkApp = db2sdk.OAuth2ProviderApp(accessURL, dbApp)
+	})
+	require.Equal(t, "", sdkApp.CallbackURL)
+}
+
+func TestApps_DoesNotMutateCallerSlice(t *testing.T) {
+	t.Parallel()
+
+	id1 := uuid.New()
+	id2 := uuid.New()
+	input := []database.WorkspaceApp{
+		{ID: id2, Slug: "b-app", DisplayName: "B App", DisplayOrder: 2},
+		{ID: id1, Slug: "a-app", DisplayName: "A App", DisplayOrder: 1},
+	}
+
+	got := db2sdk.Apps(input, nil, database.WorkspaceAgent{Name: "main"}, "alice", database.WorkspaceTable{Name: "ws"})
+	require.Len(t, got, 2)
+	require.Equal(t, id1, got[0].ID)
+	require.Equal(t, id2, got[1].ID)
+
+	// Caller slice must remain in its original order.
+	require.Equal(t, id2, input[0].ID)
+	require.Equal(t, id1, input[1].ID)
+}
+
+func TestTemplateInsightsParameters_DoesNotMutateCallerSlice(t *testing.T) {
+	t.Parallel()
+
+	input := []database.GetTemplateParameterInsightsRow{
+		{Num: 2, Name: "zeta", Type: "string", Options: json.RawMessage(`[]`)},
+		{Num: 1, Name: "alpha", Type: "string", Options: json.RawMessage(`[]`)},
+	}
+
+	got, err := db2sdk.TemplateInsightsParameters(input)
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.Equal(t, "alpha", got[0].Name)
+	require.Equal(t, "zeta", got[1].Name)
+
+	// Caller slice must remain in its original order.
+	require.Equal(t, "zeta", input[0].Name)
+	require.Equal(t, "alpha", input[1].Name)
+}
+
+func TestChatDiffStatus_NonGitHubOriginHost(t *testing.T) {
+	t.Parallel()
+
+	chatID := uuid.New()
+	tests := []struct {
+		name    string
+		status  *database.ChatDiffStatus
+		wantURL string
+	}{
+		{
+			name: "GHE HTTPS origin",
+			status: &database.ChatDiffStatus{
+				ChatID:          chatID,
+				GitRemoteOrigin: "https://ghes.corp.com/org/repo.git",
+				GitBranch:       "feat/test",
+			},
+			wantURL: "https://ghes.corp.com/org/repo/tree/feat/test",
+		},
+		{
+			name: "GHE SCP origin",
+			status: &database.ChatDiffStatus{
+				ChatID:          chatID,
+				GitRemoteOrigin: "git@ghes.corp.com:org/repo.git",
+				GitBranch:       "main",
+			},
+			wantURL: "https://ghes.corp.com/org/repo/tree/main",
+		},
+		{
+			name: "GHE SSH URL origin",
+			status: &database.ChatDiffStatus{
+				ChatID:          chatID,
+				GitRemoteOrigin: "ssh://git@ghes.corp.com/org/repo.git",
+				GitBranch:       "main",
+			},
+			wantURL: "https://ghes.corp.com/org/repo/tree/main",
+		},
+		{
+			name: "GitHub.com origin",
+			status: &database.ChatDiffStatus{
+				ChatID:          chatID,
+				GitRemoteOrigin: "https://github.com/org/repo.git",
+				GitBranch:       "main",
+			},
+			wantURL: "https://github.com/org/repo/tree/main",
+		},
+		{
+			name: "Stored URL takes precedence",
+			status: &database.ChatDiffStatus{
+				ChatID:          chatID,
+				GitRemoteOrigin: "https://ghes.corp.com/org/repo.git",
+				GitBranch:       "main",
+				Url:             sql.NullString{String: "https://ghes.corp.com/org/repo/pull/42", Valid: true},
+			},
+			wantURL: "https://ghes.corp.com/org/repo/pull/42",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := db2sdk.ChatDiffStatus(chatID, tc.status)
+			require.NotNil(t, got.URL)
+			require.Equal(t, tc.wantURL, *got.URL)
+		})
+	}
+}
