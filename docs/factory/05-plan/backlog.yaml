@@ -327,7 +327,7 @@ tasks:
     exemplar: false
     follows: [T-0004]
     verify: ["go test -race -count=1 ./coderd/rbac/...", "go test -race -count=1 ./coderd/database/dbauthz/..."]
-    status: todo
+    status: blocked
   - id: T-0012
     title: "Enforce workspace-chat ownership and case-insensitive credential stripping in gitsync and db2sdk"
     spec: 05-plan/tasks/T-0012.md
@@ -348,7 +348,7 @@ tasks:
     exemplar: false
     follows: []
     verify: ["go test -race -count=1 ./coderd/x/gitsync/... ./coderd/database/db2sdk/..."]
-    status: todo
+    status: done
   - id: T-0013
     title: "Enforce calling-agent ownership, lock synchronization, and nil/UTF-8 safety in coderd/agentapi"
     spec: 05-plan/tasks/T-0013.md
@@ -369,7 +369,7 @@ tasks:
     exemplar: false
     follows: [T-0004]
     verify: ["go test -race -count=1 ./coderd/agentapi/..."]
-    status: todo
+    status: done
   - id: T-0014
     title: "Harden chatd SubmitToolResults org check, fail-closed pre_tool_use hooks, plan-mode symlinks, and redaction"
     spec: 05-plan/tasks/T-0014.md
@@ -390,7 +390,7 @@ tasks:
     exemplar: false
     follows: []
     verify: ["go test -race -count=1 ./coderd/x/agenthooks/... ./coderd/x/chatd/toolschema/... ./coderd/x/chatd/chattool/... ./coderd/x/chatd/chatdebug/... ./coderd/x/chatd/mcpclient/...", "go test -race -count=1 -run \"TestUpdateChat|TestSubmitToolResults|TestToolInput\" ./coderd/x/chatd"]
-    status: todo
+    status: done
   - id: T-0015
     title: "Fix cloud identity PEM/map panics, API key RemoteAddr IP parsing, user-path scoping, and OIDC body limits"
     spec: 05-plan/tasks/T-0015.md
