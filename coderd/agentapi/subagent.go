@@ -13,6 +13,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/sqlc-dev/pqtype"
 	"golang.org/x/xerrors"
+	"google.golang.org/grpc/codes"
+	"storj.io/drpc/drpcerr"
 
 	"cdr.dev/slog/v3"
 	agentproto "github.com/coder/coder/v2/agent/proto"
@@ -73,6 +75,9 @@ func (a *SubAgentAPI) CreateSubAgent(ctx context.Context, req *agentproto.Create
 	parentAgent, err := a.AgentFn(ctx)
 	if err != nil {
 		return nil, xerrors.Errorf("get parent agent: %w", err)
+	}
+	if parentAgent.ParentID.Valid {
+		return nil, drpcerr.WithCode(xerrors.New("subagents cannot create nested subagents"), uint64(codes.PermissionDenied))
 	}
 
 	// An ID is only given in the request when it is a terraform-defined devcontainer
@@ -355,9 +360,22 @@ func (a *SubAgentAPI) DeleteSubAgent(ctx context.Context, req *agentproto.Delete
 	//nolint:gocritic // This gives us only the permissions required to do the job.
 	ctx = dbauthz.AsSubAgentAPI(ctx, a.OrganizationID, a.OwnerID)
 
-	subAgentID, err := uuid.FromBytes(req.Id)
+	parentAgent, err := a.AgentFn(ctx)
+	if err != nil {
+		return nil, xerrors.Errorf("get parent agent: %w", err)
+	}
+
+	subAgentID, err := uuid.FromBytes(req.GetId())
 	if err != nil {
 		return nil, err
+	}
+
+	subAgent, err := a.Database.GetWorkspaceAgentByID(ctx, subAgentID)
+	if err != nil {
+		return nil, xerrors.Errorf("get workspace agent by id: %w", err)
+	}
+	if !subAgent.ParentID.Valid || subAgent.ParentID.UUID != parentAgent.ID {
+		return nil, drpcerr.WithCode(xerrors.New("subagent does not belong to this parent agent"), uint64(codes.PermissionDenied))
 	}
 
 	if err := a.Database.DeleteWorkspaceSubAgentByID(ctx, subAgentID); err != nil {

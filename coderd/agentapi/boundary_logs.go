@@ -2,21 +2,30 @@ package agentapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/xerrors"
+	"google.golang.org/grpc/codes"
+	"storj.io/drpc/drpcerr"
 
 	"cdr.dev/slog/v3"
 	agentproto "github.com/coder/coder/v2/agent/proto"
 	"github.com/coder/coder/v2/coderd/boundaryusage"
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/dbtime"
 )
 
-const maxBoundaryLogsPerBatch = 1000
+const (
+	maxBoundaryLogsPerBatch = 1000
+	maxEnsuredSessions      = 1024
+)
+
+var errBoundarySessionAgentMismatch = xerrors.New("boundary session belongs to a different agent")
 
 // ErrBatchSizeExceeded matches any BatchSizeExceededError via errors.Is.
 var ErrBatchSizeExceeded = xerrors.New("boundary logs batch size exceeded")
@@ -50,9 +59,11 @@ type BoundaryLogsAPI struct {
 	// mu guards ensuredSessions, which records session IDs already persisted
 	// by this connection so repeated batches skip the existence check and
 	// insert. The API is one instance per agent connection, so this lives for
-	// the session's lifetime.
-	mu              sync.Mutex
-	ensuredSessions map[uuid.UUID]struct{}
+	// the session's lifetime and is bounded to maxEnsuredSessions entries.
+	mu                  sync.Mutex
+	ensuredSessions     map[uuid.UUID]struct{}
+	ensuredSessionRing  []uuid.UUID
+	ensuredSessionIndex int
 }
 
 func (a *BoundaryLogsAPI) ReportBoundaryLogs(ctx context.Context, req *agentproto.ReportBoundaryLogsRequest) (*agentproto.ReportBoundaryLogsResponse, error) {
@@ -65,6 +76,12 @@ func (a *BoundaryLogsAPI) ReportBoundaryLogs(ctx context.Context, req *agentprot
 
 	if len(req.Logs) > maxBoundaryLogsPerBatch {
 		return nil, BatchSizeExceededError{BatchSize: len(req.Logs), MaxSize: maxBoundaryLogsPerBatch}
+	}
+
+	for i, l := range req.Logs {
+		if l == nil {
+			return nil, drpcerr.WithCode(xerrors.Errorf("boundary log at index %d is required", i), uint64(codes.InvalidArgument))
+		}
 	}
 
 	now := dbtime.Now()
@@ -88,12 +105,12 @@ func (a *BoundaryLogsAPI) ReportBoundaryLogs(ctx context.Context, req *agentprot
 
 	if persistEnabled && !a.sessionEnsured(sessionID) {
 		// Lazy-create the boundary session on first log arrival.
-		// If this fails (transient DB error), we continue so that
-		// logs are still persisted. The session will be created on
-		// a subsequent batch since every request carries the session
-		// details. On success we record the session so later batches
-		// skip the existence check and insert entirely.
+		// Ownership mismatches fail closed; transient DB errors allow
+		// log persistence to continue and retry session creation later.
 		if sessionErr := a.ensureSession(ctx, sessionID, req.GetConfinedProcessName(), now); sessionErr != nil {
+			if errors.Is(sessionErr, errBoundarySessionAgentMismatch) {
+				return nil, sessionErr
+			}
 			a.Log.Error(ctx, "failed to ensure boundary session",
 				slog.F("session_id", sessionID.String()),
 				slog.Error(sessionErr))
@@ -197,18 +214,30 @@ func (a *BoundaryLogsAPI) sessionEnsured(sessionID uuid.UUID) bool {
 	return ok
 }
 
-// markSessionEnsured records that the session has been persisted.
+// markSessionEnsured records that the session has been persisted, evicting the
+// oldest entry once maxEnsuredSessions is reached.
 func (a *BoundaryLogsAPI) markSessionEnsured(sessionID uuid.UUID) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.ensuredSessions == nil {
 		a.ensuredSessions = make(map[uuid.UUID]struct{})
 	}
+	if _, ok := a.ensuredSessions[sessionID]; ok {
+		return
+	}
+	if len(a.ensuredSessionRing) < maxEnsuredSessions {
+		a.ensuredSessionRing = append(a.ensuredSessionRing, sessionID)
+	} else {
+		evict := a.ensuredSessionRing[a.ensuredSessionIndex]
+		delete(a.ensuredSessions, evict)
+		a.ensuredSessionRing[a.ensuredSessionIndex] = sessionID
+		a.ensuredSessionIndex = (a.ensuredSessionIndex + 1) % maxEnsuredSessions
+	}
 	a.ensuredSessions[sessionID] = struct{}{}
 }
 
 // ensureSession creates the boundary_sessions row if it does not
-// already exist.
+// already exist, or verifies that an existing row belongs to this agent.
 func (a *BoundaryLogsAPI) ensureSession(ctx context.Context, sessionID uuid.UUID, confinedProcess string, now time.Time) error {
 	if a.Database == nil {
 		return nil
@@ -224,6 +253,18 @@ func (a *BoundaryLogsAPI) ensureSession(ctx context.Context, sessionID uuid.UUID
 	})
 	if err != nil {
 		if database.IsUniqueViolation(err, database.UniqueBoundarySessionsPkey) {
+			// Verify the colliding session belongs to this agent before reusing it.
+			//nolint:gocritic // Reading boundary sessions requires system-restricted scope.
+			existing, getErr := a.Database.GetBoundarySessionByID(dbauthz.AsSystemRestricted(ctx), sessionID)
+			if getErr != nil {
+				return xerrors.Errorf("get existing boundary session: %w", getErr)
+			}
+			if existing.WorkspaceAgentID != a.AgentID {
+				return drpcerr.WithCode(
+					xerrors.Errorf("%w: session %q", errBoundarySessionAgentMismatch, sessionID),
+					uint64(codes.PermissionDenied),
+				)
+			}
 			a.Log.Debug(ctx, "boundary session already created",
 				slog.F("session_id", sessionID.String()))
 			return nil

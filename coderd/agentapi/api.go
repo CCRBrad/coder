@@ -224,11 +224,9 @@ func New(opts Options, workspace database.Workspace, agent database.WorkspaceAge
 	}
 
 	api.MetadataAPI = &MetadataAPI{
-		AgentID:   agent.ID,
-		Workspace: api.cachedWorkspaceFields,
-		Database:  opts.Database,
-		Log:       opts.Log,
-		Batcher:   opts.MetadataBatcher,
+		AgentID: agent.ID,
+		Log:     opts.Log,
+		Batcher: opts.MetadataBatcher,
 	}
 
 	api.LogsAPI = &LogsAPI{
@@ -240,6 +238,7 @@ func New(opts Options, workspace database.Workspace, agent database.WorkspaceAge
 	}
 
 	api.ScriptsAPI = &ScriptsAPI{
+		AgentID:  agent.ID,
 		Database: opts.Database,
 	}
 
