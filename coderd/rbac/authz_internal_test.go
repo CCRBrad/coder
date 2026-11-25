@@ -898,6 +898,94 @@ func TestAuthorizeWorkspaceAccessCreationBan(t *testing.T) {
 	})
 }
 
+// TestAnyOrg_SplitOrgDenyAndAbstainDenied verifies that any_org authorization
+// pairs org and member votes per organization rather than taking independent
+// maximums across organizations. If Org A has org vote -1 and member vote +1
+// while Org B abstains (org vote 0, member vote 0), AnyOrgOwner evaluation
+// must deny.
+func TestAnyOrg_SplitOrgDenyAndAbstainDenied(t *testing.T) {
+	t.Parallel()
+
+	orgA := uuid.New()
+	orgB := uuid.New()
+
+	splitRolesUser := Subject{
+		ID:    "me",
+		Scope: must(ExpandScope(ScopeAll)),
+		Roles: Roles{
+			must(RoleByName(RoleMember())),
+			// Org A: org vote -1 (ban) and member vote +1 (workspace access).
+			must(RoleByName(ScopedRoleOrgWorkspaceAccess(orgA))),
+			must(RoleByName(ScopedRoleOrgWorkspaceCreationBan(orgA))),
+			// Org B: org vote 0 and member vote 0 (plain org member).
+			orgMemberRole(orgB),
+		},
+	}
+
+	testAuthorize(t, "SplitOrgRoles", splitRolesUser, []authTestCase{
+		{resource: ResourceWorkspace.AnyOrganization().WithOwner(splitRolesUser.ID), actions: []policy.Action{policy.ActionCreate}, allow: false},
+		{resource: ResourceWorkspace.InOrg(orgA).WithOwner(splitRolesUser.ID), actions: []policy.Action{policy.ActionCreate}, allow: false},
+		{resource: ResourceWorkspace.InOrg(orgB).WithOwner(splitRolesUser.ID), actions: []policy.Action{policy.ActionCreate}, allow: false},
+	})
+
+	// Same split pattern in Scope: roles allow both orgs, while scope has
+	// org vote -1 and member vote +1 in Org A and (0, 0) in Org B.
+	splitScopeUser := Subject{
+		ID: "me",
+		Roles: Roles{
+			must(RoleByName(RoleMember())),
+			must(RoleByName(ScopedRoleOrgWorkspaceAccess(orgA))),
+			must(RoleByName(ScopedRoleOrgWorkspaceAccess(orgB))),
+		},
+		Scope: Scope{
+			Role: Role{
+				Identifier: RoleIdentifier{Name: "split-org-scope"},
+				ByOrgID: map[string]OrgPermissions{
+					orgA.String(): {
+						Org:    []Permission{{Negate: true, ResourceType: ResourceWorkspace.Type, Action: policy.ActionCreate}},
+						Member: []Permission{{ResourceType: ResourceWorkspace.Type, Action: policy.ActionCreate}},
+					},
+					orgB.String(): {
+						Org:    []Permission{},
+						Member: []Permission{},
+					},
+				},
+			},
+			AllowIDList: []AllowListElement{AllowListAll()},
+		},
+	}
+
+	testAuthorize(t, "SplitOrgScope", splitScopeUser, []authTestCase{
+		{resource: ResourceWorkspace.AnyOrganization().WithOwner(splitScopeUser.ID), actions: []policy.Action{policy.ActionCreate}, allow: false},
+		{resource: ResourceWorkspace.InOrg(orgA).WithOwner(splitScopeUser.ID), actions: []policy.Action{policy.ActionCreate}, allow: false},
+		{resource: ResourceWorkspace.InOrg(orgB).WithOwner(splitScopeUser.ID), actions: []policy.Action{policy.ActionCreate}, allow: false},
+	})
+
+	// Positive controls: if Org B allows at the org level (+1, 0) or member
+	// level (0, +1), AnyOrgOwner evaluation must allow.
+	orgBOrgAllowUser := Subject{
+		ID:    "me",
+		Scope: must(ExpandScope(ScopeAll)),
+		Roles: Roles{
+			must(RoleByName(RoleMember())),
+			must(RoleByName(ScopedRoleOrgWorkspaceAccess(orgA))),
+			must(RoleByName(ScopedRoleOrgWorkspaceCreationBan(orgA))),
+			{
+				Identifier: RoleIdentifier{Name: "org-b-create", OrganizationID: orgB},
+				ByOrgID: map[string]OrgPermissions{
+					orgB.String(): {
+						Org: []Permission{{ResourceType: ResourceWorkspace.Type, Action: policy.ActionCreate}},
+					},
+				},
+			},
+		},
+	}
+
+	testAuthorize(t, "OrgBOrgAllow", orgBOrgAllowUser, []authTestCase{
+		{resource: ResourceWorkspace.AnyOrganization().WithOwner(orgBOrgAllowUser.ID), actions: []policy.Action{policy.ActionCreate}, allow: true},
+	})
+}
+
 // TestAuthorizeLevels ensures level overrides are acting appropriately
 func TestAuthorizeLevels(t *testing.T) {
 	t.Parallel()
