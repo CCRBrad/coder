@@ -5,6 +5,8 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/xerrors"
+	"google.golang.org/grpc/codes"
+	"storj.io/drpc/drpcerr"
 
 	agentproto "github.com/coder/coder/v2/agent/proto"
 	"github.com/coder/coder/v2/coderd/database"
@@ -12,11 +14,16 @@ import (
 )
 
 type ScriptsAPI struct {
+	AgentID  uuid.UUID
 	Database database.Store
 }
 
 func (s *ScriptsAPI) ScriptCompleted(ctx context.Context, req *agentproto.WorkspaceAgentScriptCompletedRequest) (*agentproto.WorkspaceAgentScriptCompletedResponse, error) {
 	res := &agentproto.WorkspaceAgentScriptCompletedResponse{}
+
+	if s.AgentID == uuid.Nil {
+		return nil, drpcerr.WithCode(xerrors.New("agent id is required"), uint64(codes.InvalidArgument))
+	}
 
 	if req.GetTiming() == nil {
 		return nil, xerrors.New("script timing is required")
@@ -49,6 +56,8 @@ func (s *ScriptsAPI) ScriptCompleted(ctx context.Context, req *agentproto.Worksp
 		stage = database.WorkspaceAgentScriptTimingStageStop
 	case agentproto.Timing_CRON:
 		stage = database.WorkspaceAgentScriptTimingStageCron
+	default:
+		return nil, xerrors.Errorf("unknown script timing stage %q: the agent may be newer than coderd", req.Timing.Stage.String())
 	}
 
 	var status database.WorkspaceAgentScriptTimingStatus
@@ -69,6 +78,23 @@ func (s *ScriptsAPI) ScriptCompleted(ctx context.Context, req *agentproto.Worksp
 		// Without this the empty value reaches Postgres and fails with an
 		// enum error that does not say where it came from.
 		return nil, xerrors.Errorf("unknown script timing status %q: the agent may be newer than coderd", req.Timing.Status.String())
+	}
+
+	// Verify the script belongs to the calling agent before elevating to insert timings.
+	//nolint:gocritic // Reading scripts by agent ID requires system-restricted scope.
+	scripts, err := s.Database.GetWorkspaceAgentScriptsByAgentIDs(dbauthz.AsSystemRestricted(ctx), []uuid.UUID{s.AgentID})
+	if err != nil {
+		return nil, xerrors.Errorf("get workspace agent scripts: %w", err)
+	}
+	owned := false
+	for _, script := range scripts {
+		if script.ID == scriptID {
+			owned = true
+			break
+		}
+	}
+	if !owned {
+		return nil, drpcerr.WithCode(xerrors.Errorf("script %q does not belong to agent %q", scriptID, s.AgentID), uint64(codes.PermissionDenied))
 	}
 
 	//nolint:gocritic // We need permissions to write to the DB here and we are in the context of the agent.

@@ -89,7 +89,10 @@ func (a *LifecycleAPI) UpdateLifecycle(ctx context.Context, req *agentproto.Upda
 		return nil, xerrors.Errorf("unknown lifecycle state %q", req.Lifecycle.State)
 	}
 
-	changedAt := req.Lifecycle.ChangedAt.AsTime()
+	var changedAt time.Time
+	if ts := req.GetLifecycle().GetChangedAt(); ts != nil && ts.IsValid() {
+		changedAt = ts.AsTime()
+	}
 	if changedAt.IsZero() {
 		changedAt = a.now()
 		req.Lifecycle.ChangedAt = timestamppb.New(changedAt)

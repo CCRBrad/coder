@@ -171,6 +171,34 @@ func TestSubAgentAPI(t *testing.T) {
 				}
 			})
 		}
+		t.Run("RejectsNestedSubAgent", func(t *testing.T) {
+			t.Parallel()
+
+			log := testutil.Logger(t)
+			ctx := testutil.Context(t, testutil.WaitShort)
+			clock := quartz.NewMock(t)
+
+			db, org := newDatabaseWithOrg(t)
+			user, parentAgent := newUserWithWorkspaceAgent(t, db, org)
+			subAgent := dbgen.WorkspaceAgent(t, db, database.WorkspaceAgent{
+				ParentID:        uuid.NullUUID{Valid: true, UUID: parentAgent.ID},
+				ResourceID:      parentAgent.ResourceID,
+				Name:            "existing-sub-agent",
+				Directory:       "/workspaces/sub",
+				Architecture:    "amd64",
+				OperatingSystem: "linux",
+			})
+			api := newAgentAPI(t, log, db, clock, user, org, subAgent)
+
+			_, err := api.CreateSubAgent(ctx, &proto.CreateSubAgentRequest{
+				Name:            "nested-sub-agent",
+				Directory:       "/workspaces/nested",
+				Architecture:    "amd64",
+				OperatingSystem: "linux",
+			})
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "nested subagent")
+		})
 	})
 
 	// Context: https://github.com/coder/coder/pull/22196
@@ -1029,6 +1057,67 @@ func TestSubAgentAPI(t *testing.T) {
 			// Then: We expect it to fail and for the agent to still exist.
 			var notAuthorizedError dbauthz.NotAuthorizedError
 			require.ErrorAs(t, err, &notAuthorizedError)
+
+			_, err = db.GetWorkspaceAgentByID(dbauthz.AsSystemRestricted(ctx), childAgentOne.ID)
+			require.NoError(t, err)
+		})
+
+		t.Run("SameOwnerDifferentParentCannotDelete", func(t *testing.T) {
+			t.Parallel()
+
+			log := testutil.Logger(t)
+			ctx := testutil.Context(t, testutil.WaitShort)
+			clock := quartz.NewMock(t)
+
+			db, org := newDatabaseWithOrg(t)
+			user, agentOne := newUserWithWorkspaceAgent(t, db, org)
+
+			// Second parent agent owned by the same user in another workspace.
+			template := dbgen.Template(t, db, database.Template{
+				OrganizationID: org.ID,
+				CreatedBy:      user.ID,
+			})
+			templateVersion := dbgen.TemplateVersion(t, db, database.TemplateVersion{
+				TemplateID:     uuid.NullUUID{Valid: true, UUID: template.ID},
+				OrganizationID: org.ID,
+				CreatedBy:      user.ID,
+			})
+			workspaceTwo := dbgen.Workspace(t, db, database.WorkspaceTable{
+				OrganizationID: org.ID,
+				TemplateID:     template.ID,
+				OwnerID:        user.ID,
+			})
+			jobTwo := dbgen.ProvisionerJob(t, db, nil, database.ProvisionerJob{
+				Type:           database.ProvisionerJobTypeWorkspaceBuild,
+				OrganizationID: org.ID,
+			})
+			buildTwo := dbgen.WorkspaceBuild(t, db, database.WorkspaceBuild{
+				JobID:             jobTwo.ID,
+				WorkspaceID:       workspaceTwo.ID,
+				TemplateVersionID: templateVersion.ID,
+			})
+			resourceTwo := dbgen.WorkspaceResource(t, db, database.WorkspaceResource{
+				JobID: buildTwo.JobID,
+			})
+			agentTwo := dbgen.WorkspaceAgent(t, db, database.WorkspaceAgent{
+				ResourceID: resourceTwo.ID,
+			})
+			apiTwo := newAgentAPI(t, log, db, clock, user, org, agentTwo)
+
+			childAgentOne := dbgen.WorkspaceAgent(t, db, database.WorkspaceAgent{
+				ParentID:        uuid.NullUUID{Valid: true, UUID: agentOne.ID},
+				ResourceID:      agentOne.ResourceID,
+				Name:            "child-agent-one",
+				Directory:       "/workspaces/wibble",
+				Architecture:    "amd64",
+				OperatingSystem: "linux",
+			})
+
+			_, err := apiTwo.DeleteSubAgent(ctx, &proto.DeleteSubAgentRequest{
+				Id: childAgentOne.ID[:],
+			})
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "subagent does not belong to this parent agent")
 
 			_, err = db.GetWorkspaceAgentByID(dbauthz.AsSystemRestricted(ctx), childAgentOne.ID)
 			require.NoError(t, err)

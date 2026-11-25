@@ -10,6 +10,8 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/xerrors"
+	"google.golang.org/grpc/codes"
+	"storj.io/drpc/drpcerr"
 
 	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/agent/proto"
@@ -50,13 +52,15 @@ func (a *ResourcesMonitoringAPI) InitMonitors(ctx context.Context) error {
 	}
 	// If sql.ErrNoRows, memoryMonitor stays as zero value (CreatedAt.IsZero() = true).
 	// Otherwise, store the fetched monitor.
-	if err == nil {
-		a.memoryMonitor = memMon
+	volMons, volErr := a.Database.FetchVolumesResourceMonitorsByAgentID(ctx, a.AgentID)
+	if volErr != nil {
+		return xerrors.Errorf("fetch volume resource monitors: %w", volErr)
 	}
 
-	volMons, err := a.Database.FetchVolumesResourceMonitorsByAgentID(ctx, a.AgentID)
-	if err != nil {
-		return xerrors.Errorf("fetch volume resource monitors: %w", err)
+	a.monitorsLock.Lock()
+	defer a.monitorsLock.Unlock()
+	if err == nil {
+		a.memoryMonitor = memMon
 	}
 	// 0 length is valid, indicating none configured, since the volume monitors in the DB can be many.
 	a.volumeMonitors = volMons
@@ -65,6 +69,9 @@ func (a *ResourcesMonitoringAPI) InitMonitors(ctx context.Context) error {
 }
 
 func (a *ResourcesMonitoringAPI) GetResourcesMonitoringConfiguration(_ context.Context, _ *proto.GetResourcesMonitoringConfigurationRequest) (*proto.GetResourcesMonitoringConfigurationResponse, error) {
+	a.monitorsLock.RLock()
+	defer a.monitorsLock.RUnlock()
+
 	return &proto.GetResourcesMonitoringConfigurationResponse{
 		Config: &proto.GetResourcesMonitoringConfigurationResponse_Config{
 			CollectionIntervalSeconds: int32(a.Config.CollectionInterval.Seconds()),
@@ -92,6 +99,20 @@ func (a *ResourcesMonitoringAPI) GetResourcesMonitoringConfiguration(_ context.C
 }
 
 func (a *ResourcesMonitoringAPI) PushResourcesMonitoringUsage(ctx context.Context, req *proto.PushResourcesMonitoringUsageRequest) (*proto.PushResourcesMonitoringUsageResponse, error) {
+	if req == nil {
+		return nil, drpcerr.WithCode(xerrors.New("resources monitoring usage request is required"), uint64(codes.InvalidArgument))
+	}
+	for i, dp := range req.Datapoints {
+		if dp == nil {
+			return nil, drpcerr.WithCode(xerrors.Errorf("datapoint at index %d is required", i), uint64(codes.InvalidArgument))
+		}
+		for j, vol := range dp.Volumes {
+			if vol == nil {
+				return nil, drpcerr.WithCode(xerrors.Errorf("volume usage at datapoint %d index %d is required", i, j), uint64(codes.InvalidArgument))
+			}
+		}
+	}
+
 	var err error
 
 	// Lock for the entire push operation since calls are sequential from the agent

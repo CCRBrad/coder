@@ -47,7 +47,7 @@ func CalculateMemoryUsageStates(
 	for _, datapoint := range datapoints {
 		state := StateUnknown
 
-		if datapoint != nil {
+		if datapoint != nil && datapoint.Total > 0 {
 			percent := int32(float64(datapoint.Used) / float64(datapoint.Total) * 100)
 
 			if percent < monitor.Threshold {
@@ -72,7 +72,7 @@ func CalculateVolumeUsageStates(
 	for _, datapoint := range datapoints {
 		state := StateUnknown
 
-		if datapoint != nil {
+		if datapoint != nil && datapoint.Total > 0 {
 			percent := int32(float64(datapoint.Used) / float64(datapoint.Total) * 100)
 
 			if percent < monitor.Threshold {
@@ -89,6 +89,10 @@ func CalculateVolumeUsageStates(
 }
 
 func NextState(c Config, oldState database.WorkspaceAgentMonitorState, states []State) database.WorkspaceAgentMonitorState {
+	if len(states) == 0 {
+		return oldState
+	}
+
 	// If there are enough consecutive NOK states, we should be in an
 	// alert state.
 	consecutiveNOKs := slice.CountConsecutive(StateNOK, states...)
@@ -124,6 +128,9 @@ func NextState(c Config, oldState database.WorkspaceAgentMonitorState, states []
 }
 
 func percent[T int](numerator, denominator T) int {
+	if denominator <= 0 {
+		return 0
+	}
 	percent := float64(numerator*100) / float64(denominator)
 	return int(math.Round(percent))
 }
