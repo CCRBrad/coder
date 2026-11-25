@@ -84,14 +84,46 @@ func TestValidateUnambiguous(t *testing.T) {
 			input: `{"files":[{"path":"a","edits":[{"old_text":"x","new_text":"y","replace_all":true}]}]}`,
 		},
 		{
-			name:  "input the tool cannot decode either",
-			tool:  readFile,
-			input: `{"path":`,
+			name:    "malformed JSON fails closed",
+			tool:    readFile,
+			input:   `{"path":`,
+			wantErr: "invalid tool input JSON",
 		},
 		{
-			name:  "empty input",
-			tool:  readFile,
-			input: ``,
+			name:    "empty input fails closed",
+			tool:    readFile,
+			input:   ``,
+			wantErr: "invalid tool input JSON",
+		},
+		{
+			name:    "array input fails closed",
+			tool:    readFile,
+			input:   `[1,2]`,
+			wantErr: "must be a JSON object",
+		},
+		{
+			name:    "primitive string input fails closed",
+			tool:    readFile,
+			input:   `"str"`,
+			wantErr: "must be a JSON object",
+		},
+		{
+			name:    "null input fails closed",
+			tool:    readFile,
+			input:   `null`,
+			wantErr: "must be a JSON object",
+		},
+		{
+			name:    "truncated nested object fails closed",
+			tool:    editFiles,
+			input:   `{"files":[{"path":"a"`,
+			wantErr: "invalid tool input JSON",
+		},
+		{
+			name:    "trailing JSON value fails closed",
+			tool:    readFile,
+			input:   `{"path":"/allowed"}{}`,
+			wantErr: "single JSON object",
 		},
 	}
 	for _, tt := range tests {

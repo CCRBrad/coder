@@ -449,6 +449,9 @@ func TestProposePlan(t *testing.T) {
 		chatPlanPath := "/home/coder/.coder/plans/PLAN-chat.md"
 
 		mockConn.EXPECT().
+			ResolvePath(gomock.Any(), chatPlanPath).
+			Return(chatPlanPath, nil)
+		mockConn.EXPECT().
 			ReadFile(gomock.Any(), chatPlanPath, int64(0), int64(32*1024+1)).
 			Return(io.NopCloser(strings.NewReader("# Plan")), "text/markdown", nil)
 
@@ -512,6 +515,9 @@ func TestProposePlan(t *testing.T) {
 		chatPlanPath := "/home/coder/.coder/plans/PLAN-chat.md"
 
 		mockConn.EXPECT().
+			ResolvePath(gomock.Any(), chatPlanPath).
+			Return(chatPlanPath, nil)
+		mockConn.EXPECT().
 			ReadFile(gomock.Any(), chatPlanPath, int64(0), int64(32*1024+1)).
 			Return(io.NopCloser(strings.NewReader("")), "text/markdown", nil)
 
@@ -540,6 +546,66 @@ func TestProposePlan(t *testing.T) {
 		assert.Contains(t, resp.Content, chatPlanPath)
 		assert.False(t, storeCalled)
 		assert.Nil(t, *stored)
+	})
+
+	t.Run("PlanTurnRejectsSymlinkedPlanPath", func(t *testing.T) {
+		t.Parallel()
+		chatPlanPath := "/home/coder/.coder/plans/PLAN-chat.md"
+
+		for _, tc := range []struct {
+			name     string
+			resolved string
+			err      error
+			want     string
+		}{
+			{
+				name:     "SymlinkToEtcPasswd",
+				resolved: "/etc/passwd",
+				want:     "the chat-specific plan path " + chatPlanPath + " resolves to /etc/passwd; symlinked plan paths are not allowed during plan turns",
+			},
+			{
+				name:     "SymlinkToSrcMainGo",
+				resolved: "/home/coder/src/main.go",
+				want:     "the chat-specific plan path " + chatPlanPath + " resolves to /home/coder/src/main.go; symlinked plan paths are not allowed during plan turns",
+			},
+			{
+				name: "ResolvePathError",
+				err:  xerrors.New("resolve failed"),
+				want: "resolve plan path: resolve failed",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				ctrl := gomock.NewController(t)
+				mockConn := agentconnmock.NewMockAgentConn(ctrl)
+				mockConn.EXPECT().
+					ResolvePath(gomock.Any(), chatPlanPath).
+					Return(tc.resolved, tc.err)
+
+				storeCalled := false
+				tool := newProposePlanToolWithPlanPath(
+					t,
+					mockConn,
+					func(context.Context, string, string, []byte) (chattool.AttachmentMetadata, error) {
+						storeCalled = true
+						return chattool.AttachmentMetadata{}, nil
+					},
+					func(context.Context) (string, string, error) {
+						return chatPlanPath, "/home/coder", nil
+					},
+					true,
+				)
+				resp, err := tool.Run(context.Background(), fantasy.ToolCall{
+					ID:    "call-1",
+					Name:  "propose_plan",
+					Input: `{"path":"` + chatPlanPath + `"}`,
+				})
+				require.NoError(t, err)
+				assert.True(t, resp.IsError)
+				assert.Equal(t, tc.want, resp.Content)
+				assert.False(t, storeCalled)
+			})
+		}
 	})
 
 	t.Run("WorkspaceConnectionError", func(t *testing.T) {

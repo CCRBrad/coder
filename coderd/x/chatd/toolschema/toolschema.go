@@ -5,6 +5,7 @@ package toolschema
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -31,12 +32,19 @@ const freeFormPropertyName = "*"
 func ValidateUnambiguous(properties map[string]any, input []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(input))
 	token, err := decoder.Token()
-	// Input that does not parse here does not decode for the tool either,
-	// so its own decode reports the failure.
-	if err != nil || token != json.Delim('{') {
-		return nil
+	if err != nil {
+		return xerrors.Errorf("invalid tool input JSON: %w", err)
 	}
-	return validateObject([]map[string]any{properties}, decoder, "")
+	if token != json.Delim('{') {
+		return xerrors.New("tool input must be a JSON object")
+	}
+	if err := validateObject([]map[string]any{properties}, decoder, ""); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return xerrors.New("tool input must contain a single JSON object")
+	}
+	return nil
 }
 
 func validateObject(propertySets []map[string]any, decoder *json.Decoder, parent string) error {
@@ -44,14 +52,14 @@ func validateObject(propertySets []map[string]any, decoder *json.Decoder, parent
 	for {
 		token, err := decoder.Token()
 		if err != nil {
-			return nil
+			return xerrors.Errorf("invalid tool input JSON: %w", err)
 		}
 		if token == json.Delim('}') {
 			return nil
 		}
 		key, ok := token.(string)
 		if !ok {
-			return nil
+			return xerrors.New("tool input object key must be a string")
 		}
 		path := key
 		if parent != "" {
@@ -66,7 +74,7 @@ func validateObject(propertySets []map[string]any, decoder *json.Decoder, parent
 		}
 		value, err := decoder.Token()
 		if err != nil {
-			return nil
+			return xerrors.Errorf("invalid tool input JSON: %w", err)
 		}
 		if err := validateValue(childSchemas(propertySets, key), decoder, value, path); err != nil {
 			return err
@@ -90,7 +98,7 @@ func validateValue(schemas []map[string]any, decoder *json.Decoder, token json.T
 		for {
 			next, err := decoder.Token()
 			if err != nil {
-				return nil
+				return xerrors.Errorf("invalid tool input JSON: %w", err)
 			}
 			if next == json.Delim(']') {
 				return nil

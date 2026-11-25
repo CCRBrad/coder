@@ -36,20 +36,22 @@ func ProposePlan(options ProposePlanOptions) fantasy.AgentTool {
 			"Pass the chat-specific absolute plan path, not a generic path like PLAN.md in the home directory. "+
 			"The tool reads the content from the workspace.",
 		func(ctx context.Context, args ProposePlanArgs, _ fantasy.ToolCall) (fantasy.ToolResponse, error) {
+			var planPath string
 			if options.IsPlanTurn {
-				planPath, err := resolvePlanTurnPath(ctx, options.ResolvePlanPath)
+				resolvedPlanPath, err := resolvePlanTurnPath(ctx, options.ResolvePlanPath)
 				if err != nil {
 					return fantasy.NewTextErrorResponse(err.Error()), nil
 				}
 				path := strings.TrimSpace(args.Path)
 				switch {
 				case path == "":
-					args.Path = planPath
-				case path != planPath:
-					return fantasy.NewTextErrorResponse("during plan turns, propose_plan path must be " + planPath), nil
+					args.Path = resolvedPlanPath
+				case path != resolvedPlanPath:
+					return fantasy.NewTextErrorResponse("during plan turns, propose_plan path must be " + resolvedPlanPath), nil
 				default:
 					args.Path = path
 				}
+				planPath = resolvedPlanPath
 			}
 			if options.GetWorkspaceConn == nil {
 				return fantasy.NewTextErrorResponse("workspace connection resolver is not configured"), nil
@@ -60,6 +62,11 @@ func ProposePlan(options ProposePlanOptions) fantasy.AgentTool {
 			conn, err := options.GetWorkspaceConn(ctx)
 			if err != nil {
 				return fantasy.NewTextErrorResponse(err.Error()), nil
+			}
+			if planPath != "" {
+				if err := ensurePlanPathResolvesToItself(ctx, conn, planPath); err != nil {
+					return fantasy.NewTextErrorResponse(err.Error()), nil
+				}
 			}
 			return executeProposePlanTool(ctx, conn, args, options.ResolvePlanPath, options.StoreFile)
 		},

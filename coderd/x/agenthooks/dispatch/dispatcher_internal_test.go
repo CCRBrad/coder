@@ -81,6 +81,8 @@ func TestDispatcherRejectsCleartextURL(t *testing.T) {
 	require.NoError(t, validateHookURL("", false))
 	require.NoError(t, validateHookURL("https://hooks.example.com/coder", false))
 	require.NoError(t, validateHookURL("http://localhost:8080/hooks", false))
+	require.NoError(t, validateHookURL("http://LocalHost:8080/hooks", false))
+	require.NoError(t, validateHookURL("http://LOCALHOST:8080/hooks", false))
 	require.NoError(t, validateHookURL("http://127.0.0.1:8080/hooks", false))
 	require.NoError(t, validateHookURL("http://[::1]:8080/hooks", false))
 	require.Error(t, validateHookURL("http://10.0.0.5/hooks", false))
@@ -453,10 +455,37 @@ func TestDispatcherProtocolErrors(t *testing.T) {
 			responseBody: []byte(`{"permission":{"decision":"deny","reasoning":"typo"}}`),
 		},
 		{
-			name:         "duplicate key inside input_override",
+			name:         "duplicate cmd key inside input_override",
 			eventType:    agenthooks.EventPreToolUse,
 			data:         agenthooks.PreToolUseData{ToolUseID: "call_override_dup", ToolName: "run_command", ToolInput: json.RawMessage(`{"cmd":"ls"}`)},
 			responseBody: []byte(`{"permission":{"decision":"allow","input_override":{"cmd":"ls","cmd":"rm -rf"}}}`),
+		},
+		{
+			name:      "pre_tool_use allow with array input_override",
+			eventType: agenthooks.EventPreToolUse,
+			data:      agenthooks.PreToolUseData{ToolUseID: "call_array_override", ToolName: "run_command", ToolInput: json.RawMessage(`{"cmd":"ls"}`)},
+			responseBody: mustJSON(t, agenthooks.Response{Permission: &agenthooks.Permission{
+				Decision:      agenthooks.PermissionAllow,
+				InputOverride: json.RawMessage(`[1,2]`),
+			}}),
+		},
+		{
+			name:      "pre_tool_use allow with string input_override",
+			eventType: agenthooks.EventPreToolUse,
+			data:      agenthooks.PreToolUseData{ToolUseID: "call_str_override", ToolName: "run_command", ToolInput: json.RawMessage(`{"cmd":"ls"}`)},
+			responseBody: mustJSON(t, agenthooks.Response{Permission: &agenthooks.Permission{
+				Decision:      agenthooks.PermissionAllow,
+				InputOverride: json.RawMessage(`"str"`),
+			}}),
+		},
+		{
+			name:      "pre_tool_use allow with number input_override",
+			eventType: agenthooks.EventPreToolUse,
+			data:      agenthooks.PreToolUseData{ToolUseID: "call_num_override", ToolName: "run_command", ToolInput: json.RawMessage(`{"cmd":"ls"}`)},
+			responseBody: mustJSON(t, agenthooks.Response{Permission: &agenthooks.Permission{
+				Decision:      agenthooks.PermissionAllow,
+				InputOverride: json.RawMessage(`42`),
+			}}),
 		},
 		{
 			name:         "trailing JSON value",

@@ -83,6 +83,35 @@ func TestValidateOverriddenToolInputs(t *testing.T) {
 	// the model-authored batch is checked before the dispatch instead.
 	untouched := chathooks.PreToolUseExecutionResult{Allowed: overridden.Allowed}
 	require.NoError(t, validateOverriddenToolInputs(prepared, untouched))
+
+	for _, tc := range []struct {
+		name     string
+		toolName string
+		input    string
+	}{
+		{name: "builtin malformed JSON", toolName: "fetch", input: `{"url":`},
+		{name: "builtin JSON array", toolName: "fetch", input: `[1,2]`},
+		{name: "builtin JSON string", toolName: "fetch", input: `"str"`},
+		{name: "builtin JSON null", toolName: "fetch", input: `null`},
+		{name: "non-builtin malformed JSON", toolName: "mcp_tool", input: `{"url":`},
+		{name: "non-builtin JSON array", toolName: "mcp_tool", input: `[1,2]`},
+		{name: "non-builtin JSON string", toolName: "mcp_tool", input: `"str"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			res := chathooks.PreToolUseExecutionResult{
+				Allowed: []fantasy.ToolCallContent{{
+					ToolCallID: "call_bad",
+					ToolName:   tc.toolName,
+					Input:      tc.input,
+				}},
+				Overrides: map[string]json.RawMessage{
+					"call_bad": json.RawMessage(tc.input),
+				},
+			}
+			require.Error(t, validateOverriddenToolInputs(prepared, res))
+		})
+	}
 }
 
 // TestBuiltinToolSchemasDescribeTheirInputs guards the validator's reach: it
