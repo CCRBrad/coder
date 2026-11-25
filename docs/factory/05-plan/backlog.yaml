@@ -77,8 +77,8 @@ sprints:
     exit_gate: ["go test -race green across chatd, aibridge, boundaryusage, cli, agent, oauth2provider", "independent verifier approved"]
   - id: SP-07
     phase: PH-2
-    goal: "Debounce 9s chatd workspace heartbeats, cap ACP waits, and fix CachedBridgePool/SMTP leaks and races (PH-2 exit)."
-    lanes: { A: [T-0020], B: [T-0023] }
+    goal: "Debounce 9s chatd workspace heartbeats, cap ACP waits, fix CachedBridgePool/SMTP leaks and races, and close deferred T-0011 provisioner/MCP caller RBAC alignment (PH-2 exit)."
+    lanes: { A: [T-0020], B: [T-0023], C: [T-0031] }
     exit_gate: ["Offline NFR-012 AI eval suite >= 98% / 100% security", "independent phase-gate verifier approved", "Q-003 routed to human chatd maintainer"]
   - id: SP-08
     phase: PH-3
@@ -327,7 +327,7 @@ tasks:
     exemplar: false
     follows: [T-0004]
     verify: ["go test -race -count=1 ./coderd/rbac/...", "go test -race -count=1 ./coderd/database/dbauthz/..."]
-    status: blocked
+    status: done
   - id: T-0012
     title: "Enforce workspace-chat ownership and case-insensitive credential stripping in gitsync and db2sdk"
     spec: 05-plan/tasks/T-0012.md
@@ -426,7 +426,7 @@ tasks:
     risk: Medium
     autonomy: A2
     depends_on: [T-0002, T-0005]
-    owns: ["enterprise/coderd/coderd.go", "enterprise/coderd/coderd_test.go", "enterprise/coderd/workspaceproxy.go", "enterprise/coderd/workspaceproxy_test.go", "enterprise/coderd/templates.go", "enterprise/coderd/templates_test.go", "enterprise/coderd/aibridgeproxy.go", "enterprise/coderd/aibridgeserve.go", "enterprise/coderd/aimodelprices.go"]
+    owns: ["enterprise/coderd/coderd.go", "enterprise/coderd/coderd_test.go", "enterprise/coderd/workspaceproxy.go", "enterprise/coderd/workspaceproxy_test.go", "enterprise/coderd/templates.go", "enterprise/coderd/templates_test.go", "enterprise/coderd/aibridgeproxy.go", "enterprise/coderd/aibridgeproxy_test.go", "enterprise/coderd/aibridgeserve.go", "enterprise/coderd/aibridgeserve_test.go", "enterprise/coderd/aimodelprices.go", "enterprise/coderd/aimodelprices_test.go", "enterprise/coderd/aimodelprices_internal_test.go"]
     hot_files: ["enterprise/coderd/coderd.go"]
     traces_to: [FR-013, NFR-004, NFR-008, SEC-010, SEC-017, BUG-014, DRF-014, PPR-008]
     exemplar: false
@@ -468,7 +468,7 @@ tasks:
     risk: High
     autonomy: A2
     depends_on: [T-0009, T-0010, T-0011]
-    owns: ["coderd/database/migrations/000639_security_hardening_guards.up.sql", "coderd/database/migrations/000639_security_hardening_guards.down.sql", "coderd/database/queries/workspaces.sql", "coderd/database/queries/workspacebuilds.sql", "coderd/database/queries/users.sql", "coderd/database/queries/proxies.sql", "coderd/database/queries.sql.go", "coderd/database/querier.go", "coderd/database/models.go", "coderd/database/dump.sql", "coderd/database/db.go", "coderd/database/modelmethods.go", "coderd/database/querier_test.go", "coderd/database/dbpurge/dbpurge.go", "coderd/database/dbpurge/dbpurge_internal_test.go", "enterprise/audit/table.go"]
+    owns: ["coderd/database/migrations/000639_security_hardening_guards.up.sql", "coderd/database/migrations/000639_security_hardening_guards.down.sql", "coderd/database/migrations/migration000639_test.go", "coderd/database/queries/workspaces.sql", "coderd/database/queries/workspacebuilds.sql", "coderd/database/queries/users.sql", "coderd/database/queries/proxies.sql", "coderd/database/queries.sql.go", "coderd/database/querier.go", "coderd/database/models.go", "coderd/database/dump.sql", "coderd/database/db.go", "coderd/database/modelmethods.go", "coderd/database/querier_test.go", "coderd/database/dbgen/dbgen.go", "coderd/database/db2sdk/db2sdk.go", "coderd/database/dbpurge/dbpurge.go", "coderd/database/dbpurge/dbpurge_internal_test.go", "enterprise/audit/table.go"]
     hot_files: ["coderd/database/queries.sql.go", "coderd/database/querier.go", "coderd/database/models.go", "coderd/database/dump.sql", "enterprise/audit/table.go"]
     traces_to: [FR-015, NFR-010, SEC-010, SEC-018, BUG-011, BUG-012, DEBT-006, PPR-010, ADR-0007, RISK-004]
     exemplar: true
@@ -726,4 +726,25 @@ tasks:
     exemplar: false
     follows: []
     verify: ["test ! -e docs/.style/_vale-annotation-demo.md && ! grep -rn \"github.com/coder/internal\\|dev.registry.coder.com\\|coder exp sync wait\" docs/admin docs/ai-coder", "pnpm run lint-docs && make gen/docs-manifest && git diff --exit-code docs/manifest.json"]
+    status: todo
+  - id: T-0031
+    title: "Enforce DBAuthz actor and RBAC on InsertProvisionerJob, InsertProvisionerJobLogs, and single-action MCP config queries"
+    spec: 05-plan/tasks/T-0031.md
+    epic: EP-03
+    story: US-005
+    phase: PH-2
+    sprint: SP-07
+    lane: C
+    type: security
+    priority: P1
+    size: M
+    risk: Medium
+    autonomy: A2
+    depends_on: [T-0011]
+    owns: ["coderd/database/dbauthz/dbauthz.go", "coderd/database/dbauthz/dbauthz_test.go", "coderd/jobreaper/detector_test.go", "coderd/wsbuilder/wsbuilder.go", "coderd/wsbuilder/wsbuilder_test.go", "coderd/templateversions.go", "coderd/templateversions_test.go", "coderd/mcp.go", "coderd/mcp_test.go", "enterprise/coderd/mcp_test.go", "coderd/rbac/scopes.go"]
+    hot_files: ["coderd/database/dbauthz/dbauthz.go", "coderd/database/dbauthz/dbauthz_test.go"]
+    traces_to: [FR-006, NFR-004, ADR-0002]
+    exemplar: false
+    follows: [T-0004]
+    verify: ["go test -race -p 2 -parallel 4 -count=1 ./coderd/database/dbauthz/...", "go test -race -p 2 -parallel 4 -count=1 ./coderd/jobreaper/... ./coderd/wsbuilder/...", "go test -race -p 2 -parallel 4 -count=1 -run TestMCP ./coderd ./enterprise/coderd", "go test -race -p 2 -parallel 4 -count=1 -run TestTemplateVersionDryRun ./coderd"]
     status: todo
