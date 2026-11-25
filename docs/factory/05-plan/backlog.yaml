@@ -321,7 +321,7 @@ tasks:
     risk: High
     autonomy: A2
     depends_on: [T-0004, T-0009, T-0010]
-    owns: ["coderd/database/dbauthz/dbauthz.go", "coderd/database/dbauthz/dbauthz_test.go", "coderd/rbac/policy.rego", "coderd/rbac/authz_internal_test.go"]
+    owns: ["coderd/database/dbauthz/dbauthz.go", "coderd/database/dbauthz/setup_test.go", "coderd/database/dbauthz/dbauthz_test.go", "coderd/rbac/policy.rego", "coderd/rbac/authz_internal_test.go"]
     hot_files: ["coderd/database/dbauthz/dbauthz.go", "coderd/database/dbauthz/dbauthz_test.go"]
     traces_to: [FR-008, NFR-004, SEC-007, BUG-023, PERF-006, DEBT-005, DEAD-004, PPR-009, PPR-010, DRF-002, ADR-0002, RISK-003]
     exemplar: false
@@ -363,7 +363,7 @@ tasks:
     risk: Medium
     autonomy: A3
     depends_on: [T-0004, T-0006]
-    owns: ["coderd/agentapi/api.go", "coderd/agentapi/scripts.go", "coderd/agentapi/scripts_test.go", "coderd/agentapi/subagent.go", "coderd/agentapi/subagent_test.go", "coderd/agentapi/boundary_logs.go", "coderd/agentapi/boundary_logs_test.go", "coderd/agentapi/resources_monitoring.go", "coderd/agentapi/resources_monitoring_test.go", "coderd/agentapi/resourcesmonitor/resources_monitor.go", "coderd/agentapi/lifecycle.go", "coderd/agentapi/metadata.go"]
+    owns: ["coderd/agentapi/api.go", "coderd/agentapi/scripts.go", "coderd/agentapi/scripts_test.go", "coderd/agentapi/subagent.go", "coderd/agentapi/subagent_test.go", "coderd/agentapi/boundary_logs.go", "coderd/agentapi/boundary_logs_test.go", "coderd/agentapi/resources_monitoring.go", "coderd/agentapi/resources_monitoring_test.go", "coderd/agentapi/resourcesmonitor/resources_monitor.go", "coderd/agentapi/lifecycle.go", "coderd/agentapi/lifecycle_test.go", "coderd/agentapi/metadata.go", "coderd/agentapi/metadata_test.go"]
     hot_files: []
     traces_to: [FR-010, NFR-002, NFR-004, NFR-007, SEC-009, BUG-008, ADR-0003]
     exemplar: false
@@ -384,7 +384,7 @@ tasks:
     risk: Medium
     autonomy: A2
     depends_on: [T-0006]
-    owns: ["coderd/x/chatd/chat_mutations.go", "coderd/x/chatd/chat_mutations_internal_test.go", "coderd/x/agenthooks/dispatch/dispatcher.go", "coderd/x/agenthooks/dispatch/dispatcher_internal_test.go", "coderd/x/chatd/toolinput.go", "coderd/x/chatd/toolinput_internal_test.go", "coderd/x/chatd/toolschema/toolschema.go", "coderd/x/chatd/toolschema/toolschema_test.go", "coderd/x/chatd/chattool/proposeplan.go", "coderd/x/chatd/chattool/proposeplan_test.go", "coderd/x/chatd/chatdebug/transport.go", "coderd/x/chatd/mcpclient/mcpclient.go"]
+    owns: ["coderd/x/chatd/chat_mutations.go", "coderd/x/chatd/chat_mutations_internal_test.go", "coderd/x/agenthooks/dispatch/dispatcher.go", "coderd/x/agenthooks/dispatch/dispatcher_internal_test.go", "coderd/x/chatd/toolinput.go", "coderd/x/chatd/toolinput_internal_test.go", "coderd/x/chatd/toolschema/toolschema.go", "coderd/x/chatd/toolschema/toolschema_test.go", "coderd/x/chatd/chattool/proposeplan.go", "coderd/x/chatd/chattool/proposeplan_test.go", "coderd/x/chatd/chatdebug/transport.go", "coderd/x/chatd/chatdebug/transport_internal_test.go", "coderd/x/chatd/mcpclient/mcpclient.go", "coderd/x/chatd/mcpclient/mcpclient_test.go"]
     hot_files: []
     traces_to: [FR-011, NFR-004, NFR-005, NFR-012, SEC-011, SEC-012, SEC-013, DRF-011, DRF-013, ADR-0004]
     exemplar: false
