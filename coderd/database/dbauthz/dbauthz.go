@@ -1648,17 +1648,11 @@ func (q *querier) customRoleCheck(ctx context.Context, role database.CustomRole,
 		return ErrNoActor
 	}
 
-	// Org and org member permissions require an org role.
-	if role.OrganizationID.UUID == uuid.Nil && (len(role.OrgPermissions) > 0 || len(role.MemberPermissions) > 0) {
-		return xerrors.Errorf("organization and member permissions require specifying an organization id")
-	}
-
-	// Org roles can only specify org permissions; system roles can also specify orgMember ones.
-	if role.OrganizationID.UUID != uuid.Nil && (len(role.SitePermissions) > 0 || len(role.UserPermissions) > 0) {
+	// Custom roles are always organization-scoped; only system roles may specify member permissions.
+	if len(role.SitePermissions) > 0 || len(role.UserPermissions) > 0 {
 		return xerrors.Errorf("organization roles specify site or user permissions")
 	}
 
-	// For now only system roles can specify orgMember permissions.
 	if !role.IsSystem && len(role.MemberPermissions) > 0 {
 		return xerrors.Errorf("non-system roles specify member permissions")
 	}
@@ -1683,20 +1677,6 @@ func (q *querier) customRoleCheck(ctx context.Context, role database.CustomRole,
 		return xerrors.Errorf("invalid role: %w", err)
 	}
 
-	if len(rbacRole.ByOrgID) > 0 && (len(rbacRole.Site) > 0 || len(rbacRole.User) > 0) {
-		// This is a choice to keep roles simple. If we allow mixing site and org
-		// scoped perms, then knowing who can do what gets more complicated. Roles
-		// should either be entirely org-scoped or entirely unrelated to
-		// organizations.
-		return xerrors.Errorf("invalid custom role, cannot assign both org-scoped and site/user permissions at the same time")
-	}
-
-	if len(rbacRole.ByOrgID) > 1 {
-		// Again to avoid more complexity in our roles. Roles are limited to one
-		// organization.
-		return xerrors.Errorf("invalid custom role, cannot assign permissions to more than 1 org at a time")
-	}
-
 	// System roles are managed internally and may include permissions
 	// (including negative ones) that user-facing custom role APIs
 	// should reject. Still validate that the role shape and perms
@@ -1708,37 +1688,12 @@ func (q *querier) customRoleCheck(ctx context.Context, role database.CustomRole,
 	}
 
 	// Prevent escalation
-	for _, sitePerm := range rbacRole.Site {
-		err := q.customRoleEscalationCheck(ctx, act, sitePerm, rbac.Object{Type: sitePerm.ResourceType})
-		if err != nil {
-			return xerrors.Errorf("site permission: %w", err)
-		}
-	}
-
 	for orgID, perms := range rbacRole.ByOrgID {
 		for _, orgPerm := range perms.Org {
 			err := q.customRoleEscalationCheck(ctx, act, orgPerm, rbac.Object{OrgID: orgID, Type: orgPerm.ResourceType})
 			if err != nil {
 				return xerrors.Errorf("org=%q: org: %w", orgID, err)
 			}
-		}
-		for _, memberPerm := range perms.Member {
-			// The person giving the permission should still be required to have
-			// the permissions throughout the org in order to give individuals the
-			// same permission among their own resources, since the role can be given
-			// to anyone. The `Owner` is intentionally omitted from the `Object` to
-			// enforce this.
-			err := q.customRoleEscalationCheck(ctx, act, memberPerm, rbac.Object{OrgID: orgID, Type: memberPerm.ResourceType})
-			if err != nil {
-				return xerrors.Errorf("org=%q: member: %w", orgID, err)
-			}
-		}
-	}
-
-	for _, userPerm := range rbacRole.User {
-		err := q.customRoleEscalationCheck(ctx, act, userPerm, rbac.Object{Type: userPerm.ResourceType, Owner: act.ID})
-		if err != nil {
-			return xerrors.Errorf("user permission: %w", err)
 		}
 	}
 
@@ -3470,14 +3425,28 @@ func (q *querier) GetChatDiffStatusesByChatIDs(ctx context.Context, chatIDs []uu
 	}
 
 	actor, ok := ActorFromContext(ctx)
-	if ok && actor.Type == rbac.SubjectTypeSystemRestricted {
+	if !ok {
+		return nil, ErrNoActor
+	}
+	if actor.Type == rbac.SubjectTypeSystemRestricted {
 		return q.db.GetChatDiffStatusesByChatIDs(ctx, chatIDs)
 	}
 
-	for _, chatID := range chatIDs {
-		// Authorize read on each parent chat.
-		_, err := q.GetChatByID(ctx, chatID)
-		if err != nil {
+	uniqueIDs := slice.Unique(chatIDs)
+	chats, err := q.db.GetChatsByIDsForRunnerSync(ctx, uniqueIDs)
+	if err != nil {
+		return nil, xerrors.Errorf("fetch chats: %w", err)
+	}
+	chatsByID := make(map[uuid.UUID]database.Chat, len(chats))
+	for _, chat := range chats {
+		chatsByID[chat.ID] = chat
+	}
+	for _, chatID := range uniqueIDs {
+		chat, found := chatsByID[chatID]
+		if !found {
+			return nil, xerrors.Errorf("fetch object: %w", sql.ErrNoRows)
+		}
+		if err := q.authorizeContext(ctx, policy.ActionRead, chat); err != nil {
 			return nil, err
 		}
 	}
@@ -4884,8 +4853,7 @@ func (q *querier) GetPreviousTemplateVersion(ctx context.Context, arg database.G
 		if err := q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceTemplate.InOrg(arg.OrganizationID)); err != nil {
 			return database.TemplateVersion{}, err
 		}
-	}
-	if _, err := q.GetTemplateByID(ctx, arg.TemplateID.UUID); err != nil {
+	} else if _, err := q.GetTemplateByID(ctx, arg.TemplateID.UUID); err != nil {
 		return database.TemplateVersion{}, err
 	}
 	return q.db.GetPreviousTemplateVersion(ctx, arg)
@@ -6010,13 +5978,26 @@ func (q *querier) GetWorkspaceAgentsInLatestBuildByWorkspaceID(ctx context.Conte
 }
 
 func (q *querier) GetWorkspaceAgentsInLatestBuildByWorkspaceIDs(ctx context.Context, workspaceIDs []uuid.UUID) ([]database.GetWorkspaceAgentsInLatestBuildByWorkspaceIDsRow, error) {
-	for _, workspaceID := range workspaceIDs {
-		if _, err := q.GetWorkspaceByID(ctx, workspaceID); err != nil {
-			return nil, err
-		}
+	if len(workspaceIDs) == 0 {
+		return []database.GetWorkspaceAgentsInLatestBuildByWorkspaceIDsRow{}, nil
 	}
 
-	return q.db.GetWorkspaceAgentsInLatestBuildByWorkspaceIDs(ctx, workspaceIDs)
+	uniqueIDs := slice.Unique(workspaceIDs)
+	authorizedWorkspaces, err := q.GetWorkspaces(ctx, database.GetWorkspacesParams{
+		WorkspaceIds: uniqueIDs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(authorizedWorkspaces) == 0 {
+		return []database.GetWorkspaceAgentsInLatestBuildByWorkspaceIDsRow{}, nil
+	}
+
+	authorizedIDs := make([]uuid.UUID, 0, len(authorizedWorkspaces))
+	for _, ws := range authorizedWorkspaces {
+		authorizedIDs = append(authorizedIDs, ws.ID)
+	}
+	return q.db.GetWorkspaceAgentsInLatestBuildByWorkspaceIDs(ctx, authorizedIDs)
 }
 
 func (q *querier) GetWorkspaceAppByAgentIDAndSlug(ctx context.Context, arg database.GetWorkspaceAppByAgentIDAndSlugParams) (database.WorkspaceApp, error) {
@@ -7021,12 +7002,25 @@ func (q *querier) InsertWorkspaceAgentDevcontainers(ctx context.Context, arg dat
 }
 
 func (q *querier) InsertWorkspaceAgentLogSources(ctx context.Context, arg database.InsertWorkspaceAgentLogSourcesParams) ([]database.WorkspaceAgentLogSource, error) {
-	// TODO: This is used by the agent, should we have an rbac check here?
+	err := q.authorizeWorkspaceByAgentID(ctx, arg.WorkspaceAgentID, policy.ActionUpdate)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			if actor, ok := ActorFromContext(ctx); ok && actor.Type == rbac.SubjectTypeProvisionerd {
+				if sysErr := q.authorizeContext(ctx, policy.ActionCreate, rbac.ResourceSystem); sysErr != nil {
+					return nil, sysErr
+				}
+				return q.db.InsertWorkspaceAgentLogSources(ctx, arg)
+			}
+		}
+		return nil, err
+	}
 	return q.db.InsertWorkspaceAgentLogSources(ctx, arg)
 }
 
 func (q *querier) InsertWorkspaceAgentLogs(ctx context.Context, arg database.InsertWorkspaceAgentLogsParams) ([]database.WorkspaceAgentLog, error) {
-	// TODO: This is used by the agent, should we have an rbac check here?
+	if err := q.authorizeWorkspaceByAgentID(ctx, arg.AgentID, policy.ActionUpdate); err != nil {
+		return nil, err
+	}
 	return q.db.InsertWorkspaceAgentLogs(ctx, arg)
 }
 
@@ -8500,10 +8494,16 @@ func (q *querier) UpdatePresetPrebuildStatus(ctx context.Context, arg database.U
 		return err
 	}
 
-	// TODO: This does not check the acl list on the template. Should it?
-	object := rbac.ResourceTemplate.
-		WithID(preset.TemplateID.UUID).
-		InOrg(preset.OrganizationID)
+	var object rbac.Objecter
+	if preset.TemplateID.Valid {
+		tpl, err := q.db.GetTemplateByID(ctx, preset.TemplateID.UUID)
+		if err != nil {
+			return err
+		}
+		object = tpl
+	} else {
+		object = rbac.ResourceTemplate.InOrg(preset.OrganizationID)
+	}
 
 	err = q.authorizeContext(ctx, policy.ActionUpdate, object)
 	if err != nil {
@@ -10047,16 +10047,16 @@ func (q *querier) ListAuthorizedAIBridgeClients(ctx context.Context, arg databas
 	return q.ListAIBridgeClients(ctx, arg)
 }
 
-func (q *querier) ListAuthorizedAIBridgeSessions(ctx context.Context, arg database.ListAIBridgeSessionsParams, prepared rbac.PreparedAuthorized) ([]database.ListAIBridgeSessionsRow, error) {
-	return q.db.ListAuthorizedAIBridgeSessions(ctx, arg, prepared)
+func (q *querier) ListAuthorizedAIBridgeSessions(ctx context.Context, arg database.ListAIBridgeSessionsParams, _ rbac.PreparedAuthorized) ([]database.ListAIBridgeSessionsRow, error) {
+	return q.ListAIBridgeSessions(ctx, arg)
 }
 
-func (q *querier) CountAuthorizedAIBridgeSessions(ctx context.Context, arg database.CountAIBridgeSessionsParams, prepared rbac.PreparedAuthorized) (int64, error) {
-	return q.db.CountAuthorizedAIBridgeSessions(ctx, arg, prepared)
+func (q *querier) CountAuthorizedAIBridgeSessions(ctx context.Context, arg database.CountAIBridgeSessionsParams, _ rbac.PreparedAuthorized) (int64, error) {
+	return q.CountAIBridgeSessions(ctx, arg)
 }
 
-func (q *querier) ListAuthorizedAIBridgeSessionThreads(ctx context.Context, arg database.ListAIBridgeSessionThreadsParams, prepared rbac.PreparedAuthorized) ([]database.ListAIBridgeSessionThreadsRow, error) {
-	return q.db.ListAuthorizedAIBridgeSessionThreads(ctx, arg, prepared)
+func (q *querier) ListAuthorizedAIBridgeSessionThreads(ctx context.Context, arg database.ListAIBridgeSessionThreadsParams, _ rbac.PreparedAuthorized) ([]database.ListAIBridgeSessionThreadsRow, error) {
+	return q.ListAIBridgeSessionThreads(ctx, arg)
 }
 
 func (q *querier) DeleteOldChatFiles(ctx context.Context, arg database.DeleteOldChatFilesParams) (int64, error) {
@@ -10081,18 +10081,55 @@ func (q *querier) GetAuthorizedChats(ctx context.Context, arg database.GetChatsP
 	return q.GetChats(ctx, arg)
 }
 
-func (q *querier) GetAuthorizedChatsByChatFileID(ctx context.Context, fileID uuid.UUID, prepared rbac.PreparedAuthorized) ([]database.Chat, error) {
-	return q.db.GetAuthorizedChatsByChatFileID(ctx, fileID, prepared)
+func (q *querier) GetAuthorizedChatsByChatFileID(ctx context.Context, fileID uuid.UUID, _ rbac.PreparedAuthorized) ([]database.Chat, error) {
+	prep, err := prepareSQLFilter(ctx, q.auth, policy.ActionRead, rbac.ResourceChat.Type)
+	if err != nil {
+		return nil, xerrors.Errorf("(dev error) prepare sql filter: %w", err)
+	}
+	return q.db.GetAuthorizedChatsByChatFileID(ctx, fileID, prep)
 }
 
-func (q *querier) GetAuthorizedChatModelConfigs(ctx context.Context, organizationID uuid.UUID, prepared rbac.PreparedAuthorized) ([]database.ChatModelConfig, error) {
-	return q.db.GetAuthorizedChatModelConfigs(ctx, organizationID, prepared)
+func (q *querier) GetAuthorizedChatModelConfigs(ctx context.Context, organizationID uuid.UUID, _ rbac.PreparedAuthorized) ([]database.ChatModelConfig, error) {
+	return q.GetChatModelConfigs(ctx, organizationID)
 }
 
 func (q *querier) GetAuthorizedMCPServerConfigs(ctx context.Context, organizationID uuid.UUID, prepared rbac.PreparedAuthorized) ([]database.MCPServerConfig, error) {
-	return q.db.GetAuthorizedMCPServerConfigs(ctx, organizationID, prepared)
+	act, ok := ActorFromContext(ctx)
+	if !ok {
+		return nil, ErrNoActor
+	}
+	configs, err := q.db.GetAuthorizedMCPServerConfigs(ctx, organizationID, prepared)
+	if err != nil {
+		return nil, err
+	}
+	allowed := make([]database.MCPServerConfig, 0, len(configs))
+	for _, cfg := range configs {
+		ok, err := q.authorizeAnyMCPServerConfigAction(ctx, act, cfg)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			allowed = append(allowed, cfg)
+		}
+	}
+	return allowed, nil
 }
 
-func (q *querier) GetAuthorizedOrganizationSkillMetadata(ctx context.Context, organizationID uuid.UUID, prepared rbac.PreparedAuthorized) ([]database.ListOrganizationSkillMetadataByOrganizationIDRow, error) {
-	return q.db.GetAuthorizedOrganizationSkillMetadata(ctx, organizationID, prepared)
+func (q *querier) authorizeAnyMCPServerConfigAction(ctx context.Context, act rbac.Subject, cfg database.MCPServerConfig) (bool, error) {
+	obj := cfg.RBACObject()
+	for _, action := range []policy.Action{policy.ActionRead, policy.ActionUpdate, policy.ActionDelete, policy.ActionShare} {
+		err := q.auth.Authorize(ctx, act, action, obj)
+		if err == nil {
+			return true, nil
+		}
+		mapped := logNotAuthorizedError(ctx, q.log, err)
+		if errors.Is(mapped, context.Canceled) {
+			return false, mapped
+		}
+	}
+	return false, nil
+}
+
+func (q *querier) GetAuthorizedOrganizationSkillMetadata(ctx context.Context, organizationID uuid.UUID, _ rbac.PreparedAuthorized) ([]database.ListOrganizationSkillMetadataByOrganizationIDRow, error) {
+	return q.ListOrganizationSkillMetadataByOrganizationID(ctx, organizationID)
 }

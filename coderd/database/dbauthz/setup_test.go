@@ -210,6 +210,16 @@ var (
 		"ListAIBridgeSessions",
 		"CountAIBridgeSessions",
 		"ListAIBridgeSessionThreads",
+		// 7 *Authorized* methods hardened in T-0011:
+		"ListAuthorizedAIBridgeSessions",
+		"CountAuthorizedAIBridgeSessions",
+		"ListAuthorizedAIBridgeSessionThreads",
+		"GetAuthorizedChatsByChatFileID",
+		"GetAuthorizedChatModelConfigs",
+		"GetAuthorizedMCPServerConfigs",
+		"GetAuthorizedOrganizationSkillMetadata",
+		// SQL-filtered batch workspace lookup:
+		"GetWorkspaceAgentsInLatestBuildByWorkspaceIDs",
 		// Already-actor-guarded deployment-wide chat config reads:
 		"GetChatAdvisorConfig",
 		"GetChatAutoArchiveDays",
@@ -222,19 +232,6 @@ var (
 		"GetChatSystemPrompt",
 		"GetChatSystemPromptConfig",
 		"GetChatWorkspaceTTL",
-	}
-
-	// TODO(T-0011): T-0011 (SEC-007) will enforce ActorFromContext on these 7
-	// currently unguarded pass-through *Authorized* methods and move them into
-	// noActorCheckedMethods for NoActorErrorTest.
-	unguardedAuthorizedPassThroughMethods = []string{
-		"ListAuthorizedAIBridgeSessions",
-		"CountAuthorizedAIBridgeSessions",
-		"ListAuthorizedAIBridgeSessionThreads",
-		"GetAuthorizedChatsByChatFileID",
-		"GetAuthorizedChatModelConfigs",
-		"GetAuthorizedMCPServerConfigs",
-		"GetAuthorizedOrganizationSkillMetadata",
 	}
 )
 
@@ -648,4 +645,13 @@ type emptyPreparedAuthorized struct{}
 func (emptyPreparedAuthorized) Authorize(_ context.Context, _ rbac.Object) error { return nil }
 func (emptyPreparedAuthorized) CompileToSQL(_ context.Context, _ regosql.ConvertConfig) (string, error) {
 	return "", nil
+}
+
+// permissivePreparedAuthorized simulates an attacker-supplied PreparedAuthorized
+// that unconditionally permits every row in SQL and Go.
+type permissivePreparedAuthorized struct{}
+
+func (permissivePreparedAuthorized) Authorize(_ context.Context, _ rbac.Object) error { return nil }
+func (permissivePreparedAuthorized) CompileToSQL(_ context.Context, _ regosql.ConvertConfig) (string, error) {
+	return "TRUE", nil
 }
