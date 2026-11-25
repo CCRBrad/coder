@@ -615,7 +615,7 @@ func (p *Server) EditQueuedMessage(
 	if opts.QueuedMessageID <= 0 {
 		return xerrors.New("queued_message_id is required")
 	}
-	if len(opts.Content) == 0 && opts.Editing == nil {
+	if len(opts.Content) == 0 && opts.Editing == nil && opts.ModelConfigID == uuid.Nil && (opts.ReasoningEffort == nil || *opts.ReasoningEffort == "") {
 		return xerrors.New("content or editing is required")
 	}
 
@@ -629,7 +629,7 @@ func (p *Server) EditQueuedMessage(
 		Editing:         opts.Editing,
 		MaxFileLinks:    p.chatLimits.MaxAttachmentsPerChat,
 	}
-	if len(contentParts) > 0 && (p.hooks.Enabled() || opts.ModelConfigID != uuid.Nil) {
+	if opts.ModelConfigID != uuid.Nil || (len(contentParts) > 0 && p.hooks.Enabled()) {
 		chat, err = p.loadChatForAdmission(ctx, opts.ChatID)
 		if err != nil {
 			return err
@@ -674,11 +674,11 @@ func (p *Server) EditQueuedMessage(
 		}
 		input.Content = content.RawMessage
 		input.FileIDs = chatprompt.FileIDs(contentParts)
-		if opts.ReasoningEffort != nil && *opts.ReasoningEffort != "" {
-			input.ReasoningEffortOverride = database.NullChatReasoningEffort{
-				ChatReasoningEffort: database.ChatReasoningEffort(*opts.ReasoningEffort),
-				Valid:               true,
-			}
+	}
+	if opts.ReasoningEffort != nil && *opts.ReasoningEffort != "" {
+		input.ReasoningEffortOverride = database.NullChatReasoningEffort{
+			ChatReasoningEffort: database.ChatReasoningEffort(*opts.ReasoningEffort),
+			Valid:               true,
 		}
 	}
 
@@ -691,6 +691,19 @@ func (p *Server) EditQueuedMessage(
 		}
 		if lockedChat.Archived {
 			return ErrChatArchived
+		}
+		if input.Content == nil && (input.ModelConfigIDOverride.Valid || input.ReasoningEffortOverride.Valid) {
+			existing, err := store.GetChatQueuedMessageByID(ctx, database.GetChatQueuedMessageByIDParams{
+				ID:     opts.QueuedMessageID,
+				ChatID: opts.ChatID,
+			})
+			if err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return chatstate.ErrQueuedMessageNotFound
+				}
+				return xerrors.Errorf("load queued message: %w", err)
+			}
+			input.Content = existing.Content
 		}
 		edited, err = tx.EditQueuedMessage(input)
 		return err
@@ -758,6 +771,18 @@ func (p *Server) SubmitToolResults(
 	ctx context.Context,
 	opts SubmitToolResultsOptions,
 ) error {
+	var requestedModel uuid.NullUUID
+	if opts.ModelConfigID != uuid.Nil {
+		chat, err := p.loadChatForAdmission(ctx, opts.ChatID)
+		if err != nil {
+			return err
+		}
+		requestedModel, err = validateModelConfigOverride(ctx, p.db, chat.OrganizationID, opts.ModelConfigID)
+		if err != nil {
+			return err
+		}
+	}
+
 	var hookSuffix []chatstate.Message
 	if p.hooks.Enabled() {
 		state, err := loadDynamicPostToolUseState(ctx, p.newChatMachine(opts.ChatID), opts)
@@ -795,8 +820,8 @@ func (p *Server) SubmitToolResults(
 				IsError:    result.IsError,
 			})
 		}
-		modelConfigID := opts.ModelConfigID
-		if modelConfigID == uuid.Nil {
+		modelConfigID := requestedModel.UUID
+		if !requestedModel.Valid {
 			modelConfigID = locked.LastModelConfigID
 		}
 		if _, err := tx.CompleteRequiresAction(chatstate.CompleteRequiresActionInput{

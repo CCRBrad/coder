@@ -1483,3 +1483,142 @@ func TestRecordingTransport_304NotModifiedSucceeds(t *testing.T) {
 	require.Equal(t, attemptStatusCompleted, attempts[0].Status)
 	require.Empty(t, attempts[0].Error)
 }
+
+type closeFailReadCloser struct {
+	inner  scriptedReadCloser
+	closed bool
+}
+
+func (c *closeFailReadCloser) Read(p []byte) (int, error) {
+	if c.closed {
+		return 0, errors.New("http: read on closed response body")
+	}
+	return c.inner.Read(p)
+}
+
+func (c *closeFailReadCloser) Close() error {
+	c.closed = true
+	return nil
+}
+
+func TestRecordingTransport_DrainsBeforeClosingInner(t *testing.T) {
+	t.Parallel()
+
+	ctx, sink := newTestSinkContext(t)
+	bodyReader := &closeFailReadCloser{
+		inner: scriptedReadCloser{
+			chunks: [][]byte{
+				[]byte(`{"token":"response-secret","safe":"ok"}`),
+				[]byte(`{"token":"second"}`),
+			},
+		},
+	}
+	client := &http.Client{
+		Transport: &RecordingTransport{
+			Base: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{ //nolint:exhaustruct // Test drain-before-close semantics.
+					StatusCode:    http.StatusOK,
+					Header:        http.Header{"Content-Type": []string{"application/json"}},
+					Body:          bodyReader,
+					ContentLength: -1,
+				}, nil
+			}),
+		},
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.invalid", nil)
+	require.NoError(t, err)
+
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+
+	var decoded map[string]any
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&decoded))
+	require.Equal(t, "ok", decoded["safe"])
+	require.NoError(t, resp.Body.Close())
+	require.True(t, bodyReader.closed)
+
+	attempts := sink.snapshot()
+	require.Len(t, attempts, 1)
+	require.Equal(t, attemptStatusFailed, attempts[0].Status)
+	require.Equal(t, io.ErrUnexpectedEOF.Error(), attempts[0].Error)
+	require.JSONEq(t, `{"error":"chatdebug: body contains extra JSON values, redacted for safety"}`, string(attempts[0].ResponseBody))
+}
+
+func TestRecordingTransport_NonJSONBodyRedactsCredentials(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name        string
+		contentType string
+		body        string
+		forbidden   []string
+		wantSubstr  string
+	}{
+		{
+			name:        "TextPlainBearerToken",
+			contentType: "text/plain",
+			body:        "upstream auth failed: Bearer sk-secret123",
+			forbidden:   []string{"sk-secret123"},
+			wantSubstr:  "Bearer [REDACTED]",
+		},
+		{
+			name:        "HTMLAPIKey",
+			contentType: "text/html",
+			body:        "<p>api_key=sk-secret123 and Authorization: Bearer tok-secret999</p>",
+			forbidden:   []string{"sk-secret123", "tok-secret999"},
+			wantSubstr:  "[REDACTED]",
+		},
+		{
+			name:        "SSEBearerToken",
+			contentType: "text/event-stream",
+			body:        "data: error Bearer sk-secret123\n\ndata: [DONE]\n\n",
+			forbidden:   []string{"sk-secret123"},
+			wantSubstr:  "Bearer [REDACTED]",
+		},
+		{
+			name:        "TextPlainURLCredentials",
+			contentType: "text/plain",
+			body:        "failed calling https://user:pass@api.example.com/v1?api_key=xyzsecret",
+			forbidden:   []string{"user:pass", "xyzsecret"},
+			wantSubstr:  "https://api.example.com/v1",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, sink := newTestSinkContext(t)
+			client := &http.Client{
+				Transport: &RecordingTransport{
+					Base: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+						return &http.Response{ //nolint:exhaustruct // Test non-JSON credential redaction.
+							StatusCode:    http.StatusUnauthorized,
+							Header:        http.Header{"Content-Type": []string{tc.contentType}},
+							Body:          io.NopCloser(strings.NewReader(tc.body)),
+							ContentLength: int64(len(tc.body)),
+						}, nil
+					}),
+				},
+			}
+
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.invalid", nil)
+			require.NoError(t, err)
+
+			resp, err := client.Do(req)
+			require.NoError(t, err)
+			_, err = io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+
+			attempts := sink.snapshot()
+			require.Len(t, attempts, 1)
+			recorded := string(attempts[0].ResponseBody)
+			for _, secret := range tc.forbidden {
+				require.NotContains(t, recorded, secret)
+			}
+			require.Contains(t, recorded, tc.wantSubstr)
+		})
+	}
+}
