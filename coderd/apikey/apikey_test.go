@@ -251,3 +251,64 @@ func TestInvalid(t *testing.T) {
 	require.Falsef(t, apikey.ValidateHash(hash, secret+"_"), "different secret")
 	require.Falsef(t, apikey.ValidateHash(hash[:len(hash)-1], secret), "different hash length")
 }
+
+func TestGenerate_RemoteAddr(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name       string
+		remoteAddr string
+		wantIPNet  string
+		wantBits   int
+	}{
+		{
+			name:       "IPv4WithPort",
+			remoteAddr: "203.0.113.42:51234",
+			wantIPNet:  "203.0.113.42/32",
+			wantBits:   32,
+		},
+		{
+			name:       "IPv6WithPort",
+			remoteAddr: "[2001:db8::1]:443",
+			wantIPNet:  "2001:db8::1/128",
+			wantBits:   128,
+		},
+		{
+			name:       "BareIPv4",
+			remoteAddr: "203.0.113.42",
+			wantIPNet:  "203.0.113.42/32",
+			wantBits:   32,
+		},
+		{
+			name:       "BareIPv6",
+			remoteAddr: "2001:db8::1",
+			wantIPNet:  "2001:db8::1/128",
+			wantBits:   128,
+		},
+		{
+			name:       "Empty",
+			remoteAddr: "",
+			wantIPNet:  "0.0.0.0/32",
+			wantBits:   32,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			key, _, err := apikey.Generate(apikey.CreateParams{
+				UserID:          uuid.New(),
+				LoginType:       database.LoginTypePassword,
+				DefaultLifetime: time.Hour,
+				RemoteAddr:      tc.remoteAddr,
+			})
+			require.NoError(t, err)
+			require.True(t, key.IPAddress.Valid)
+			require.Equal(t, tc.wantIPNet, key.IPAddress.IPNet.String())
+			ones, bits := key.IPAddress.IPNet.Mask.Size()
+			require.Equal(t, tc.wantBits, ones)
+			require.Equal(t, tc.wantBits, bits)
+		})
+	}
+}

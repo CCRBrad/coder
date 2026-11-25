@@ -353,3 +353,105 @@ func assertJWTAuth(t testing.TB, r *http.Request) url.Values {
 
 	return vals
 }
+
+func TestNewOauth2PKIConfig_ValidationAndPEM(t *testing.T) {
+	t.Parallel()
+
+	t.Run("EmptyClientID", func(t *testing.T) {
+		t.Parallel()
+		_, err := oauthpki.NewOauth2PKIConfig(oauthpki.ConfigParams{
+			ClientID:       "",
+			TokenURL:       "https://idp.example.com/oauth/token",
+			Scopes:         []string{"openid"},
+			PemEncodedKey:  []byte(testClientKey),
+			PemEncodedCert: []byte(testClientCert),
+		})
+		require.Error(t, err)
+		require.NotEmpty(t, err.Error())
+	})
+
+	t.Run("EmptyAndMalformedKeyPEM", func(t *testing.T) {
+		t.Parallel()
+		for _, badKey := range [][]byte{nil, []byte("not-a-pem")} {
+			_, err := oauthpki.NewOauth2PKIConfig(oauthpki.ConfigParams{
+				ClientID:       "client-id",
+				TokenURL:       "https://idp.example.com/oauth/token",
+				Scopes:         []string{"openid"},
+				PemEncodedKey:  badKey,
+				PemEncodedCert: []byte(testClientCert),
+			})
+			require.Error(t, err)
+		}
+	})
+
+	t.Run("MalformedCertPEM", func(t *testing.T) {
+		t.Parallel()
+		_, err := oauthpki.NewOauth2PKIConfig(oauthpki.ConfigParams{
+			ClientID:       "client-id",
+			TokenURL:       "https://idp.example.com/oauth/token",
+			Scopes:         []string{"openid"},
+			PemEncodedKey:  []byte(testClientKey),
+			PemEncodedCert: []byte("not-a-pem"),
+		})
+		require.Error(t, err)
+	})
+
+	t.Run("MicrosoftRequiresCert", func(t *testing.T) {
+		t.Parallel()
+		_, err := oauthpki.NewOauth2PKIConfig(oauthpki.ConfigParams{
+			ClientID:      "client-id",
+			TokenURL:      "https://login.microsoftonline.com/tenant/oauth2/v2.0/token",
+			Scopes:        []string{"openid"},
+			PemEncodedKey: []byte(testClientKey),
+		})
+		require.Error(t, err)
+	})
+
+	t.Run("NonMicrosoftEmptyCertOmitsX5T", func(t *testing.T) {
+		t.Parallel()
+		oauthCfg := &oauth2.Config{
+			ClientID: "client-id",
+			Endpoint: oauth2.Endpoint{
+				TokenURL: "https://idp.example.com/oauth/token",
+			},
+		}
+		pkiCfg, err := oauthpki.NewOauth2PKIConfig(oauthpki.ConfigParams{
+			ClientID:      oauthCfg.ClientID,
+			TokenURL:      oauthCfg.Endpoint.TokenURL,
+			Scopes:        []string{"openid"},
+			PemEncodedKey: []byte(testClientKey),
+			Config:        oauthCfg,
+		})
+		require.NoError(t, err)
+
+		var capturedAssertion string
+		ctx := oidc.ClientContext(testutil.Context(t, testutil.WaitShort), &http.Client{
+			Transport: fakeRoundTripper{
+				roundTrip: func(req *http.Request) (*http.Response, error) {
+					body, err := io.ReadAll(req.Body)
+					if !assert.NoError(t, err) {
+						return nil, err
+					}
+					vals, err := url.ParseQuery(string(body))
+					if !assert.NoError(t, err) {
+						return nil, err
+					}
+					capturedAssertion = vals.Get("client_assertion")
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       io.NopCloser(strings.NewReader(`{"access_token":"tok","token_type":"Bearer","expires_in":3600}`)),
+					}, nil
+				},
+			},
+		})
+		_, err = pkiCfg.Exchange(ctx, "auth-code")
+		require.NoError(t, err)
+		require.NotEmpty(t, capturedAssertion)
+
+		parsedToken, _, err := (&jwt.Parser{}).ParseUnverified(capturedAssertion, jwt.MapClaims{})
+		require.NoError(t, err)
+		_, hasX5T := parsedToken.Header["x5t"]
+		require.False(t, hasX5T, "x5t header must be omitted when PemEncodedCert is empty")
+	})
+}

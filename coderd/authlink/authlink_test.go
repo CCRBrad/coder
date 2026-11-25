@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -383,5 +385,37 @@ func TestResolveIssuer(t *testing.T) {
 		_, err := authlink.ResolveIssuer(ctx, srv.Client(), srv.URL)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "HTTP 500")
+	})
+
+	t.Run("OversizedBody", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitShort)
+
+		const totalPadding = 10 << 20 // 10 MiB
+		var bytesWritten atomic.Int64
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			n, err := w.Write([]byte(`{"issuer":"https://accounts.google.com"}`))
+			bytesWritten.Add(int64(n))
+			if err != nil {
+				return
+			}
+			chunk := []byte(strings.Repeat(" ", 64<<10))
+			for written := 0; written < totalPadding; written += len(chunk) {
+				n, err := w.Write(chunk)
+				bytesWritten.Add(int64(n))
+				if err != nil {
+					return
+				}
+				if flusher, ok := w.(http.Flusher); ok {
+					flusher.Flush()
+				}
+			}
+		}))
+		defer srv.Close()
+
+		_, err := authlink.ResolveIssuer(ctx, srv.Client(), srv.URL)
+		require.Error(t, err)
+		require.Less(t, bytesWritten.Load(), int64(totalPadding), "server stream should abort well before 10 MiB")
 	})
 }

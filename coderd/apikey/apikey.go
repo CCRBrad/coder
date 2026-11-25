@@ -68,9 +68,16 @@ func Generate(params CreateParams) (database.InsertAPIKeyParams, string, error) 
 		params.AllowList = database.AllowList{{Type: policy.WildcardSymbol, ID: policy.WildcardSymbol}}
 	}
 
-	ip := net.ParseIP(params.RemoteAddr)
+	host, _, err := net.SplitHostPort(params.RemoteAddr)
+	if err != nil {
+		host = params.RemoteAddr
+	}
+	ip := net.ParseIP(host)
 	if ip == nil {
 		ip = net.IPv4(0, 0, 0, 0)
+	}
+	if v4 := ip.To4(); v4 != nil {
+		ip = v4
 	}
 
 	bitlen := len(ip) * 8
