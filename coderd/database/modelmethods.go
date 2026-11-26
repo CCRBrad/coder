@@ -164,8 +164,8 @@ func (g Group) Auditable(members []GroupMember) AuditableGroup {
 	}
 
 	// consistent ordering
-	sort.Slice(members, func(i, j int) bool {
-		return members[i].UserID.String() < members[j].UserID.String()
+	sort.Slice(membersTable, func(i, j int) bool {
+		return membersTable[i].UserID.String() < membersTable[j].UserID.String()
 	})
 
 	return AuditableGroup{

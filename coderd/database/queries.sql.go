@@ -17256,7 +17256,7 @@ func (q *sqlQuerier) DeleteGroupMemberFromGroup(ctx context.Context, arg DeleteG
 }
 
 const getGroupMembers = `-- name: GetGroupMembers :many
-SELECT user_id, user_email, user_username, user_hashed_password, user_created_at, user_updated_at, user_status, user_rbac_roles, user_login_type, user_avatar_url, user_deleted, user_last_seen_at, user_quiet_hours_schedule, user_name, user_github_com_user_id, user_is_system, user_is_service_account, organization_id, group_name, group_id FROM group_members_expanded
+SELECT user_id, user_email, user_username, user_created_at, user_updated_at, user_status, user_rbac_roles, user_login_type, user_avatar_url, user_deleted, user_last_seen_at, user_quiet_hours_schedule, user_name, user_github_com_user_id, user_is_system, user_is_service_account, organization_id, group_name, group_id FROM group_members_expanded
 WHERE CASE
       WHEN $1::bool THEN TRUE
       ELSE
@@ -17277,7 +17277,6 @@ func (q *sqlQuerier) GetGroupMembers(ctx context.Context, includeSystem bool) ([
 			&i.UserID,
 			&i.UserEmail,
 			&i.UserUsername,
-			&i.UserHashedPassword,
 			&i.UserCreatedAt,
 			&i.UserUpdatedAt,
 			&i.UserStatus,
@@ -17309,7 +17308,7 @@ func (q *sqlQuerier) GetGroupMembers(ctx context.Context, includeSystem bool) ([
 }
 
 const getGroupMembersByGroupID = `-- name: GetGroupMembersByGroupID :many
-SELECT user_id, user_email, user_username, user_hashed_password, user_created_at, user_updated_at, user_status, user_rbac_roles, user_login_type, user_avatar_url, user_deleted, user_last_seen_at, user_quiet_hours_schedule, user_name, user_github_com_user_id, user_is_system, user_is_service_account, organization_id, group_name, group_id
+SELECT user_id, user_email, user_username, user_created_at, user_updated_at, user_status, user_rbac_roles, user_login_type, user_avatar_url, user_deleted, user_last_seen_at, user_quiet_hours_schedule, user_name, user_github_com_user_id, user_is_system, user_is_service_account, organization_id, group_name, group_id
 FROM group_members_expanded
 WHERE group_id = $1
   -- Filter by system type
@@ -17338,7 +17337,6 @@ func (q *sqlQuerier) GetGroupMembersByGroupID(ctx context.Context, arg GetGroupM
 			&i.UserID,
 			&i.UserEmail,
 			&i.UserUsername,
-			&i.UserHashedPassword,
 			&i.UserCreatedAt,
 			&i.UserUpdatedAt,
 			&i.UserStatus,
@@ -17371,7 +17369,7 @@ func (q *sqlQuerier) GetGroupMembersByGroupID(ctx context.Context, arg GetGroupM
 
 const getGroupMembersByGroupIDPaginated = `-- name: GetGroupMembersByGroupIDPaginated :many
 SELECT
-	user_id, user_email, user_username, user_hashed_password, user_created_at, user_updated_at, user_status, user_rbac_roles, user_login_type, user_avatar_url, user_deleted, user_last_seen_at, user_quiet_hours_schedule, user_name, user_github_com_user_id, user_is_system, user_is_service_account, organization_id, group_name, group_id, COUNT(*) OVER() AS count
+	user_id, user_email, user_username, user_created_at, user_updated_at, user_status, user_rbac_roles, user_login_type, user_avatar_url, user_deleted, user_last_seen_at, user_quiet_hours_schedule, user_name, user_github_com_user_id, user_is_system, user_is_service_account, organization_id, group_name, group_id, COUNT(*) OVER() AS count
 FROM
 	group_members_expanded
 WHERE
@@ -17519,7 +17517,6 @@ type GetGroupMembersByGroupIDPaginatedRow struct {
 	UserID                 uuid.UUID     `db:"user_id" json:"user_id"`
 	UserEmail              string        `db:"user_email" json:"user_email"`
 	UserUsername           string        `db:"user_username" json:"user_username"`
-	UserHashedPassword     []byte        `db:"user_hashed_password" json:"user_hashed_password"`
 	UserCreatedAt          time.Time     `db:"user_created_at" json:"user_created_at"`
 	UserUpdatedAt          time.Time     `db:"user_updated_at" json:"user_updated_at"`
 	UserStatus             UserStatus    `db:"user_status" json:"user_status"`
@@ -17571,7 +17568,6 @@ func (q *sqlQuerier) GetGroupMembersByGroupIDPaginated(ctx context.Context, arg 
 			&i.UserID,
 			&i.UserEmail,
 			&i.UserUsername,
-			&i.UserHashedPassword,
 			&i.UserCreatedAt,
 			&i.UserUpdatedAt,
 			&i.UserStatus,
@@ -27428,11 +27424,11 @@ WHERE
 	(
 		(
 			$2 :: bool = true AND
-			url SIMILAR TO '[^:]*://' || $1 :: text || '([:/]%)*'
+			url SIMILAR TO '[^:]*://' || replace($1 :: text, '_', '\_') || '([:/]%)*' ESCAPE '\'
 		) OR
 		(
 			$3 :: bool = true AND
-			$1 :: text LIKE replace(wildcard_hostname, '*', '%')
+			$1 :: text LIKE replace(replace(replace(replace(wildcard_hostname, '\', '\\'), '%', '\%'), '_', '\_'), '*', '%') ESCAPE '\'
 		)
 	)
 LIMIT
@@ -27742,7 +27738,7 @@ FROM
 	(
 		-- Select all groups this user is a member of. This will also include
 		-- the "Everyone" group for organizations the user is a member of.
-		SELECT user_id, user_email, user_username, user_hashed_password, user_created_at, user_updated_at, user_status, user_rbac_roles, user_login_type, user_avatar_url, user_deleted, user_last_seen_at, user_quiet_hours_schedule, user_name, user_github_com_user_id, user_is_system, user_is_service_account, organization_id, group_name, group_id FROM group_members_expanded
+		SELECT user_id, user_email, user_username, user_created_at, user_updated_at, user_status, user_rbac_roles, user_login_type, user_avatar_url, user_deleted, user_last_seen_at, user_quiet_hours_schedule, user_name, user_github_com_user_id, user_is_system, user_is_service_account, organization_id, group_name, group_id FROM group_members_expanded
 		         WHERE
 		             $1 = user_id AND
 		             $2 = group_members_expanded.organization_id
@@ -34492,7 +34488,7 @@ WHERE
 	AND CASE
 		-- @rbac_role allows filtering by rbac roles. If 'member' is included, show everyone, as
 		-- everyone is a member.
-		WHEN cardinality($7 :: text[]) > 0 AND 'member' != ANY($7 :: text[]) THEN
+		WHEN cardinality($7 :: text[]) > 0 AND NOT ('member' = ANY($7 :: text[])) THEN
 			rbac_roles && $7 :: text[]
 		ELSE true
 	END
@@ -41158,13 +41154,14 @@ WHERE
 			-- The pagination cursor is the last ID of the previous page.
 			-- The query is ordered by the build_number field, so select all
 			-- rows after the cursor.
-			build_number > (
+			build_number < (
 				SELECT
 					build_number
 				FROM
 					workspace_builds
 				WHERE
 					id = $3
+					AND workspace_id = $1
 			)
 		)
 		ELSE true
@@ -42037,7 +42034,7 @@ WITH workspaces_with_jobs AS (
 		started_at IS NOT NULL AND
 		canceled_at IS NULL AND
 		completed_at IS NULL AND
-		updated_at - INTERVAL '30 seconds' < NOW()
+		updated_at > NOW() - INTERVAL '30 seconds'
 ), running_workspaces AS (
 	SELECT COUNT(*) AS count FROM workspaces_with_jobs WHERE
 		completed_at IS NOT NULL AND

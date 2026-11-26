@@ -1302,7 +1302,6 @@ func GroupMember(t testing.TB, db database.Store, member database.GroupMemberTab
 		UserID:                 user.ID,
 		UserEmail:              user.Email,
 		UserUsername:           user.Username,
-		UserHashedPassword:     user.HashedPassword,
 		UserCreatedAt:          user.CreatedAt,
 		UserUpdatedAt:          user.UpdatedAt,
 		UserStatus:             user.Status,

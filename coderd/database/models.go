@@ -5843,11 +5843,11 @@ type GroupAIBudget struct {
 	UpdatedAt        time.Time `db:"updated_at" json:"updated_at"`
 }
 
+// Joins group members with user information, organization ID, group name. Includes both regular group members and organization members (as part of the "Everyone" group).
 type GroupMember struct {
 	UserID                 uuid.UUID     `db:"user_id" json:"user_id"`
 	UserEmail              string        `db:"user_email" json:"user_email"`
 	UserUsername           string        `db:"user_username" json:"user_username"`
-	UserHashedPassword     []byte        `db:"user_hashed_password" json:"user_hashed_password"`
 	UserCreatedAt          time.Time     `db:"user_created_at" json:"user_created_at"`
 	UserUpdatedAt          time.Time     `db:"user_updated_at" json:"user_updated_at"`
 	UserStatus             UserStatus    `db:"user_status" json:"user_status"`

@@ -511,7 +511,7 @@ WHERE
 	AND CASE
 		-- @rbac_role allows filtering by rbac roles. If 'member' is included, show everyone, as
 		-- everyone is a member.
-		WHEN cardinality(@rbac_role :: text[]) > 0 AND 'member' != ANY(@rbac_role :: text[]) THEN
+		WHEN cardinality(@rbac_role :: text[]) > 0 AND NOT ('member' = ANY(@rbac_role :: text[])) THEN
 			rbac_roles && @rbac_role :: text[]
 		ELSE true
 	END
