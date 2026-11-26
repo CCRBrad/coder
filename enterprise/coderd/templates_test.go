@@ -1355,6 +1355,39 @@ func TestTemplateACL(t *testing.T) {
 	})
 }
 
+func TestTemplateAvailablePermissions_OrgScoped(t *testing.T) {
+	t.Parallel()
+
+	client, firstUser := coderdenttest.New(t, &coderdenttest.Options{
+		LicenseOptions: &coderdenttest.LicenseOptions{
+			Features: license.Features{
+				codersdk.FeatureTemplateRBAC:          1,
+				codersdk.FeatureMultipleOrganizations: 1,
+			},
+		},
+	})
+	orgA := firstUser.OrganizationID
+	orgB := coderdenttest.CreateOrganization(t, client, coderdenttest.CreateOrganizationOptions{})
+
+	orgAAdmin, _ := coderdtest.CreateAnotherUser(t, client, orgA, rbac.ScopedRoleOrgTemplateAdmin(orgA))
+	_, orgAMember := coderdtest.CreateAnotherUser(t, client, orgA)
+	_, orgBMember := coderdtest.CreateAnotherUser(t, client, orgB.ID)
+
+	version := coderdtest.CreateTemplateVersion(t, client, orgA, nil)
+	template := coderdtest.CreateTemplate(t, client, orgA, version.ID)
+
+	ctx := testutil.Context(t, testutil.WaitMedium)
+	available, err := orgAAdmin.TemplateACLAvailable(ctx, template.ID, codersdk.UsersRequest{})
+	require.NoError(t, err)
+
+	userIDs := make([]uuid.UUID, 0, len(available.Users))
+	for _, u := range available.Users {
+		userIDs = append(userIDs, u.ID)
+	}
+	require.Contains(t, userIDs, orgAMember.ID)
+	require.NotContains(t, userIDs, orgBMember.ID, "Org B user must be excluded from Org A template available users")
+}
+
 func TestUpdateTemplateACL(t *testing.T) {
 	t.Parallel()
 

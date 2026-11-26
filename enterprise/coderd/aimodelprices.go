@@ -10,10 +10,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
 	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
 	"github.com/coder/coder/v2/coderd/aibridge/prices/providers"
+	"github.com/coder/coder/v2/coderd/audit"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/db2sdk"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
@@ -154,9 +156,30 @@ func (api *API) upsertAIModelPrices(rw http.ResponseWriter, r *http.Request) {
 	}
 
 	// Model prices feed cost reporting and budget enforcement, so record who
-	// changed how many.
-	// TODO(ssncferreira): replace with audit logging once ai_model_price is an
-	// auditable resource (AIGOV-590).
+	// changed how many in both structured logs and the enterprise audit log.
+	if auditor := api.AGPL.Auditor.Load(); auditor != nil && *auditor != nil {
+		additionalFields, marshalErr := json.Marshal(struct {
+			Count int `json:"count"`
+		}{Count: len(req.Prices)})
+		if marshalErr != nil {
+			additionalFields = json.RawMessage("{}")
+		}
+		audit.BackgroundAudit(ctx, &audit.BackgroundAuditParams[database.AIProvider]{
+			Audit:            *auditor,
+			Log:              api.Logger,
+			UserID:           httpmw.APIKey(r).UserID,
+			RequestID:        httpmw.RequestID(r),
+			IP:               r.RemoteAddr,
+			UserAgent:        r.UserAgent(),
+			Action:           database.AuditActionWrite,
+			Status:           http.StatusNoContent,
+			New: database.AIProvider{
+				ID:   uuid.NewSHA1(uuid.NameSpaceOID, []byte("ai_model_prices")),
+				Name: "ai_model_prices",
+			},
+			AdditionalFields: additionalFields,
+		})
+	}
 	api.Logger.Info(ctx, "ai model prices updated",
 		slog.F("user_id", httpmw.APIKey(r).UserID),
 		slog.F("count", len(req.Prices)),

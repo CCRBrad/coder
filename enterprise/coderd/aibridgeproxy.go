@@ -24,7 +24,7 @@ func (api *API) RegisterInMemoryAIBridgeProxydHTTPHandler(srv http.Handler) {
 		panic("aibridgeproxyd cannot be nil")
 	}
 
-	api.aibridgeproxydHandler = srv
+	api.aibridgeproxydHandler.Store(&srv)
 }
 
 // aibridgeProxyHTTPHandler returns the legacy /api/v2/aibridge/proxy route tree.
@@ -62,7 +62,8 @@ func aiGatewayProxyRoutes(api *API, stripPrefix string, middlewares ...func(http
 			}
 
 			// Check if the handler is registered.
-			if api.aibridgeproxydHandler == nil {
+			handlerPtr := api.aibridgeproxydHandler.Load()
+			if handlerPtr == nil || *handlerPtr == nil {
 				httpapi.Write(r.Context(), rw, http.StatusNotFound, codersdk.Response{
 					Message: "AI Gateway Proxy handler not mounted.",
 				})
@@ -70,7 +71,7 @@ func aiGatewayProxyRoutes(api *API, stripPrefix string, middlewares ...func(http
 			}
 
 			// Strip the prefix and relay to the aibridgeproxyd handler.
-			http.StripPrefix(stripPrefix, api.aibridgeproxydHandler).ServeHTTP(rw, r)
+			http.StripPrefix(stripPrefix, *handlerPtr).ServeHTTP(rw, r)
 		})
 	}
 }
