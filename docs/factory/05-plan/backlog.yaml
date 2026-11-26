@@ -495,7 +495,7 @@ tasks:
     exemplar: false
     follows: []
     verify: ["go test -race -count=1 -run \"TestStoreSubagentReportSummary|TestDrainInflight|TestOptions|TestMessageConversion\" ./coderd/x/chatd/...", "go test -race -count=1 ./coderd/x/chatd/chatstate/...", "go test -race -count=1 -run \"TestEditMessageCancelsToolCallsOnAgent\" ./coderd/x/chatd"]
-    status: todo
+    status: done
   - id: T-0020
     title: "Debounce chatd workspace usage heartbeats, cap ACP wait timeouts, and preserve auto-archive audits"
     spec: 05-plan/tasks/T-0020.md
@@ -537,7 +537,7 @@ tasks:
     exemplar: false
     follows: []
     verify: ["go test -race -count=1 ./coderd/boundaryusage/... ./coderd/aibridgedserver/...", "go test -race -count=1 -run \"TestAIGateway|TestAIBridge|TestExportOrganizationAISpend\" ./enterprise/coderd", "go test -race -count=1 -run \"TestCheckAuthorization|TestCheckPermissions\" ./coderd"]
-    status: todo
+    status: done
   - id: T-0022
     title: "Fix runEntitlementsLoop context sleep, parsePortRange 65535 wraparound, agentscripts shutdown hang, and watchdog resilience"
     spec: 05-plan/tasks/T-0022.md
@@ -558,7 +558,7 @@ tasks:
     exemplar: false
     follows: []
     verify: ["go test -race -count=1 -run \"TestParsePortRange\" ./cli", "go test -race -count=1 ./agent/reconnectingpty/... ./agent/agentscripts/... ./coderd/database/pubsub/..."]
-    status: todo
+    status: done
   - id: T-0023
     title: "Fix upstream body leak in aibridge, RequestBridge leaks and hot-path Wait in CachedBridgePool, and smtp data race"
     spec: 05-plan/tasks/T-0023.md
@@ -600,7 +600,7 @@ tasks:
     exemplar: false
     follows: []
     verify: ["go test -race -count=1 ./coderd/oauth2provider/..."]
-    status: todo
+    status: done
   - id: T-0025
     title: "Harden CLI template privacy, scoped push, mutable start parameters, 0600 MCP keys, RDS URL redaction, and GPG cleanup"
     spec: 05-plan/tasks/T-0025.md
