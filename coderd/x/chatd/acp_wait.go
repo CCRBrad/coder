@@ -22,6 +22,7 @@ import (
 
 const (
 	defaultACPWaitTimeout = 5 * time.Minute
+	maxACPWaitTimeout     = 10 * time.Minute
 
 	// The value is arbitrary. We just want some delay between reconnect attempts
 	// to avoid hammering the workspace agent.
@@ -66,7 +67,12 @@ func (p *acpWaitPreview) update(parts []acpTranscriptPart) error {
 func (t acpToolset) wait(ctx context.Context, args acpWaitArgs, call fantasy.ToolCall) (fantasy.ToolResponse, error) {
 	timeout := defaultACPWaitTimeout
 	if args.TimeoutSeconds != nil {
-		timeout = time.Duration(*args.TimeoutSeconds) * time.Second
+		const maxACPWaitSeconds = int(maxACPWaitTimeout / time.Second)
+		if *args.TimeoutSeconds >= maxACPWaitSeconds {
+			timeout = maxACPWaitTimeout
+		} else {
+			timeout = time.Duration(*args.TimeoutSeconds) * time.Second
+		}
 	}
 	session, err := (acpSessionArgs{HarnessID: args.HarnessID, SessionID: args.SessionID, WorkingDirectory: args.WorkingDirectory}).sessionRef()
 	if err != nil {
@@ -153,6 +159,9 @@ func consumeACPEvents(ctx context.Context, events <-chan workspacesdk.ACPEvent, 
 		case event, ok := <-events:
 			if !ok {
 				return false, nil
+			}
+			if state.cursor != nil && event.Cursor.GenerationID != state.cursor.GenerationID {
+				return false, xerrors.New("ACP transcript generation changed")
 			}
 			if event.Kind == workspacesdk.ACPEventKindSnapshot {
 				if event.Session == nil {

@@ -36,7 +36,7 @@ type acpWaitArgs struct {
 	HarnessID        string `json:"harness_id" description:"Harness ID returned by acp_spawn_agent."`
 	SessionID        string `json:"session_id" description:"Native ACP session ID returned by acp_spawn_agent."`
 	WorkingDirectory string `json:"working_directory" description:"Existing absolute working directory of the subagent."`
-	TimeoutSeconds   *int   `json:"timeout_seconds,omitempty" description:"How long to wait in seconds. Defaults to 300 seconds. Zero or negative values time out immediately. A timeout leaves the subagent running."`
+	TimeoutSeconds   *int   `json:"timeout_seconds,omitempty" description:"How long to wait in seconds. Defaults to 300 seconds and is capped at 600 seconds. Zero or negative values time out immediately. A timeout leaves the subagent running."`
 }
 type acpMessageArgs struct {
 	HarnessID        string `json:"harness_id" description:"Harness ID returned by acp_spawn_agent."`
@@ -118,6 +118,13 @@ func (t acpToolset) sessionResult(id workspacesdk.ACPSessionID) acpSessionResult
 	return result
 }
 
+func (t acpToolset) errorOrInterruptResponse(ctx context.Context, err error, id *workspacesdk.ACPSessionID) (fantasy.ToolResponse, error) {
+	if ctx.Err() != nil {
+		return fantasy.ToolResponse{}, ctx.Err()
+	}
+	return t.errorResponse(err, id), nil
+}
+
 func (t acpToolset) errorResponse(err error, id *workspacesdk.ACPSessionID) fantasy.ToolResponse {
 	result := map[string]any{"error": err.Error()}
 	if id != nil {
@@ -181,13 +188,13 @@ func (t acpToolset) spawn(ctx context.Context, args acpSpawnArgs, _ fantasy.Tool
 	}
 	conn, err := t.resolve(ctx)
 	if err != nil {
-		return t.errorResponse(err, nil), nil
+		return t.errorOrInterruptResponse(ctx, err, nil)
 	}
 	session, err := acpToolRequest(ctx, t.clock, "create ACP session", func(ctx context.Context) (workspacesdk.ACPSession, error) {
 		return conn.CreateACPSession(ctx, workspacesdk.ACPCreateSessionRequest{HarnessSlug: harness.Slug, WorkingDirectory: args.WorkingDirectory, Config: args.Agent.Config})
 	})
 	if err != nil {
-		return t.errorResponse(err, nil), nil
+		return t.errorOrInterruptResponse(ctx, err, nil)
 	}
 	// The agent deduplicates by chat and tool-call ID across endpoints. Use a
 	// separate ID derived from `id` and a constant string so the prompt does
@@ -197,7 +204,7 @@ func (t acpToolset) spawn(ctx context.Context, args acpSpawnArgs, _ fantasy.Tool
 		return conn.SendACPMessage(ctx, session.ID, workspacesdk.ACPMessageRequest{Text: args.Prompt})
 	})
 	if err != nil {
-		return t.errorResponse(err, &session.ID), nil
+		return t.errorOrInterruptResponse(ctx, err, &session.ID)
 	}
 	return acpResponse(map[string]any{
 		"session_id":           session.ID.SessionID,
@@ -217,7 +224,7 @@ func (t acpToolset) message(ctx context.Context, args acpMessageArgs, _ fantasy.
 	}
 	conn, err := t.resolve(ctx)
 	if err != nil {
-		return t.errorResponse(err, &session), nil
+		return t.errorOrInterruptResponse(ctx, err, &session)
 	}
 	if _, ok := workspacesdk.ToolCallIDFromContext(ctx); !ok {
 		return t.errorResponse(xerrors.New("ACP message requires a deterministic tool-call ID"), &session), nil
@@ -226,7 +233,7 @@ func (t acpToolset) message(ctx context.Context, args acpMessageArgs, _ fantasy.
 		return conn.SendACPMessage(ctx, session, workspacesdk.ACPMessageRequest{Text: args.Message})
 	})
 	if err != nil {
-		return t.errorResponse(err, &session), nil
+		return t.errorOrInterruptResponse(ctx, err, &session)
 	}
 	info := t.sessionResult(session)
 	result := map[string]any{
@@ -248,13 +255,13 @@ func (t acpToolset) interrupt(ctx context.Context, args acpSessionArgs, _ fantas
 	}
 	conn, err := t.resolve(ctx)
 	if err != nil {
-		return t.errorResponse(err, &session), nil
+		return t.errorOrInterruptResponse(ctx, err, &session)
 	}
 	info, err := acpToolRequest(ctx, t.clock, "interrupt ACP session", func(ctx context.Context) (workspacesdk.ACPSession, error) {
 		return conn.InterruptACPSession(ctx, session)
 	})
 	if err != nil {
-		return t.errorResponse(err, &session), nil
+		return t.errorOrInterruptResponse(ctx, err, &session)
 	}
 	sessionInfo := t.sessionResult(session)
 	if info.HarnessDisplayName != "" {
@@ -275,6 +282,10 @@ func (t acpToolset) interrupt(ctx context.Context, args acpSessionArgs, _ fantas
 
 func (t acpToolset) timeout(ctx context.Context, duration time.Duration, tag string) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(ctx)
+	if duration <= 0 {
+		cancel()
+		return ctx, cancel
+	}
 	timer := t.clock.AfterFunc(duration, cancel, tag)
 	return ctx, func() { timer.Stop(); cancel() }
 }

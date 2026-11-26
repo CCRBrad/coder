@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	agentproto "github.com/coder/coder/v2/agent/proto"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbmock"
+	"github.com/coder/coder/v2/coderd/workspacestats"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
 	"github.com/coder/coder/v2/coderd/x/chatd/messagepartbuffer"
@@ -741,4 +743,199 @@ func TestACPWorkspaceSessionAccess(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, response.IsError)
 	require.Contains(t, response.Content, "session missing")
+}
+
+func TestACPWait_MaxTimeoutCapAndGenerationID(t *testing.T) {
+	t.Parallel()
+
+	t.Run("MaxTimeoutCap", func(t *testing.T) {
+		t.Parallel()
+		opts, _, conn, session := acpTestToolset(t)
+		clock := opts.clock.(*quartz.Mock)
+		ctx := chatloop.WithMessagePartPublisher(testutil.Context(t, testutil.WaitLong), func(codersdk.ChatMessageRole, codersdk.ChatMessagePart) {})
+		ready := make(chan context.Context, 1)
+		generationID := uuid.New()
+		events := make(chan workspacesdk.ACPEvent, 2)
+		events <- acpSnapshot(generationID, 1, workspacesdk.ACPSessionStatusRunning)
+		conn.EXPECT().WatchACPSession(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(func(waitCtx context.Context, _ slog.Logger, _ workspacesdk.ACPSessionID, _ workspacesdk.ACPReadOptions) (<-chan workspacesdk.ACPEvent, io.Closer, error) {
+			ready <- waitCtx
+			return events, io.NopCloser(strings.NewReader("")), nil
+		})
+		done := acpWaitAsync(ctx, opts, session, new(999999))
+		waitCtx := testutil.RequireReceive(ctx, t, ready)
+		clock.Advance(10*time.Minute - time.Second).MustWait(ctx)
+		require.NoError(t, waitCtx.Err())
+		clock.Advance(time.Second).MustWait(ctx)
+		result := testutil.RequireReceive(ctx, t, done)
+		require.NoError(t, result.err)
+		require.False(t, result.response.IsError)
+		require.Contains(t, result.response.Content, `"timed_out":true`)
+	})
+
+	t.Run("NonPositiveTimeoutIsDeterministic", func(t *testing.T) {
+		t.Parallel()
+		for _, secs := range []int{0, -10} {
+			opts, _, conn, session := acpTestToolset(t)
+			conn.EXPECT().WatchACPSession(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+			ctx := chatloop.WithMessagePartPublisher(testutil.Context(t, testutil.WaitShort), func(codersdk.ChatMessageRole, codersdk.ChatMessagePart) {})
+			result, err := opts.wait(ctx, acpWaitArgs{
+				HarnessID:        session.ID.HarnessSlug,
+				SessionID:        session.ID.SessionID,
+				WorkingDirectory: session.ID.WorkingDirectory,
+				TimeoutSeconds:   new(secs),
+			}, fantasy.ToolCall{ID: "outer"})
+			require.NoError(t, err)
+			require.False(t, result.IsError)
+			require.Contains(t, result.Content, `"timed_out":true`)
+		}
+	})
+
+	t.Run("MidStreamGenerationIDMismatchUpdate", func(t *testing.T) {
+		t.Parallel()
+		opts, _, conn, session := acpTestToolset(t)
+		gen1 := uuid.New()
+		gen2 := uuid.New()
+		events := acpEventStream(
+			acpSnapshot(gen1, 1, workspacesdk.ACPSessionStatusRunning),
+			acpEvent(gen1, 2, workspacesdk.ACPEventKindUpdate, `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"before"}}`),
+			acpEvent(gen2, 1, workspacesdk.ACPEventKindUpdate, `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"reset"}}`),
+		)
+		conn.EXPECT().WatchACPSession(gomock.Any(), gomock.Any(), session.ID, workspacesdk.ACPReadOptions{}).Return(events, io.NopCloser(strings.NewReader("")), nil)
+		ctx := chatloop.WithMessagePartPublisher(testutil.Context(t, testutil.WaitShort), func(codersdk.ChatMessageRole, codersdk.ChatMessagePart) {})
+		result, err := opts.wait(ctx, acpWaitArgs{
+			HarnessID:        session.ID.HarnessSlug,
+			SessionID:        session.ID.SessionID,
+			WorkingDirectory: session.ID.WorkingDirectory,
+		}, fantasy.ToolCall{ID: "outer"})
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		user := acpUserResult(t, result)
+		require.Equal(t, false, user["timed_out"])
+		require.Contains(t, user["error"], "generation")
+		require.Contains(t, result.Content, "before")
+		require.NotContains(t, result.Content, "reset")
+	})
+
+	t.Run("MidStreamGenerationIDMismatchSnapshot", func(t *testing.T) {
+		t.Parallel()
+		opts, _, conn, session := acpTestToolset(t)
+		gen1 := uuid.New()
+		gen2 := uuid.New()
+		events := acpEventStream(
+			acpSnapshot(gen1, 1, workspacesdk.ACPSessionStatusRunning),
+			acpEvent(gen1, 2, workspacesdk.ACPEventKindUpdate, `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"before"}}`),
+			acpSnapshot(gen2, 1, workspacesdk.ACPSessionStatusIdle),
+		)
+		conn.EXPECT().WatchACPSession(gomock.Any(), gomock.Any(), session.ID, workspacesdk.ACPReadOptions{}).Return(events, io.NopCloser(strings.NewReader("")), nil)
+		ctx := chatloop.WithMessagePartPublisher(testutil.Context(t, testutil.WaitShort), func(codersdk.ChatMessageRole, codersdk.ChatMessagePart) {})
+		result, err := opts.wait(ctx, acpWaitArgs{
+			HarnessID:        session.ID.HarnessSlug,
+			SessionID:        session.ID.SessionID,
+			WorkingDirectory: session.ID.WorkingDirectory,
+		}, fantasy.ToolCall{ID: "outer"})
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		user := acpUserResult(t, result)
+		require.Equal(t, false, user["timed_out"])
+		require.Contains(t, user["error"], "generation")
+		require.Contains(t, result.Content, "before")
+	})
+
+	t.Run("ContextCancellationPropagates", func(t *testing.T) {
+		t.Parallel()
+		toolset, _, conn, session := acpTestToolset(t)
+		ctx, cancel := context.WithCancel(workspacesdk.WithToolCallID(context.Background(), uuid.New()))
+		cancel()
+		conn.EXPECT().CreateACPSession(gomock.Any(), gomock.Any()).Return(workspacesdk.ACPSession{}, context.Canceled)
+		_, err := toolset.spawn(ctx, acpSpawnArgs{
+			Prompt:           "task",
+			WorkingDirectory: "/work",
+			Agent: struct {
+				HarnessID string            `json:"harness_id"`
+				Config    map[string]string `json:"config,omitempty"`
+			}{HarnessID: "test"},
+		}, fantasy.ToolCall{ID: "spawn"})
+		require.ErrorIs(t, err, context.Canceled)
+
+		conn.EXPECT().SendACPMessage(gomock.Any(), gomock.Any(), gomock.Any()).Return(workspacesdk.ACPMessageResponse{}, context.Canceled)
+		_, err = toolset.message(ctx, acpMessageArgs{
+			HarnessID:        session.ID.HarnessSlug,
+			SessionID:        session.ID.SessionID,
+			WorkingDirectory: session.ID.WorkingDirectory,
+			Message:          "hi",
+		}, fantasy.ToolCall{ID: "msg"})
+		require.ErrorIs(t, err, context.Canceled)
+
+		conn.EXPECT().InterruptACPSession(gomock.Any(), gomock.Any()).Return(workspacesdk.ACPSession{}, context.Canceled)
+		_, err = toolset.interrupt(ctx, acpTestArgs(session), fantasy.ToolCall{ID: "int"})
+		require.ErrorIs(t, err, context.Canceled)
+	})
+}
+
+func TestTrackWorkspaceUsage_Debounced60s(t *testing.T) {
+	t.Parallel()
+	mockDB := dbmock.NewMockStore(gomock.NewController(t))
+	clk := quartz.NewMock(t)
+	tickCh := make(chan time.Time)
+	flushCh := make(chan int, 1)
+	tracker := workspacestats.NewTracker(mockDB, workspacestats.TrackerWithTickFlush(tickCh, flushCh))
+	t.Cleanup(func() { _ = tracker.Close() })
+
+	server := &Server{
+		db:           mockDB,
+		clock:        clk,
+		usageTracker: tracker,
+	}
+
+	ctx := testutil.Context(t, testutil.WaitShort)
+	logger := slog.Make()
+	ws1 := uuid.New()
+	ws2 := uuid.New()
+	chat1 := uuid.New()
+	chat2 := uuid.New()
+
+	var ws1Hits atomic.Int32
+	var ws2Hits atomic.Int32
+	mockDB.EXPECT().ActivityBumpWorkspace(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, arg database.ActivityBumpWorkspaceParams) error {
+		switch arg.WorkspaceID {
+		case ws1:
+			ws1Hits.Add(1)
+		case ws2:
+			ws2Hits.Add(1)
+		}
+		return nil
+	}).AnyTimes()
+
+	// Heartbeat 1 at t=0s should hit the DB once.
+	server.trackWorkspaceUsage(ctx, chat1, uuid.NullUUID{UUID: ws1, Valid: true}, logger)
+	require.Equal(t, int32(1), ws1Hits.Load())
+
+	// Advance across 6 more 9s heartbeats (t=9s..54s); DB should still be hit only once for ws1.
+	for i := range 6 {
+		clk.Advance(DefaultChatHeartbeatInterval).MustWait(ctx)
+		if i == 1 {
+			// Independent workspace should still get its own initial bump.
+			server.trackWorkspaceUsage(ctx, chat2, uuid.NullUUID{UUID: ws2, Valid: true}, logger)
+			require.Equal(t, int32(1), ws2Hits.Load())
+		}
+		server.trackWorkspaceUsage(ctx, chat1, uuid.NullUUID{UUID: ws1, Valid: true}, logger)
+		require.Equal(t, int32(1), ws1Hits.Load())
+	}
+
+	// Seventh 9s interval (t=63s >= 60s) should trigger a second DB hit for ws1.
+	clk.Advance(DefaultChatHeartbeatInterval).MustWait(ctx)
+	server.trackWorkspaceUsage(ctx, chat1, uuid.NullUUID{UUID: ws1, Valid: true}, logger)
+	require.Equal(t, int32(2), ws1Hits.Load())
+
+	// Advance past eviction sweep window so stale ws2 entry is evicted while ws1 remains.
+	clk.Advance(10 * time.Minute).MustWait(ctx)
+	server.trackWorkspaceUsage(ctx, chat1, uuid.NullUUID{UUID: ws1, Valid: true}, logger)
+	require.Equal(t, int32(3), ws1Hits.Load())
+
+	server.workspaceBumpMu.Lock()
+	_, ws1Present := server.workspaceBumpLast[ws1]
+	_, ws2Present := server.workspaceBumpLast[ws2]
+	server.workspaceBumpMu.Unlock()
+	require.True(t, ws1Present)
+	require.False(t, ws2Present, "stale workspace entry should be evicted")
 }

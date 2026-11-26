@@ -81,6 +81,14 @@ const (
 	// heartbeat updates while a chat is being processed.
 	DefaultChatHeartbeatInterval = 9 * time.Second
 
+	// workspaceUsageDebounceInterval limits per-workspace ActivityBumpWorkspace
+	// CTE queries to at most one per 60s window across all 9s heartbeats and
+	// tool calls, matching UsageTracker flush and autostop bump granularity.
+	workspaceUsageDebounceInterval = 60 * time.Second
+	// workspaceUsageDebounceSweepInterval bounds how often stale debounce
+	// entries are evicted from workspaceBumpLast so the map stays bounded.
+	workspaceUsageDebounceSweepInterval = 5 * time.Minute
+
 	// slowPrepareThreshold is the generation-preparation duration
 	// above which a warning is logged. Preparation runs before
 	// every generation step, so sustained slowness (workspace
@@ -193,16 +201,19 @@ type Server struct {
 	configCacheUnsubscribe         func()
 	providerCacheUnsubscribe       func()
 
-	usageTracker         *workspacestats.UsageTracker
-	clock                quartz.Clock
-	metrics              *chatloop.Metrics
-	stages               *chatloop.StageTracer
-	chatWorker           *chatWorker
-	messagePartBufferMu  sync.Mutex
-	messagePartBuffer    *messagepartbuffer.Buffer
-	streamSyncPoller     *streamSyncPoller
-	recordingSem         chan struct{}
-	agentCapacityLimiter AgentCapacityLimiter
+	usageTracker           *workspacestats.UsageTracker
+	workspaceBumpMu        sync.Mutex
+	workspaceBumpLast      map[uuid.UUID]time.Time
+	workspaceBumpLastSweep time.Time
+	clock                  quartz.Clock
+	metrics                *chatloop.Metrics
+	stages                 *chatloop.StageTracer
+	chatWorker             *chatWorker
+	messagePartBufferMu    sync.Mutex
+	messagePartBuffer      *messagepartbuffer.Buffer
+	streamSyncPoller       *streamSyncPoller
+	recordingSem           chan struct{}
+	agentCapacityLimiter   AgentCapacityLimiter
 
 	aibridgeTransportFactory *atomic.Pointer[aibridge.TransportFactory]
 	experiments              codersdk.Experiments
@@ -1715,17 +1726,50 @@ func (p *Server) trackWorkspaceUsage(
 		// (typically 1 hour). Chat workspaces are never prebuilds,
 		// so no prebuild guard is needed (unlike reporter.go).
 		//
-		// This fires every heartbeat (~30s) but the SQL only
-		// writes when 5% of the deadline has elapsed, most calls
-		// perform a read-only CTE lookup with no UPDATE.
+		// Heartbeats fire every 9s (DefaultChatHeartbeatInterval), and
+		// tool calls also invoke trackWorkspaceUsage. Debouncing here
+		// guarantees <= 1 ActivityBumpWorkspace CTE query per active
+		// workspace per 60s, and the SQL only writes when 5% of the
+		// deadline has elapsed, so most calls perform a read-only CTE
+		// lookup with no UPDATE.
 		//
-		// Scaling note: for 10,000 active chats, this could lead to
-		// approx. 333 CTE queries/second. A cheap fix for this could
-		// be to heartbeat every Nth query. Leaving as potential future
-		// low-hanging fruit if needed.
-		workspacestats.ActivityBumpWorkspace(ctx, logger.Named("activity_bump"), p.db, wsID.UUID, time.Time{}, workspacestats.ActivityBumpReasonChatHeartbeat)
+		// Scaling note: for 10,000 active chats (1:1 with workspaces),
+		// 9s heartbeats would otherwise emit ~1,111 CTE queries/second.
+		// Debouncing to 60s caps load at <= ~167 CTE queries/second
+		// (<= 1 CTE query per active workspace per 60s).
+		if p.shouldBumpWorkspaceActivity(wsID.UUID) {
+			workspacestats.ActivityBumpWorkspace(ctx, logger.Named("activity_bump"), p.db, wsID.UUID, time.Time{}, workspacestats.ActivityBumpReasonChatHeartbeat)
+		}
 	}
 	return wsID
+}
+
+func (p *Server) shouldBumpWorkspaceActivity(workspaceID uuid.UUID) bool {
+	now := time.Now()
+	if p.clock != nil {
+		now = p.clock.Now()
+	}
+	p.workspaceBumpMu.Lock()
+	defer p.workspaceBumpMu.Unlock()
+
+	if p.workspaceBumpLast == nil {
+		p.workspaceBumpLast = make(map[uuid.UUID]time.Time)
+	}
+	if p.workspaceBumpLastSweep.IsZero() {
+		p.workspaceBumpLastSweep = now
+	} else if now.Sub(p.workspaceBumpLastSweep) >= workspaceUsageDebounceSweepInterval {
+		for id, bumpedAt := range p.workspaceBumpLast {
+			if now.Sub(bumpedAt) >= workspaceUsageDebounceInterval {
+				delete(p.workspaceBumpLast, id)
+			}
+		}
+		p.workspaceBumpLastSweep = now
+	}
+	if last, ok := p.workspaceBumpLast[workspaceID]; ok && now.Sub(last) < workspaceUsageDebounceInterval {
+		return false
+	}
+	p.workspaceBumpLast[workspaceID] = now
+	return true
 }
 
 type runChatResult struct {
