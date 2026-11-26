@@ -1434,10 +1434,32 @@ func (api *API) serveEntitlements(rw http.ResponseWriter, r *http.Request) {
 	httpapi.Write(ctx, rw, http.StatusOK, api.Entitlements.AsJSON())
 }
 
+func (api *API) clock() quartz.Clock {
+	if api.AGPL != nil && api.AGPL.Options != nil && api.AGPL.Clock != nil {
+		return api.AGPL.Clock
+	}
+	if api.Options != nil && api.Options.Options != nil && api.Clock != nil {
+		return api.Clock
+	}
+	return quartz.NewReal()
+}
+
+func waitWithContext(ctx context.Context, clock quartz.Clock, d time.Duration, tags ...string) bool {
+	timer := clock.NewTimer(d, tags...)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
 func (api *API) runEntitlementsLoop(ctx context.Context) {
 	eb := backoff.NewExponentialBackOff()
 	eb.MaxElapsedTime = 0 // retry indefinitely
 	b := backoff.WithContext(eb, ctx)
+	clock := api.clock()
 	updates := make(chan struct{}, 1)
 	subscribed := false
 
@@ -1476,10 +1498,9 @@ func (api *API) runEntitlementsLoop(ctx context.Context) {
 			})
 			if err != nil {
 				api.Logger.Warn(ctx, "failed to subscribe to license updates", slog.Error(err))
-				select {
-				case <-ctx.Done():
+				next := b.NextBackOff()
+				if next == backoff.Stop || !waitWithContext(ctx, clock, next, "entitlements", "subscribe-backoff") {
 					return
-				case <-time.After(b.NextBackOff()):
 				}
 				continue
 			}
@@ -1493,18 +1514,24 @@ func (api *API) runEntitlementsLoop(ctx context.Context) {
 		err := api.updateEntitlements(ctx)
 		if err != nil {
 			api.Logger.Warn(ctx, "failed to get feature entitlements", slog.Error(err))
-			time.Sleep(b.NextBackOff())
+			next := b.NextBackOff()
+			if next == backoff.Stop || !waitWithContext(ctx, clock, next, "entitlements", "update-backoff") {
+				return
+			}
 			continue
 		}
 		b.Reset()
 		api.Logger.Debug(ctx, "synced licensed entitlements")
 
+		timer := clock.NewTimer(api.EntitlementsUpdateInterval, "entitlements", "update-interval")
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-time.After(api.EntitlementsUpdateInterval):
+		case <-timer.C:
 			continue
 		case <-updates:
+			timer.Stop()
 			api.Logger.Debug(ctx, "got pubsub update")
 			continue
 		}

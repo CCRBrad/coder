@@ -82,10 +82,10 @@ func (w *Watchdog) publishLoop() {
 		err := w.ps.Publish(EventPubsubWatchdog, []byte{})
 		if err != nil {
 			w.logger.Warn(w.ctx, "failed to publish heartbeat on pubsub watchdog", slog.Error(err))
-		} else {
-			w.logger.Debug(w.ctx, "published heartbeat on pubsub watchdog")
+			return w.ctx.Err()
 		}
-		return err
+		w.logger.Debug(w.ctx, "published heartbeat on pubsub watchdog")
+		return nil
 	}, "publish")
 	// ignore the error, since we log before returning the error
 	_ = tkr.Wait()
