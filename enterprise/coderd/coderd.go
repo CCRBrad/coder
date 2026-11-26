@@ -369,10 +369,11 @@ func New(ctx context.Context, options *Options) (_ *API, err error) {
 	})
 
 	api.AGPL.APIHandler.Group(func(r chi.Router) {
-		r.Get("/entitlements", api.serveEntitlements)
-		// /regions overrides the AGPL /regions endpoint
+		// /regions and /entitlements require authentication.
 		r.Group(func(r chi.Router) {
 			r.Use(apiKeyMiddleware)
+			r.Get("/entitlements", api.serveEntitlements)
+			// /regions overrides the AGPL /regions endpoint
 			r.Get("/regions", api.regions)
 		})
 		r.Route("/replicas", func(r chi.Router) {
@@ -930,7 +931,7 @@ type API struct {
 	licenseMetricsCollector *license.MetricsCollector
 	tailnetService          *tailnet.ClientService
 
-	aibridgeproxydHandler http.Handler
+	aibridgeproxydHandler atomic.Pointer[http.Handler]
 	aiSeatTracker         *aiseats.SeatTracker
 }
 
@@ -1112,7 +1113,7 @@ func (api *API) updateEntitlements(ctx context.Context) error {
 
 				api.replicaManager.SetCallback("derp", func() {
 					// Only update DERP mesh if the built-in server is enabled.
-					if api.DeploymentValues.DERP.Server.Enable {
+					if api.DeploymentValues.DERP.Server.Enable && api.derpMesh != nil {
 						addresses := make([]string, 0)
 						for _, replica := range api.replicaManager.DERPReplicasThisRegion() {
 							// Don't add replicas with an empty relay address.
@@ -1127,7 +1128,7 @@ func (api *API) updateEntitlements(ctx context.Context) error {
 				})
 			} else {
 				coordinator = agpltailnet.NewCoordinator(api.Logger)
-				if api.DeploymentValues.DERP.Server.Enable {
+				if api.DeploymentValues.DERP.Server.Enable && api.derpMesh != nil {
 					api.derpMesh.SetAddresses([]string{}, false)
 				}
 				api.replicaManager.SetCallback("derp", func() {
@@ -1327,8 +1328,8 @@ func derpMapper(logger slog.Logger, proxyHealth *proxyhealth.ProxyHealth) func(*
 					slog.F("largest_region_id", largestRegionID),
 					slog.F("max_region_id", int64(1<<32-1)),
 				)
-				return derpMap
 			}
+			return derpMap
 		}
 
 		// Add all healthy proxies to the DERP map.
