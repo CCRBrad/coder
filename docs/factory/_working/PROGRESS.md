@@ -14,7 +14,7 @@ Pack version: 1 | Generated: 2026-11-22T13:45:00-05:00 | Source: https://github.
 - OUTPUT_DIR: `docs/factory/` on branch `factory/plan-20261119` in worktree `/Users/bradstrawbridge/.agents/workspaces/coder-factory-plan-20261119`
 
 ## Current Step
-- Step: `SP-06` (`PH-2` sprint 1) CLOSED & MERGED on `factory/exec-ph0` (`22 / 31` tasks `done`: `T-0001`..`T-0019`, `T-0021`, `T-0022`, `T-0024`); proceeding into `SP-07` (`T-0020`, `T-0023`, `T-0031`).
+- Step: `SP-07` (`PH-2` sprint 2) CLOSED & MERGED on `factory/exec-ph0` (`6800c0210c`, `25 / 31` tasks `done`: `T-0001`..`T-0024`, `T-0031`); executing integrated `PH-2` Exit Gate & Independent Phase-Gate Auditor.
 
 ## Completed Items
 - [x] A0 Bootstrap, A1 Census (`13,258` files, `80` modules), A2 Intent Layer (`27` docs + deleted `.github/CODEOWNERS`, `80` claims), A3 Deep Read (`13,258 / 13,258` files `VERIFIED`, `1,864,032` FULL lines), A4 Cross-Cutting, A5 Git History, A6 Sandbox Reality Check, A7 Test Assessment, A8 Synthesis.
@@ -29,15 +29,16 @@ Pack version: 1 | Generated: 2026-11-22T13:45:00-05:00 | Source: https://github.
 - [x] `SP-04` (`PH-1` sprint 1): Closed (`Q-007` resolved via Option A, scheduling `T-0031` in `SP-07` at `35c8ac1098`). `T-0011` (`dbauthz` ActorFromContext + per-org Rego voting), `T-0012` (`gitsync`/`db2sdk`), `T-0013` (`agentapi`), and `T-0014` (`chatd` hooks/plan/redaction) verified `VERIFIER_APPROVED`, merged onto `factory/exec-ph0`, and passed integrated `-race`, slim build, and architecture checks.
 - [x] `SP-05` (`PH-1` sprint 2) & `PH-1` Phase Exit Gate: `T-0018` (`49b6e80a71`, migration `000639` + SQLC predicates + `tx.Ping` + `dbpurge`), `T-0016` (`bfa63012f1`, `/entitlements` auth + `wsproxy` region/primary checks + org templates + `aibridgeproxy` atomic + `aimodelprices` audit), `T-0015` (`7bd6741035`, cloud identity + API key + OIDC PKI), and `T-0017` (`7a94544305`, `autobuild` pure `InTx` retries + `Notifier` descending/unlock + `audit.go` batch preloading) independently `VERIFIER_APPROVED` and merged in hot-file order onto `factory/exec-ph0` (`75df3c336d`). PH-1 integration alignments (`f2b6322ab3`, `c589542efa`, `9a04f22e90`, `d0769b2491`) and full 10-step sequential Exit Gate passed; Independent Phase-Gate Auditor `5733005d` issued `PHASE_GATE_PASS` over `49a51e1094..d0769b2491`. `05-plan/inbox.md` triaged (`0` `NEW` rows). `18 / 31` tasks `done`. Human checkpoint approved on `000639` (`2026-11-26`).
 - [x] `SP-06` (`PH-2` sprint 1): `T-0019` (`6c3e47a7fa`), `T-0022` (`b9bc50bad1`), `T-0021` (`a5f3bd894c`), and `T-0024` (`a8c755f196`) independently `VERIFIER_APPROVED` and merged in hot-file order onto `factory/exec-ph0` (`8cc303624a`). Integrated gate passed: `validate_pack.py` (`VALIDATION_OK (0 errors)`), arch/slim/vet clean, Batch 1 `-race` (`boundaryusage` `3.728s`, `aibridgedserver` `8.222s`, `reconnectingpty` `1.467s`, `agentscripts` `3.610s`, `pubsub` `3.053s`, `oauth2providertest` `56.526s`, targeted `oauth2provider` `8.807s`, `chatstate` `24.930s`, `cli` `TestParsePortRange` `2.643s`, `coderd` `TestCheckAuthorization_MaxChecksCap` `6.248s`), Batch 2A `chatd` `-race` (`264.973s`), Batch 2B `enterprise/coderd` (`730.323s`, `48.609s`, `14.344s`) and `coderd` (`2.422s`). `05-plan/inbox.md` triaged (`3` `NEW` `P2` rows -> `DEFERRED`). `22 / 31` tasks `done`.
+- [x] `SP-07` (`PH-2` sprint 2): `T-0031` (`2aeb88b32f`, `A2` security reviewer `0a427740` `VERIFIER_APPROVED` with zero P0/P1 findings), `T-0020` (`e98ab681bd`, verifier `410a75cb` `VERIFIER_APPROVED`), and `T-0023` (`0f9cc673d0`, verifier `c7bd3704` `VERIFIER_APPROVED`) merged in hot-file order onto `factory/exec-ph0` (`6800c0210c`). `25 / 31` tasks `done`.
 
 ## Ledger Totals (Verified)
 - Total files: `13,258` (`100.0%` `VERIFIED`: `9,074` `FULL` / `1,864,032` lines + `93` `STRUCTURED` + `4,091` `CATALOG`, `0` `PENDING`)
 
 ## In-Flight Items
-- Launching `SP-07` (`T-0020`, `T-0023`, `T-0031`).
+- Running integrated `PH-2` Exit Gate on `factory/exec-ph0`.
 
 ## Next Concrete Action
-- Execute, verify, and merge `SP-07` (`T-0020`, `T-0023`, `T-0031`), then run the integrated `PH-2` Exit Gate (`PHASE_GATE_PASS`) prior to `PH-2` human checkpoint (`Q-003` for `coderd/x/chatd/ARCHITECTURE.md`) and `PH-3`.
+- Complete integrated `PH-2` Exit Gate checks and obtain `PHASE_GATE_PASS` from the Independent Phase-Gate Auditor prior to `PH-2` human checkpoint (`Q-003` for `coderd/x/chatd/ARCHITECTURE.md`) and `PH-3`.
 
 ## Blockers
 - None (`Q-003` prose sync on `coderd/x/chatd/ARCHITECTURE.md` queued for `PH-2` Exit Gate human owner).

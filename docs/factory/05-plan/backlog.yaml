@@ -516,7 +516,7 @@ tasks:
     exemplar: false
     follows: []
     verify: ["go test -race -count=1 -run \"TestACP|TestWorker_AutoArchive|TestHeartbeat|TestTrackWorkspaceUsage\" ./coderd/x/chatd/...", "go test -race -count=1 ./coderd/x/agenthooks/..."]
-    status: todo
+    status: done
   - id: T-0021
     title: "Fix AI Gateway period spend bounds, ChatID org resolution, zstd bodies, 30m firewall telemetry, and streaming CSVs"
     spec: 05-plan/tasks/T-0021.md
@@ -579,7 +579,7 @@ tasks:
     exemplar: false
     follows: []
     verify: ["go test -race -count=1 ./aibridge/intercept/responses/... ./coderd/notifications/dispatch/...", "go test -race -count=1 ./coderd/aibridged/..."]
-    status: todo
+    status: done
   - id: T-0024
     title: "Standardize OAuth 2.1 Dynamic Client Registration and token errors onto httpapi.WriteOAuth2Error"
     spec: 05-plan/tasks/T-0024.md
@@ -747,4 +747,4 @@ tasks:
     exemplar: false
     follows: [T-0004]
     verify: ["go test -race -p 2 -parallel 4 -count=1 ./coderd/database/dbauthz/...", "go test -race -p 2 -parallel 4 -count=1 ./coderd/jobreaper/... ./coderd/wsbuilder/...", "go test -race -p 2 -parallel 4 -count=1 -run TestMCP ./coderd ./enterprise/coderd", "go test -race -p 2 -parallel 4 -count=1 -run TestTemplateVersionDryRun ./coderd"]
-    status: todo
+    status: done
