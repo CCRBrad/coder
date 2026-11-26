@@ -21149,12 +21149,12 @@ func TestGetWorkspaceSecretsPaginates(t *testing.T) {
 func TestTxPing(t *testing.T) {
 	t.Parallel()
 
-	ctx := testutil.Context(t, testutil.WaitShort)
 	sqlDB := testSQLDB(t)
 
 	t.Run("PingInsideInTx", func(t *testing.T) {
 		t.Parallel()
 
+		ctx := testutil.Context(t, testutil.WaitShort)
 		db := database.New(sqlDB)
 		err := db.InTx(func(tx database.Store) error {
 			dur, err := tx.Ping(ctx)
