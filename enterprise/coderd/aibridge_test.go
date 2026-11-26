@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -1733,6 +1735,99 @@ func TestAIBridgeRouting(t *testing.T) {
 			require.Equal(t, tc.expectedPath, string(body))
 		})
 	}
+}
+
+func TestAIGateway_ZstdRequestBody(t *testing.T) {
+	t.Parallel()
+
+	chatFixture := fixtures.Parse(t, fixtures.OaiChatSimple)
+
+	type capturedRequest struct {
+		body            []byte
+		contentEncoding string
+	}
+	var mu sync.Mutex
+	var captured []capturedRequest
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if !assert.NoError(t, err) {
+			http.Error(w, "failed to read request", http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		captured = append(captured, capturedRequest{
+			body:            body,
+			contentEncoding: r.Header.Get("Content-Encoding"),
+		})
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		_, err = w.Write(chatFixture.NonStreaming())
+		assert.NoError(t, err)
+	}))
+	t.Cleanup(upstream.Close)
+
+	dv := coderdtest.DeploymentValues(t)
+	dv.AI.BridgeConfig.Enabled = serpent.Bool(true)
+	client, _, api, _ := coderdenttest.NewWithAPI(t, &coderdenttest.Options{
+		Options: &coderdtest.Options{DeploymentValues: dv},
+		LicenseOptions: &coderdenttest.LicenseOptions{
+			Features: license.Features{codersdk.FeatureAIBridge: 1},
+		},
+	})
+	ctx := testutil.Context(t, testutil.WaitSuperLong)
+	dbgen.AIProviderWithOptionalKey(t, api.Database, database.AIProvider{
+		Type:    database.AIProviderTypeOpenai,
+		Name:    "openai",
+		BaseUrl: upstream.URL,
+	}, "shared-openai-key")
+	aibridgedtest.StartTestAIBridgeDaemon(ctx, t, api.AGPL, nil)
+
+	reqBody := fixtures.Request(t, fixtures.OaiChatSimple)
+	enc, err := zstd.NewWriter(nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = enc.Close() })
+	compressed := enc.EncodeAll(reqBody, nil)
+
+	t.Run("valid zstd body succeeds", func(t *testing.T) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+			client.URL.String()+"/api/v2/ai-gateway/openai/v1/chat/completions",
+			bytes.NewReader(compressed))
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+client.SessionToken())
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Encoding", "zstd")
+
+		resp, err := client.HTTPClient.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		_, err = io.ReadAll(resp.Body)
+		require.NoError(t, err)
+
+		mu.Lock()
+		got := append([]capturedRequest(nil), captured...)
+		mu.Unlock()
+		require.Len(t, got, 1)
+		require.Empty(t, got[0].contentEncoding, "Content-Encoding must be stripped after decompression")
+		require.JSONEq(t, string(reqBody), string(got[0].body))
+	})
+
+	t.Run("invalid zstd payload returns 400 not 500", func(t *testing.T) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+			client.URL.String()+"/api/v2/ai-gateway/openai/v1/chat/completions",
+			bytes.NewReader([]byte("not-valid-zstd-bytes")))
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+client.SessionToken())
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Encoding", "zstd")
+
+		resp, err := client.HTTPClient.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	})
 }
 
 func TestAIBridgeActorHeaderNames(t *testing.T) {
@@ -4675,13 +4770,13 @@ func readAISpendExportCSV(t *testing.T, body io.Reader) [][]string {
 	return records
 }
 
-// readAISpendExportResponse asserts the response is sent once with an accurate
-// Content-Length and returns the parsed CSV records.
+// readAISpendExportResponse asserts the response uses CSV content type and
+// returns the parsed CSV records.
 func readAISpendExportResponse(t *testing.T, res *http.Response) [][]string {
 	t.Helper()
+	require.Contains(t, res.Header.Get("Content-Type"), "text/csv")
 	body, err := io.ReadAll(res.Body)
 	require.NoError(t, err)
-	require.Equal(t, strconv.Itoa(len(body)), res.Header.Get("Content-Length"))
 	return readAISpendExportCSV(t, bytes.NewReader(body))
 }
 
@@ -5639,6 +5734,61 @@ func TestExportOrganizationAISpend(t *testing.T) {
 			"cost_micros", "period_start", "period_end",
 		}, records[0])
 		require.Len(t, records, 1)
+	})
+
+	t.Run("StreamingMultiPage", func(t *testing.T) {
+		t.Parallel()
+
+		now := time.Date(2026, time.March, 15, 12, 0, 0, 0, time.UTC)
+		clock := quartz.NewMock(t)
+		clock.Set(now)
+
+		db, ps := dbtestutil.NewDB(t)
+		adminClient, targetUser, group := setupAICostControlTest(t, aiCostControlTestOptions{
+			GroupName: "export-streaming-group",
+			Clock:     clock,
+			Database:  db,
+			Pubsub:    ps,
+		})
+		inMonth := time.Date(2026, time.March, 10, 8, 0, 0, 0, time.UTC)
+		groupID := uuid.NullUUID{UUID: group.ID, Valid: true}
+
+		// Seed 120 distinct model aggregations so pagination spans multiple pages.
+		const totalRows = 120
+		for i := 0; i < totalRows; i++ {
+			intc := dbgen.AIBridgeInterception(t, db, database.InsertAIBridgeInterceptionParams{
+				InitiatorID:  targetUser.ID,
+				Provider:     "anthropic",
+				ProviderName: "anthropic-prod",
+				Model:        fmt.Sprintf("claude-stream-%04d", i),
+				StartedAt:    inMonth,
+			}, nil)
+			dbgen.AIBridgeTokenUsage(t, db, database.InsertAIBridgeTokenUsageParams{
+				InterceptionID:   intc.ID,
+				CreatedAt:        inMonth,
+				EffectiveGroupID: groupID,
+				InputTokens:      10,
+				OutputTokens:     5,
+				CostMicros:       sql.NullInt64{Int64: 100, Valid: true},
+			})
+		}
+
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
+		runtime.GC()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+
+		res := requestAISpendExport(ctx, t, adminClient, group.OrganizationID, nil)
+		defer res.Body.Close()
+		require.Equal(t, http.StatusOK, res.StatusCode)
+		require.Empty(t, res.Header.Get("Content-Length"), "streaming export must not buffer to compute Content-Length")
+
+		records := readAISpendExportResponse(t, res)
+		runtime.ReadMemStats(&after)
+		if after.HeapAlloc > before.HeapAlloc {
+			require.Less(t, after.HeapAlloc-before.HeapAlloc, uint64(32<<20), "heap delta must remain under 32 MiB")
+		}
+		require.Len(t, records, totalRows+1)
 	})
 }
 

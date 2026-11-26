@@ -17,6 +17,24 @@ import (
 // one organization input. The login paths are mutually exclusive.
 var ErrAmbiguousOrganizationInput = xerrors.New("workspace and chat organization inputs are mutually exclusive")
 
+// ErrUnknownChat is returned when a chat ID cannot be resolved.
+var ErrUnknownChat = xerrors.New("unknown chat")
+
+type chatGetter interface {
+	GetChatByID(ctx context.Context, id uuid.UUID) (database.Chat, error)
+}
+
+// OrgResolverInput is the exported alias of orgResolverInput for testing.
+type OrgResolverInput = orgResolverInput
+
+// ResolvedOrganization is the exported alias of resolvedOrganization for testing.
+type ResolvedOrganization = resolvedOrganization
+
+// ResolveOrganization determines the organization an AI Gateway request acts in.
+func (s *Server) ResolveOrganization(ctx context.Context, userID uuid.UUID, in OrgResolverInput) (ResolvedOrganization, error) {
+	return s.resolveOrganization(ctx, userID, in)
+}
+
 // orgResolverInput holds one reference per login path. At most one is set.
 // Each is a reference, not an organization: resolveOrganization looks up the
 // organization from it, so callers never supply an organization ID.
@@ -63,6 +81,14 @@ func (s *Server) resolveOrganization(ctx context.Context, userID uuid.UUID, in o
 		return resolvedOrganization{ID: orgID, Source: database.AibridgeInterceptionOrganizationSourceWorkspace}, nil
 	}
 
+	if in.ChatID.Valid && in.ChatID.UUID != uuid.Nil {
+		orgID, err := s.chatOrganization(ctx, userID, in.ChatID.UUID)
+		if err != nil {
+			return resolvedOrganization{}, err
+		}
+		return resolvedOrganization{ID: orgID, Source: database.AibridgeInterceptionOrganizationSourceChatd}, nil
+	}
+
 	group, ok, err := budget.ResolveUserEffectiveGroup(ctx, s.store, userID, uuid.NullUUID{}, s.budgetPolicy)
 	if err != nil {
 		return resolvedOrganization{}, xerrors.Errorf("resolve effective AI group for user %s: %w", userID, err)
@@ -89,18 +115,47 @@ func (s *Server) workspaceOrganization(ctx context.Context, userID, workspaceID 
 		return uuid.Nil, ErrUnknownWorkspace
 	}
 
+	if err := s.requireOrganizationMember(ctx, userID, workspace.OrganizationID); err != nil {
+		return uuid.Nil, err
+	}
+
+	return workspace.OrganizationID, nil
+}
+
+// chatOrganization returns the organization of chatID. It rejects the request
+// when the chat is missing or when userID is not a member of its organization.
+func (s *Server) chatOrganization(ctx context.Context, userID, chatID uuid.UUID) (uuid.UUID, error) {
+	getter, ok := s.store.(chatGetter)
+	if !ok {
+		return uuid.Nil, xerrors.New("store does not support GetChatByID")
+	}
+	chat, err := getter.GetChatByID(ctx, chatID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return uuid.Nil, ErrUnknownChat
+	}
+	if err != nil {
+		return uuid.Nil, xerrors.Errorf("get chat %s: %w", chatID, err)
+	}
+
+	if err := s.requireOrganizationMember(ctx, userID, chat.OrganizationID); err != nil {
+		return uuid.Nil, err
+	}
+
+	return chat.OrganizationID, nil
+}
+
+func (s *Server) requireOrganizationMember(ctx context.Context, userID, organizationID uuid.UUID) error {
 	orgs, err := s.store.GetOrganizationsByUserID(ctx, database.GetOrganizationsByUserIDParams{
 		UserID:  userID,
 		Deleted: sql.NullBool{Bool: false, Valid: true},
 	})
 	if err != nil {
-		return uuid.Nil, xerrors.Errorf("get organizations for user %s: %w", userID, err)
+		return xerrors.Errorf("get organizations for user %s: %w", userID, err)
 	}
 	if !slices.ContainsFunc(orgs, func(org database.Organization) bool {
-		return org.ID == workspace.OrganizationID
+		return org.ID == organizationID
 	}) {
-		return uuid.Nil, ErrUnknownOrganizationMember
+		return ErrUnknownOrganizationMember
 	}
-
-	return workspace.OrganizationID, nil
+	return nil
 }

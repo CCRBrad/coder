@@ -3,6 +3,7 @@ package coderd_test
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"testing"
 
 	"github.com/google/uuid"
@@ -273,4 +274,41 @@ func TestCheckPermissions(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, expected, map[string]bool(resp))
 	})
+}
+
+func TestCheckAuthorization_MaxChecksCap(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithTimeout(context.Background(), testutil.WaitLong)
+	t.Cleanup(cancel)
+
+	adminClient := coderdtest.New(t, nil)
+	adminUser := coderdtest.CreateFirstUser(t, adminClient)
+	memberClient, _ := coderdtest.CreateAnotherUser(t, adminClient, adminUser.OrganizationID)
+
+	buildChecks := func(n int) map[string]codersdk.AuthorizationCheck {
+		checks := make(map[string]codersdk.AuthorizationCheck, n)
+		for i := 0; i < n; i++ {
+			checks[fmt.Sprintf("check-%d", i)] = codersdk.AuthorizationCheck{
+				Object: codersdk.AuthorizationObject{
+					ResourceType:   codersdk.ResourceOrganizationMember,
+					OrganizationID: adminUser.OrganizationID.String(),
+				},
+				Action: "read",
+			}
+		}
+		return checks
+	}
+
+	// Exactly 256 checks is permitted.
+	resp, err := memberClient.AuthCheck(ctx, codersdk.AuthorizationRequest{Checks: buildChecks(256)})
+	require.NoError(t, err)
+	require.Len(t, resp, 256)
+
+	// Exceeding maxAuthChecks (256) must fail with HTTP 400.
+	_, err = memberClient.AuthCheck(ctx, codersdk.AuthorizationRequest{Checks: buildChecks(257)})
+	var sdkErr *codersdk.Error
+	require.ErrorAs(t, err, &sdkErr)
+	require.Equal(t, http.StatusBadRequest, sdkErr.StatusCode())
+	require.Contains(t, sdkErr.Message, "256")
 }
