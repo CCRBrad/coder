@@ -31,6 +31,7 @@ const forbiddenTags = [
 	"a",
 	"audio",
 	"embed",
+	"feimage",
 	"foreignobject",
 	"iframe",
 	"image",
@@ -44,9 +45,102 @@ const forbiddenTags = [
 // Flowchart image nodes (`id@{ img: "https://..." }`) make mermaid fetch
 // the image while laying out the diagram, before any output can be
 // sanitized, so the viewer's IP would leak to the host. They are
-// rejected up front instead.
-const imageNodePattern =
-	/@\{(?:[^{}"']|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')*\bimg\s*:/;
+// rejected up front regardless of quoting, escaping, or key casing.
+const unescapeKeyToken = (raw: string): string =>
+	raw
+		.replace(/\\u\{([0-9a-fA-F]+)\}/g, (_match, hex: string) => {
+			const codePoint = Number.parseInt(hex, 16);
+			return codePoint > 0 && codePoint <= 0x10ffff
+				? String.fromCodePoint(codePoint)
+				: "";
+		})
+		.replace(/\\u([0-9a-fA-F]{4})/g, (_match, hex: string) =>
+			String.fromCharCode(Number.parseInt(hex, 16)),
+		)
+		.replace(/\\x([0-9a-fA-F]{2})/g, (_match, hex: string) =>
+			String.fromCharCode(Number.parseInt(hex, 16)),
+		)
+		.replace(/\\(.)/g, "$1");
+
+const hasImageNodeSyntax = (source: string): boolean => {
+	let index = 0;
+	while (index < source.length) {
+		const start = source.indexOf("@{", index);
+		if (start === -1) {
+			return false;
+		}
+		let cursor = start + 2;
+		let depth = 1;
+		while (cursor < source.length && depth > 0) {
+			const ch = source[cursor];
+			if (ch === '"' || ch === "'") {
+				const quote = ch;
+				const contentStart = cursor + 1;
+				cursor += 1;
+				while (cursor < source.length) {
+					if (source[cursor] === "\\") {
+						cursor += 2;
+						continue;
+					}
+					if (source[cursor] === quote) {
+						break;
+					}
+					cursor += 1;
+				}
+				const contentEnd = cursor;
+				if (cursor < source.length && source[cursor] === quote) {
+					cursor += 1;
+				}
+				let lookahead = cursor;
+				while (lookahead < source.length && /\s/.test(source[lookahead])) {
+					lookahead += 1;
+				}
+				if (source[lookahead] === ":") {
+					const key = unescapeKeyToken(
+						source.slice(contentStart, contentEnd),
+					).trim();
+					if (key.toLowerCase() === "img") {
+						return true;
+					}
+				}
+				continue;
+			}
+			if (ch === "{") {
+				depth += 1;
+				cursor += 1;
+				continue;
+			}
+			if (ch === "}") {
+				depth -= 1;
+				cursor += 1;
+				continue;
+			}
+			if (/[A-Za-z0-9_\\-]/.test(ch)) {
+				const tokenStart = cursor;
+				while (
+					cursor < source.length &&
+					/[A-Za-z0-9_\\-]/.test(source[cursor])
+				) {
+					cursor += 1;
+				}
+				let lookahead = cursor;
+				while (lookahead < source.length && /\s/.test(source[lookahead])) {
+					lookahead += 1;
+				}
+				if (source[lookahead] === ":") {
+					const key = unescapeKeyToken(source.slice(tokenStart, cursor));
+					if (key.toLowerCase() === "img") {
+						return true;
+					}
+				}
+				continue;
+			}
+			cursor += 1;
+		}
+		index = cursor;
+	}
+	return false;
+};
 
 const localFragmentUrlPattern = /^#[A-Za-z0-9_.:-]+$/;
 
@@ -61,28 +155,57 @@ const cssUrlAttributes = new Set([
 	"marker-end",
 ]);
 
+const decodeCssEscapesAndComments = (css: string): string => {
+	let current = css;
+	for (let pass = 0; pass < 8; pass += 1) {
+		const next = current
+			.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, "")
+			.replace(
+				/\\([0-9a-fA-F]{1,6})(?:\r\n|[ \t\r\n\f])?/g,
+				(_match, hex: string) => {
+					const codePoint = Number.parseInt(hex, 16);
+					if (
+						!Number.isFinite(codePoint) ||
+						codePoint <= 0 ||
+						codePoint > 0x10ffff ||
+						(codePoint >= 0xd800 && codePoint <= 0xdfff)
+					) {
+						return "";
+					}
+					return String.fromCodePoint(codePoint);
+				},
+			)
+			.replace(/\\(?:\r\n|[\r\n\f])/g, "")
+			.replace(/\\([^\r\n\f0-9a-fA-F])/g, "$1");
+		if (next === current) {
+			break;
+		}
+		current = next;
+	}
+	return current;
+};
+
 const stripUnsafeCssUrls = (css: string): string => {
-	const withoutImports = css.replace(/@import\b[^;]*(?:;|$)/gi, "");
-	const normalized = withoutImports.replace(
-		/\\([0-9a-fA-F]{1,6})\s?/g,
-		(_match, hex: string) => {
-			const codePoint = Number.parseInt(hex, 16);
-			return Number.isFinite(codePoint) &&
-				codePoint > 0 &&
-				codePoint <= 0x10ffff
-				? String.fromCodePoint(codePoint)
-				: "";
-		},
-	);
-	return normalized.replace(
-		/url\(\s*(['"]?)([^)'"]*)\1\s*\)/gi,
-		(fullMatch, _quote: string, target: string) => {
-			const trimmedTarget = target.trim();
-			if (localFragmentUrlPattern.test(trimmedTarget)) {
+	const normalized = decodeCssEscapesAndComments(css);
+	const withoutImports = normalized.replace(/@import\b[^;]*(?:;|$)/gi, "");
+	const replaced = withoutImports.replace(
+		/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s'"]+))\s*\)/gi,
+		(
+			fullMatch,
+			doubleQuoted: string | undefined,
+			singleQuoted: string | undefined,
+			unquoted: string | undefined,
+		) => {
+			const target = (doubleQuoted ?? singleQuoted ?? unquoted ?? "").trim();
+			if (localFragmentUrlPattern.test(target)) {
 				return fullMatch;
 			}
 			return "none";
 		},
+	);
+	return replaced.replace(
+		/url\(\s*(?!(['"]?)#[A-Za-z0-9_.:-]+\1\s*\))[^)]*(?:\)|$)/gi,
+		"none",
 	);
 };
 
@@ -90,7 +213,7 @@ const renderDiagram = async (
 	source: string,
 	isDark: boolean,
 ): Promise<string> => {
-	if (imageNodePattern.test(source)) {
+	if (hasImageNodeSyntax(source)) {
 		throw new Error("Image nodes are not supported in chat diagrams.");
 	}
 	const { default: mermaid } = await import("mermaid");

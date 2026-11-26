@@ -249,6 +249,13 @@ const ConfirmLoginTypeChangeModal: React.FC<
 	ConfirmLoginTypeChangeModalProps
 > = ({ open, loading, error, onClose, onConfirm }) => {
 	const [password, setPassword] = useState("");
+	const [prevOpen, setPrevOpen] = useState(open);
+	if (open !== prevOpen) {
+		setPrevOpen(open);
+		if (!open) {
+			setPassword("");
+		}
+	}
 	const passwordId = useId();
 	const errorId = useId();
 	const hasError = Boolean(error);

@@ -95,6 +95,17 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 	const [clearValueRequested, setClearValueRequested] = useState(false);
 	const [hasHiddenSavedValue, setHasHiddenSavedValue] = useState(false);
 	const [showSecretValue, setShowSecretValue] = useState(false);
+	const [prevOpen, setPrevOpen] = useState(open);
+	const [prevSecretName, setPrevSecretName] = useState(secret?.name);
+	if (open !== prevOpen || secret?.name !== prevSecretName) {
+		setPrevOpen(open);
+		setPrevSecretName(secret?.name);
+		if (!open || secret?.name !== prevSecretName) {
+			setClearValueRequested(false);
+			setHasHiddenSavedValue(false);
+			setShowSecretValue(false);
+		}
+	}
 	const [importFile, setImportFile] = useState<File | undefined>(undefined);
 	const [isImporting, setIsImporting] = useState(false);
 	const [importError, setImportError] = useState<unknown>(undefined);
