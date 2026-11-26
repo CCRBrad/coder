@@ -682,7 +682,7 @@ func TestDetectorPushesLogs(t *testing.T) {
 					insertParams.Source = append(insertParams.Source, database.LogSourceProvisioner)
 					insertParams.Output = append(insertParams.Output, fmt.Sprintf("Output %d", i))
 				}
-				logs, err := env.DB.InsertProvisionerJobLogs(ctx, insertParams)
+				logs, err := env.DB.InsertProvisionerJobLogs(dbauthz.AsJobReaper(ctx), insertParams)
 				require.NoError(t, err)
 				require.Len(t, logs, 10)
 			}

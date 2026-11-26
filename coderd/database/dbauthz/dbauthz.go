@@ -290,6 +290,7 @@ var (
 					rbac.ResourceOrganizationMember.Type:  {policy.ActionRead},
 					rbac.ResourceFile.Type:                {policy.ActionRead}, // Required to read terraform files
 					rbac.ResourceNotificationMessage.Type: {policy.ActionCreate, policy.ActionRead},
+					rbac.ResourceProvisionerJobs.Type:     {policy.ActionCreate},
 					rbac.ResourceSystem.Type:              {policy.WildcardSymbol},
 					rbac.ResourceTemplate.Type:            {policy.ActionRead, policy.ActionUpdate},
 					rbac.ResourceUser.Type:                {policy.ActionRead},
@@ -630,6 +631,9 @@ var (
 					// Note: even without PrebuiltWorkspace permissions, access is still granted via Workspace permissions.
 					rbac.ResourcePrebuiltWorkspace.Type: {
 						policy.ActionUpdate, policy.ActionDelete,
+					},
+					rbac.ResourceProvisionerJobs.Type: {
+						policy.ActionCreate,
 					},
 					// Reads organization membership rows when reconciling the prebuilds user's memberships.
 					rbac.ResourceOrganizationMember.Type: {
@@ -6800,14 +6804,92 @@ func (q *querier) InsertProjectSkill(ctx context.Context, arg database.InsertPro
 }
 
 func (q *querier) InsertProvisionerJob(ctx context.Context, arg database.InsertProvisionerJobParams) (database.ProvisionerJob, error) {
-	// TODO: Remove this once we have a proper rbac check for provisioner jobs.
-	// Details in https://github.com/coder/coder/issues/16160
+	if err := q.authorizeInsertProvisionerJob(ctx, arg); err != nil {
+		return database.ProvisionerJob{}, err
+	}
 	return q.db.InsertProvisionerJob(ctx, arg)
 }
 
+func (q *querier) authorizeInsertProvisionerJob(ctx context.Context, arg database.InsertProvisionerJobParams) error {
+	if _, ok := ActorFromContext(ctx); !ok {
+		return ErrNoActor
+	}
+
+	err := q.authorizeContext(ctx, policy.ActionCreate, rbac.ResourceProvisionerJobs.InOrg(arg.OrganizationID))
+	if err == nil || errors.Is(err, context.Canceled) {
+		return err
+	}
+
+	switch arg.Type {
+	case database.ProvisionerJobTypeWorkspaceBuild:
+		wsObj := rbac.ResourceWorkspace.InOrg(arg.OrganizationID)
+		if arg.InitiatorID != uuid.Nil {
+			wsObj = wsObj.WithOwner(arg.InitiatorID.String())
+		}
+		var lastErr error
+		for _, action := range []policy.Action{
+			policy.ActionCreate,
+			policy.ActionUpdate,
+			policy.ActionDelete,
+			policy.ActionWorkspaceStart,
+			policy.ActionWorkspaceStop,
+		} {
+			lastErr = q.authorizeContext(ctx, action, wsObj)
+			if lastErr == nil || errors.Is(lastErr, context.Canceled) {
+				return lastErr
+			}
+		}
+		// Prebuilt workspaces may be deleted by template admins who hold
+		// prebuilt_workspace:delete rather than workspace:delete.
+		prebuiltObj := rbac.ResourcePrebuiltWorkspace.InOrg(arg.OrganizationID).
+			WithOwner(database.PrebuildsSystemUserID.String())
+		if prebuiltErr := q.authorizeContext(ctx, policy.ActionDelete, prebuiltObj); prebuiltErr == nil || errors.Is(prebuiltErr, context.Canceled) {
+			return prebuiltErr
+		}
+		return lastErr
+
+	case database.ProvisionerJobTypeTemplateVersionDryRun:
+		wsObj := rbac.ResourceWorkspace.InOrg(arg.OrganizationID)
+		if arg.InitiatorID != uuid.Nil {
+			wsObj = wsObj.WithOwner(arg.InitiatorID.String())
+		}
+		return q.authorizeContext(ctx, policy.ActionCreate, wsObj)
+
+	case database.ProvisionerJobTypeTemplateVersionImport:
+		var tmp struct {
+			TemplateID uuid.NullUUID `json:"template_id"`
+		}
+		if len(arg.Input) > 0 {
+			if err := json.Unmarshal(arg.Input, &tmp); err != nil {
+				return xerrors.Errorf("template version import unmarshal: %w", err)
+			}
+		}
+		if tmp.TemplateID.Valid {
+			tpl, err := q.db.GetTemplateByID(ctx, tmp.TemplateID.UUID)
+			if err != nil {
+				return err
+			}
+			if tpl.OrganizationID != arg.OrganizationID {
+				return NotAuthorizedError{
+					Err: xerrors.Errorf("template %s organization %s does not match job organization %s",
+						tpl.ID, tpl.OrganizationID, arg.OrganizationID),
+				}
+			}
+			return q.authorizeContext(ctx, policy.ActionCreate, tpl)
+		}
+		return q.authorizeContext(ctx, policy.ActionCreate, rbac.ResourceTemplate.InOrg(arg.OrganizationID))
+
+	default:
+		return NotAuthorizedError{
+			Err: xerrors.Errorf("unknown provisioner job type: %q", arg.Type),
+		}
+	}
+}
+
 func (q *querier) InsertProvisionerJobLogs(ctx context.Context, arg database.InsertProvisionerJobLogsParams) ([]database.ProvisionerJobLog, error) {
-	// TODO: Remove this once we have a proper rbac check for provisioner jobs.
-	// Details in https://github.com/coder/coder/issues/16160
+	if err := q.authorizeContext(ctx, policy.ActionUpdate, rbac.ResourceProvisionerJobs); err != nil {
+		return nil, err
+	}
 	return q.db.InsertProvisionerJobLogs(ctx, arg)
 }
 
@@ -10093,41 +10175,38 @@ func (q *querier) GetAuthorizedChatModelConfigs(ctx context.Context, organizatio
 	return q.GetChatModelConfigs(ctx, organizationID)
 }
 
-func (q *querier) GetAuthorizedMCPServerConfigs(ctx context.Context, organizationID uuid.UUID, prepared rbac.PreparedAuthorized) ([]database.MCPServerConfig, error) {
-	act, ok := ActorFromContext(ctx)
+type mcpServerConfigActionContextKey struct{}
+
+// WithMCPServerConfigAction returns a context that directs
+// GetAuthorizedMCPServerConfigs to prepare its SQL filter for action
+// (Read, Update, Delete, or Share) instead of defaulting to Read.
+func WithMCPServerConfigAction(ctx context.Context, action policy.Action) context.Context {
+	return context.WithValue(ctx, mcpServerConfigActionContextKey{}, action)
+}
+
+func mcpServerConfigActionFromContext(ctx context.Context) (policy.Action, error) {
+	action, ok := ctx.Value(mcpServerConfigActionContextKey{}).(policy.Action)
 	if !ok {
-		return nil, ErrNoActor
+		return policy.ActionRead, nil
 	}
-	configs, err := q.db.GetAuthorizedMCPServerConfigs(ctx, organizationID, prepared)
+	switch action {
+	case policy.ActionRead, policy.ActionUpdate, policy.ActionDelete, policy.ActionShare:
+		return action, nil
+	default:
+		return "", xerrors.Errorf("unsupported mcp server config action %q", action)
+	}
+}
+
+func (q *querier) GetAuthorizedMCPServerConfigs(ctx context.Context, organizationID uuid.UUID, _ rbac.PreparedAuthorized) ([]database.MCPServerConfig, error) {
+	action, err := mcpServerConfigActionFromContext(ctx)
 	if err != nil {
 		return nil, err
 	}
-	allowed := make([]database.MCPServerConfig, 0, len(configs))
-	for _, cfg := range configs {
-		ok, err := q.authorizeAnyMCPServerConfigAction(ctx, act, cfg)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			allowed = append(allowed, cfg)
-		}
+	prepared, err := prepareSQLFilter(ctx, q.auth, action, rbac.ResourceMCPServerConfig.Type)
+	if err != nil {
+		return nil, xerrors.Errorf("prepare sql filter: %w", err)
 	}
-	return allowed, nil
-}
-
-func (q *querier) authorizeAnyMCPServerConfigAction(ctx context.Context, act rbac.Subject, cfg database.MCPServerConfig) (bool, error) {
-	obj := cfg.RBACObject()
-	for _, action := range []policy.Action{policy.ActionRead, policy.ActionUpdate, policy.ActionDelete, policy.ActionShare} {
-		err := q.auth.Authorize(ctx, act, action, obj)
-		if err == nil {
-			return true, nil
-		}
-		mapped := logNotAuthorizedError(ctx, q.log, err)
-		if errors.Is(mapped, context.Canceled) {
-			return false, mapped
-		}
-	}
-	return false, nil
+	return q.db.GetAuthorizedMCPServerConfigs(ctx, organizationID, prepared)
 }
 
 func (q *querier) GetAuthorizedOrganizationSkillMetadata(ctx context.Context, organizationID uuid.UUID, _ rbac.PreparedAuthorized) ([]database.ListOrganizationSkillMetadataByOrganizationIDRow, error) {
