@@ -489,7 +489,7 @@ tasks:
     risk: Medium
     autonomy: A3
     depends_on: [T-0006, T-0014]
-    owns: ["coderd/x/chatd/chatd.go", "coderd/x/chatd/chatd_internal_test.go", "coderd/x/chatd/chatd_test.go", "coderd/x/chatd/stream_subscribe.go", "coderd/x/chatd/chatstate/synthetics.go", "coderd/x/chatd/options.go", "coderd/x/chatd/message_conversion.go"]
+    owns: ["coderd/x/chatd/chatd.go", "coderd/x/chatd/chatd_internal_test.go", "coderd/x/chatd/chatd_test.go", "coderd/x/chatd/stream_subscribe.go", "coderd/x/chatd/chatstate/synthetics.go", "coderd/x/chatd/chatstate/synthetics_internal_test.go", "coderd/x/chatd/options.go", "coderd/x/chatd/message_conversion.go"]
     hot_files: ["coderd/x/chatd/chatd.go", "coderd/x/chatd/chatd_test.go"]
     traces_to: [FR-017, NFR-002, NFR-012, BUG-009, BUG-010, PPR-006, PPR-027, ADR-0004]
     exemplar: false
@@ -552,7 +552,7 @@ tasks:
     risk: Medium
     autonomy: A3
     depends_on: [T-0016]
-    owns: ["enterprise/coderd/coderd.go", "cli/portforward.go", "cli/portforward_test.go", "agent/reconnectingpty/screen.go", "agent/reconnectingpty/reconnectingpty_internal_test.go", "agent/agentscripts/agentscripts.go", "agent/agentscripts/agentscripts_test.go", "coderd/database/pubsub/watchdog.go", "coderd/database/pubsub/watchdog_test.go"]
+    owns: ["enterprise/coderd/coderd.go", "enterprise/coderd/coderd_internal_test.go", "cli/portforward.go", "cli/portforward_test.go", "agent/reconnectingpty/screen.go", "agent/reconnectingpty/reconnectingpty_internal_test.go", "agent/agentscripts/agentscripts.go", "agent/agentscripts/agentscripts_test.go", "coderd/database/pubsub/watchdog.go", "coderd/database/pubsub/watchdog_test.go"]
     hot_files: ["enterprise/coderd/coderd.go"]
     traces_to: [FR-020, NFR-002, BUG-015, DRF-028, PPR-019, RISK-007]
     exemplar: false
