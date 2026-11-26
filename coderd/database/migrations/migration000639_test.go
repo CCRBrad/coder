@@ -94,7 +94,12 @@ func TestMigration000639SecurityHardeningGuards(t *testing.T) {
 	require.Equal(t, "regular", gotUsername)
 	require.Equal(t, "sec-group", gotGroupName)
 
-	// 2. PrebuildsSystemUserID must reject UPDATE and DELETE on users.
+	// 2. PrebuildsSystemUserID must reject non-telemetry UPDATE and DELETE on users,
+	// while permitting metadata-only last_seen_at/updated_at updates from API key middleware.
+	_, err = sqlDB.ExecContext(ctx, `
+		UPDATE users SET last_seen_at = now(), updated_at = now() WHERE id = $1`, database.PrebuildsSystemUserID)
+	require.NoError(t, err)
+
 	_, err = sqlDB.ExecContext(ctx, `
 		UPDATE users SET name = 'tampered' WHERE id = $1`, database.PrebuildsSystemUserID)
 	require.ErrorContains(t, err, "Cannot modify or delete system users")

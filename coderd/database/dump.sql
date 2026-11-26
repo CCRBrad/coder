@@ -1526,6 +1526,9 @@ CREATE FUNCTION protect_system_users() RETURNS trigger
     AS $$
 BEGIN
 	IF OLD.is_system THEN
+		IF TG_OP = 'UPDATE' AND (to_jsonb(OLD) - ARRAY['last_seen_at', 'updated_at']) = (to_jsonb(NEW) - ARRAY['last_seen_at', 'updated_at']) THEN
+			RETURN NEW;
+		END IF;
 		RAISE EXCEPTION 'Cannot modify or delete system users';
 	END IF;
 	IF TG_OP = 'DELETE' THEN
