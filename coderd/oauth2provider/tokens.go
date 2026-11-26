@@ -351,6 +351,8 @@ func authenticateClient(ctx context.Context, db database.Store, app database.OAu
 // writeRefusal renders an RFC 6749 §5.2 error body for the token and
 // revocation endpoints.
 func writeRefusal(ctx context.Context, rw http.ResponseWriter, status int, code codersdk.OAuth2ErrorCode, description string) {
+	rw.Header().Set("Cache-Control", "no-store")
+	rw.Header().Set("Pragma", "no-cache")
 	// Sanitized before the cap, so the bound is on what the client receives.
 	httpapi.WriteOAuth2Error(ctx, rw, status, code, capErrorDescription(sanitizeErrorDescription(description)))
 }
@@ -372,10 +374,10 @@ func Tokens(db database.Store, lifetimes codersdk.SessionLifetime, logger slog.L
 
 		primary, alternates, err := registeredRedirectURIs(app)
 		if err != nil {
-			httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
-				Message: "Failed to validate form values.",
-				Detail:  err.Error(),
-			})
+			logger.Error(ctx, "oauth2 token request failed: invalid registered redirect URIs",
+				slog.Error(err),
+				slog.F("app_id", app.ID))
+			writeRefusal(ctx, rw, http.StatusInternalServerError, codersdk.OAuth2ErrorCodeServerError, "Failed to validate form values.")
 			return
 		}
 
@@ -386,6 +388,8 @@ func Tokens(db database.Store, lifetimes codersdk.SessionLifetime, logger slog.L
 			// string. When it is present, extractTokenRequest performs the first
 			// read and the bound trips here rather than in the middleware.
 			if maxBytesErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
+				rw.Header().Set("Cache-Control", "no-store")
+				rw.Header().Set("Pragma", "no-cache")
 				httpapi.WriteOAuth2RequestTooLarge(ctx, rw, maxBytesErr.Limit)
 				return
 			}
@@ -494,10 +498,11 @@ func Tokens(db database.Store, lifetimes codersdk.SessionLifetime, logger slog.L
 			return
 		}
 		if err != nil {
-			httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
-				Message: "Failed to exchange token",
-				Detail:  err.Error(),
-			})
+			logger.Error(ctx, "oauth2 token request failed with internal error",
+				slog.Error(err),
+				slog.F("grant_type", req.GrantType),
+				slog.F("app_id", app.ID))
+			writeRefusal(ctx, rw, http.StatusInternalServerError, codersdk.OAuth2ErrorCodeServerError, "Failed to exchange token")
 			return
 		}
 

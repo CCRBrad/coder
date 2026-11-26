@@ -62,6 +62,7 @@ func CreateDynamicClientRegistration(db database.Store, accessURL *url.URL, audi
 		//nolint:gocritic // Public registration endpoint, no authenticated actor to authorize against.
 		dcrEnabled, err := db.GetOAuth2DCREnabled(dbauthz.AsSystemOAuth2(ctx))
 		if err != nil {
+			logger.Error(ctx, "failed to check oauth2 registration availability", slog.Error(err))
 			writeOAuth2RegistrationError(ctx, rw, http.StatusInternalServerError,
 				"server_error", "Failed to check registration availability")
 			return
@@ -114,6 +115,7 @@ func CreateDynamicClientRegistration(db database.Store, accessURL *url.URL, audi
 			var err error
 			clientSecret, hashedSecret, err = generateClientCredentials()
 			if err != nil {
+				logger.Error(ctx, "failed to generate oauth2 client credentials", slog.Error(err))
 				writeOAuth2RegistrationError(ctx, rw, http.StatusInternalServerError,
 					"server_error", "Failed to generate client credentials")
 				return
@@ -123,6 +125,7 @@ func CreateDynamicClientRegistration(db database.Store, accessURL *url.URL, audi
 		// Generate registration access token for RFC 7592 management
 		registrationToken, hashedRegToken, err := generateRegistrationAccessToken()
 		if err != nil {
+			logger.Error(ctx, "failed to generate oauth2 registration access token", slog.Error(err))
 			writeOAuth2RegistrationError(ctx, rw, http.StatusInternalServerError,
 				"server_error", "Failed to generate registration token")
 			return
@@ -352,6 +355,9 @@ func UpdateClientConfiguration(db database.Store, auditor *audit.Auditor, logger
 				writeOAuth2RegistrationError(ctx, rw, http.StatusUnauthorized,
 					"invalid_token", "Client not found")
 			} else {
+				logger.Error(ctx, "failed to retrieve oauth2 client",
+					slog.Error(err),
+					slog.F("client_id", clientID.String()))
 				writeOAuth2RegistrationError(ctx, rw, http.StatusInternalServerError,
 					"server_error", "Failed to retrieve client")
 			}
@@ -438,6 +444,9 @@ func UpdateClientConfiguration(db database.Store, auditor *audit.Auditor, logger
 			SoftwareVersion:         sql.NullString{String: req.SoftwareVersion, Valid: req.SoftwareVersion != ""},
 		})
 		if err != nil {
+			logger.Error(ctx, "failed to update oauth2 client",
+				slog.Error(err),
+				slog.F("client_id", clientID.String()))
 			writeOAuth2RegistrationError(ctx, rw, http.StatusInternalServerError,
 				"server_error", "Failed to update client")
 			return
@@ -506,6 +515,9 @@ func DeleteClientConfiguration(db database.Store, auditor *audit.Auditor, logger
 				writeOAuth2RegistrationError(ctx, rw, http.StatusUnauthorized,
 					"invalid_token", "Client not found")
 			} else {
+				logger.Error(ctx, "failed to retrieve oauth2 client",
+					slog.Error(err),
+					slog.F("client_id", clientID.String()))
 				writeOAuth2RegistrationError(ctx, rw, http.StatusInternalServerError,
 					"server_error", "Failed to retrieve client")
 			}
@@ -523,6 +535,9 @@ func DeleteClientConfiguration(db database.Store, auditor *audit.Auditor, logger
 		//nolint:gocritic // OAuth2 system context, RFC 7592 client configuration endpoint
 		err = db.DeleteOAuth2ProviderAppByClientID(dbauthz.AsSystemOAuth2(ctx), clientID)
 		if err != nil {
+			logger.Error(ctx, "failed to delete oauth2 client",
+				slog.Error(err),
+				slog.F("client_id", clientID.String()))
 			writeOAuth2RegistrationError(ctx, rw, http.StatusInternalServerError,
 				"server_error", "Failed to delete client")
 			return
@@ -687,19 +702,11 @@ func readOAuth2ClientRegistrationRequest(ctx context.Context, rw http.ResponseWr
 	return req, true
 }
 
-// writeOAuth2RegistrationError writes RFC 7591 compliant error responses
-func writeOAuth2RegistrationError(_ context.Context, rw http.ResponseWriter, status int, errorCode, description string) {
-	// RFC 7591 error response format
-	errorResponse := map[string]string{
-		"error": errorCode,
-	}
-	if description != "" {
-		errorResponse["error_description"] = description
-	}
-
-	rw.Header().Set("Content-Type", "application/json")
-	rw.WriteHeader(status)
-	_ = json.NewEncoder(rw).Encode(errorResponse)
+// writeOAuth2RegistrationError writes RFC 7591 compliant error responses.
+func writeOAuth2RegistrationError(ctx context.Context, rw http.ResponseWriter, status int, errorCode, description string) {
+	rw.Header().Set("Cache-Control", "no-store")
+	rw.Header().Set("Pragma", "no-cache")
+	httpapi.WriteOAuth2Error(ctx, rw, status, codersdk.OAuth2ErrorCode(errorCode), description)
 }
 
 // createDisplaySecret creates a display version of the secret showing only the last few characters
