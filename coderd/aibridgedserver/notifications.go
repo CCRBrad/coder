@@ -87,7 +87,7 @@ func (s *Server) detectBudgetThresholdCrossings(ctx context.Context, tx database
 		return nil, xerrors.Errorf("compute AI budget period: %w", err)
 	}
 
-	spend, err := tx.GetUserAISpendSince(ctx, database.GetUserAISpendSinceParams{
+	spendSinceStart, err := tx.GetUserAISpendSince(ctx, database.GetUserAISpendSinceParams{
 		UserID:           intc.InitiatorID,
 		EffectiveGroupID: cost.effectiveGroupID.UUID,
 		PeriodStart:      period.Start,
@@ -95,15 +95,29 @@ func (s *Server) detectBudgetThresholdCrossings(ctx context.Context, tx database
 	if err != nil {
 		return nil, xerrors.Errorf("get user AI spend for user %q in group %q: %w", intc.InitiatorID, cost.effectiveGroupID.UUID, err)
 	}
+	// Subtract spend from period.End onward so late prior-period records do not
+	// include spend accumulated in subsequent periods ([period.Start, period.End)).
+	spendSinceEnd, err := tx.GetUserAISpendSince(ctx, database.GetUserAISpendSinceParams{
+		UserID:           intc.InitiatorID,
+		EffectiveGroupID: cost.effectiveGroupID.UUID,
+		PeriodStart:      period.End,
+	})
+	if err != nil {
+		return nil, xerrors.Errorf("get user AI spend after period end for user %q in group %q: %w", intc.InitiatorID, cost.effectiveGroupID.UUID, err)
+	}
 
 	limit := cost.spendLimitMicros.Int64
-	newSpend := spend.SpendMicros
+	newSpend := spendSinceStart.SpendMicros - spendSinceEnd.SpendMicros
+	if newSpend < 0 {
+		newSpend = 0
+	}
 	// Pre-interception total is the current total minus this interception's cost.
 	oldSpend := newSpend - cost.costMicros.Int64
 
 	var crossings []budgetThresholdCrossing
 	for _, t := range budgetThresholds {
-		at := limit * int64(t.percent) / 100
+		pct := int64(t.percent)
+		at := (limit/100)*pct + ((limit%100)*pct)/100
 		if oldSpend < at && newSpend >= at {
 			crossings = append(crossings, budgetThresholdCrossing{
 				userID:                    intc.InitiatorID,

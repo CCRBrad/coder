@@ -590,3 +590,47 @@ func TestTracker_TrackDuringFlush(t *testing.T) {
 	require.Equal(t, int64(10+20), summary.AllowedRequests)
 	require.Equal(t, int64(5+10), summary.DeniedRequests)
 }
+
+func TestTracker_FlushToDB_MultiUserSamePeriod(t *testing.T) {
+	t.Parallel()
+
+	db, _ := dbtestutil.NewDB(t)
+	ctx := testutil.Context(t, testutil.WaitShort)
+	boundaryCtx := dbauthz.AsBoundaryUsageTracker(ctx)
+
+	tracker := boundaryusage.NewTracker()
+	replicaID := uuid.New()
+
+	// Minute 1: user 1 in workspace 1, then flush (newPeriod=true).
+	ws1, user1 := uuid.New(), uuid.New()
+	tracker.Track(ws1, user1, 2, 0)
+	require.NoError(t, tracker.FlushToDB(ctx, db, replicaID))
+
+	// Minute 2: distinct user 2 in workspace 2 within the same 30m period, then flush (newPeriod=false).
+	ws2, user2 := uuid.New(), uuid.New()
+	tracker.Track(ws2, user2, 3, 1)
+	require.NoError(t, tracker.FlushToDB(ctx, db, replicaID))
+
+	summary, err := db.GetAndResetBoundaryUsageSummary(boundaryCtx, 60000)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), summary.UniqueWorkspaces, "same-period flushes must retain cumulative workspaces")
+	require.Equal(t, int64(2), summary.UniqueUsers, "same-period flushes must retain cumulative users")
+	require.Equal(t, int64(5), summary.AllowedRequests)
+	require.Equal(t, int64(1), summary.DeniedRequests)
+
+	// Next 30m period: prior period's counts are cleared on INSERT (newPeriod=true),
+	// and subsequent flushes in the new period accumulate from the new period's baseline.
+	ws3, user3 := uuid.New(), uuid.New()
+	tracker.Track(ws3, user3, 4, 0)
+	require.NoError(t, tracker.FlushToDB(ctx, db, replicaID))
+
+	ws4, user4 := uuid.New(), uuid.New()
+	tracker.Track(ws4, user4, 1, 0)
+	require.NoError(t, tracker.FlushToDB(ctx, db, replicaID))
+
+	summary, err = db.GetAndResetBoundaryUsageSummary(boundaryCtx, 60000)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), summary.UniqueWorkspaces, "new period should count only its 2 workspaces")
+	require.Equal(t, int64(2), summary.UniqueUsers, "new period should count only its 2 users")
+	require.Equal(t, int64(5), summary.AllowedRequests)
+}
