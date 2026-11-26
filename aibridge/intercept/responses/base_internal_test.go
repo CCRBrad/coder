@@ -1,9 +1,12 @@
 package responses
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +16,7 @@ import (
 	oairesponses "github.com/openai/openai-go/v3/responses"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/trace/noop"
 	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
@@ -783,4 +787,172 @@ func TestNewResponsesServiceBedrockAuth(t *testing.T) {
 			require.Contains(t, received.Get("User-Agent"), awssig.PRMUserAgent)
 		})
 	}
+}
+
+type trackingReadCloser struct {
+	*bytes.Reader
+	closes atomic.Int32
+}
+
+func newTrackingReadCloser(data []byte) *trackingReadCloser {
+	return &trackingReadCloser{Reader: bytes.NewReader(data)}
+}
+
+func (t *trackingReadCloser) Close() error {
+	t.closes.Add(1)
+	return nil
+}
+
+func TestResponseCopier_ClosesOriginalBody(t *testing.T) {
+	t.Parallel()
+
+	t.Run("copyMiddleware_and_readAll_closes_origBody_while_keeping_nop_closer", func(t *testing.T) {
+		t.Parallel()
+
+		payload := []byte(`{"id":"resp_1"}`)
+		trailing := []byte("  \n")
+		fullBody := append(append([]byte{}, payload...), trailing...)
+		origBody := newTrackingReadCloser(fullBody)
+
+		var respCopy responseCopier
+		req := httptest.NewRequest(http.MethodPost, "https://example.com/v1/responses", nil)
+		resp, err := respCopy.copyMiddleware(req, func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body:       origBody,
+			}, nil
+		})
+		require.NoError(t, err)
+
+		// SDK reads partial payload and closes resp.Body (wrapped in NopCloser).
+		prefix := make([]byte, len(payload))
+		_, err = io.ReadFull(resp.Body, prefix)
+		require.NoError(t, err)
+		require.Equal(t, payload, prefix)
+		require.NoError(t, resp.Body.Close())
+		require.EqualValues(t, 0, origBody.closes.Load(), "SDK Close on NopCloser must leave origBody open for readAll")
+
+		// readAll drains remaining bytes and closes origBody exactly once.
+		got, err := respCopy.readAll()
+		require.NoError(t, err)
+		require.Equal(t, fullBody, got)
+		require.EqualValues(t, 1, origBody.closes.Load())
+
+		// Calling close again is an idempotent no-op.
+		require.NoError(t, respCopy.close())
+		require.EqualValues(t, 1, origBody.closes.Load())
+	})
+
+	t.Run("key_failover_retry_closes_prior_origBody", func(t *testing.T) {
+		t.Parallel()
+
+		firstBody := newTrackingReadCloser([]byte(`{"error":"rate_limited"}`))
+		secondBody := newTrackingReadCloser([]byte(`{"id":"resp_ok"}`))
+
+		var respCopy responseCopier
+		req := httptest.NewRequest(http.MethodPost, "https://example.com/v1/responses", nil)
+
+		resp1, err := respCopy.copyMiddleware(req, func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusTooManyRequests,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body:       firstBody,
+			}, nil
+		})
+		require.NoError(t, err)
+		sdkRead1, err := io.ReadAll(resp1.Body)
+		require.NoError(t, err)
+		require.Equal(t, `{"error":"rate_limited"}`, string(sdkRead1))
+		require.NoError(t, resp1.Body.Close())
+		require.EqualValues(t, 0, firstBody.closes.Load())
+
+		resp2, err := respCopy.copyMiddleware(req, func(*http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body:       secondBody,
+			}, nil
+		})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, firstBody.closes.Load(), "prior origBody must be closed when copyMiddleware captures retry response")
+
+		sdkRead2, err := io.ReadAll(resp2.Body)
+		require.NoError(t, err)
+		require.Equal(t, `{"id":"resp_ok"}`, string(sdkRead2))
+		require.NoError(t, resp2.Body.Close())
+
+		got, err := respCopy.readAll()
+		require.NoError(t, err)
+		require.Equal(t, `{"id":"resp_ok"}`, string(got))
+		require.EqualValues(t, 1, secondBody.closes.Load())
+	})
+
+	t.Run("blocking_and_streaming_process_request_failover_and_error_exit", func(t *testing.T) {
+		t.Parallel()
+
+		var attempts atomic.Int32
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			auth := r.Header.Get("Authorization")
+			n := attempts.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			if auth == "Bearer key-bad" || n == 1 {
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"error":{"message":"rate limit"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"resp_200","object":"response","output":[]}`))
+		}))
+		t.Cleanup(upstream.Close)
+
+		tracer := noop.NewTracerProvider().Tracer("test")
+		pool, err := keypool.New(config.ProviderOpenAI, []string{"key-bad", "key-good"}, quartz.NewMock(t), nil)
+		require.NoError(t, err)
+
+		reqPayload, err := NewRequestPayload([]byte(`{"model":"gpt-4o","input":"hi"}`))
+		require.NoError(t, err)
+
+		blocking := NewBlockingInterceptor(
+			uuid.New(),
+			reqPayload,
+			intercept.Config{ProviderName: "openai", BaseURL: upstream.URL},
+			&credential.CentralizedPool{Pool: pool},
+			http.Header{},
+			tracer,
+		)
+		blocking.Setup(slog.Make(), &testutil.MockRecorder{}, nil)
+
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/openai/v1/responses", nil)
+		require.NoError(t, blocking.ProcessRequest(w, req))
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Contains(t, w.Body.String(), `"resp_200"`)
+
+		// Streaming error exit without reading stream body still cleans up without erroring on response forwarding.
+		errUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":{"message":"boom"}}`))
+		}))
+		t.Cleanup(errUpstream.Close)
+
+		streamPayload, err := NewRequestPayload([]byte(`{"model":"gpt-4o","input":"hi","stream":true}`))
+		require.NoError(t, err)
+		streaming := NewStreamingInterceptor(
+			uuid.New(),
+			streamPayload,
+			intercept.Config{ProviderName: "openai", BaseURL: errUpstream.URL},
+			credential.BYOK{Secret: "byok-key", Header: aibheaders.AuthHeaderAuthorization},
+			http.Header{},
+			tracer,
+		)
+		streaming.Setup(slog.Make(), &testutil.MockRecorder{}, nil)
+
+		sw := httptest.NewRecorder()
+		sreq := httptest.NewRequest(http.MethodPost, "/openai/v1/responses", nil)
+		err = streaming.ProcessRequest(sw, sreq)
+		require.Error(t, err)
+		require.Equal(t, http.StatusInternalServerError, sw.Code)
+		require.Contains(t, sw.Body.String(), `"boom"`)
+	})
 }

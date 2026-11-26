@@ -104,6 +104,9 @@ func (i *BlockingResponsesInterceptor) ProcessRequest(w http.ResponseWriter, r *
 		cumulativeUsage     responses.ResponseUsage
 		innerLoopIterations int
 	)
+	defer func() {
+		_ = respCopy.close()
+	}()
 
 	prompt, promptFound, err := i.reqPayload.lastUserPrompt(ctx, i.logger)
 	if err != nil {
@@ -121,6 +124,7 @@ func (i *BlockingResponsesInterceptor) ProcessRequest(w http.ResponseWriter, r *
 	}
 
 	for shouldLoop {
+		_ = respCopy.close()
 		srv := i.newResponsesService(ctx)
 		respCopy = responseCopier{}
 

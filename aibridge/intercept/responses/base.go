@@ -480,12 +480,15 @@ type responseCopier struct {
 	responseStatus  int
 	responseHeaders http.Header
 
-	// responseBody keeps reference to original ReadCloser.
+	// responseBody keeps reference to the NopCloser-wrapped TeeReader.
 	// TeeReader in copyMiddleware copies read bytes from
 	// response body (read by SDK) to the buffer. In case
-	// SDK doesns't read everything readAll method reads from
-	// this closer to makes sure whole response body is in the buffer.
+	// SDK doesn't read everything readAll method reads from
+	// this closer to make sure whole response body is in the buffer.
 	responseBody io.ReadCloser
+	// origBody holds the underlying upstream response body so it can be
+	// closed after reading completes or when replaced on retry.
+	origBody io.ReadCloser
 
 	// responseReceived flag is used to determine if AI Gateway needs to write custom error:
 	// - If responseReceived is true, the upstream response is forwarded as-is.
@@ -499,23 +502,47 @@ func (r *responseCopier) copyMiddleware(req *http.Request, next option.Middlewar
 		return resp, err
 	}
 
+	// Close any prior attempt's upstream body and discard its buffered bytes
+	// when a retry (e.g. key failover) captures a new response.
+	if r.origBody != nil {
+		_ = r.origBody.Close()
+		r.origBody = nil
+		_ = r.buff.readDelta()
+	}
+
 	r.responseReceived.Store(true)
 	r.responseStatus = resp.StatusCode
 	r.responseHeaders = resp.Header
-	resp.Body = io.NopCloser(io.TeeReader(resp.Body, &r.buff))
+	r.origBody = resp.Body
+	if resp.Body != nil {
+		resp.Body = io.NopCloser(io.TeeReader(resp.Body, &r.buff))
+	}
 	r.responseBody = resp.Body
 	return resp, nil
 }
 
-// readAll reads all data from resp.Body returned by so TeeReader
-// so it appends all read data to the buffer and returns buffer contents.
+// close closes the underlying upstream response body if captured.
+func (r *responseCopier) close() error {
+	if r.origBody == nil {
+		return nil
+	}
+	err := r.origBody.Close()
+	r.origBody = nil
+	return err
+}
+
+// readAll reads all data from resp.Body returned by TeeReader
+// so it appends all read data to the buffer and returns buffer contents,
+// closing the underlying upstream response body when done.
 func (r *responseCopier) readAll() ([]byte, error) {
 	if r.responseBody == nil {
-		return []byte{}, nil
+		closeErr := r.close()
+		return []byte{}, closeErr
 	}
 
 	_, err := io.ReadAll(r.responseBody)
-	return r.buff.readDelta(), err
+	closeErr := r.close()
+	return r.buff.readDelta(), errors.Join(err, closeErr)
 }
 
 // forwardResp writes whole response as received to ResponseWriter
