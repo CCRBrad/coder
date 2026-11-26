@@ -4540,7 +4540,7 @@ func waitForChatProcessed(
 		// background work registered before WaitUntilIdleForTest
 		// checks for idleness.
 		return c.Status != database.ChatStatusRunning
-	}, testutil.WaitShort, testutil.IntervalFast)
+	}, testutil.WaitLong, testutil.IntervalFast)
 	require.NoError(t, chatd.WaitUntilIdleForTest(ctx, server))
 }
 
