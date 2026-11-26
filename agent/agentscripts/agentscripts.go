@@ -78,6 +78,7 @@ func New(opts Options) *Runner {
 		cronCtxCancel: cronCtxCancel,
 		cron:          cron.New(cron.WithParser(parser)),
 		closed:        make(chan struct{}),
+		closeDone:     make(chan struct{}),
 		dataDir:       filepath.Join(opts.DataDirBase, "coder-script-data"),
 		scriptsExecuted: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "agent",
@@ -97,6 +98,7 @@ type Runner struct {
 	cmdCloseWait    sync.WaitGroup
 	executeWait     sync.WaitGroup
 	closed          chan struct{}
+	closeDone       chan struct{}
 	closing         bool
 	closeMutex      sync.Mutex
 	cron            *cron.Cron
@@ -552,24 +554,36 @@ func (r *Runner) run(ctx context.Context, script codersdk.WorkspaceAgentScript, 
 // has begun, Execute fails and StartCron does nothing.
 func (r *Runner) Close() error {
 	r.closeMutex.Lock()
+	if r.isClosed() {
+		r.closeMutex.Unlock()
+		<-r.closeDone
+		return nil
+	}
+	alreadyClosing := r.closing
 	r.closing = true
 	r.closeMutex.Unlock()
+
+	if alreadyClosing {
+		<-r.closeDone
+		return nil
+	}
 
 	// In-flight Execute calls still report their timings through
 	// trackCommandGoroutine, which takes closeMutex and refuses once
 	// closed is closed, so this wait runs with the mutex released.
 	r.executeWait.Wait()
 
-	r.closeMutex.Lock()
-	defer r.closeMutex.Unlock()
-	if r.isClosed() {
-		return nil
-	}
-	close(r.closed)
-	// Must cancel the cron ctx BEFORE stopping the cron.
+	// Cancel cron scripts and wait for the cron scheduler to stop without
+	// holding closeMutex so exiting scripts can call trackCommandGoroutine.
 	r.cronCtxCancel()
 	<-r.cron.Stop().Done()
+
+	r.closeMutex.Lock()
+	close(r.closed)
+	r.closeMutex.Unlock()
+
 	r.cmdCloseWait.Wait()
+	close(r.closeDone)
 	return nil
 }
 

@@ -1,10 +1,20 @@
 package reconnectingpty
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net"
 	"runtime"
 	"testing"
+	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
+
+	codertestutil "github.com/coder/coder/v2/testutil"
 )
 
 func TestWithTerminalEnv(t *testing.T) {
@@ -93,6 +103,79 @@ func TestWithTerminalEnv(t *testing.T) {
 			if wantLCCTYPESet {
 				require.Equal(t, wantLCCTYPE, locale)
 			}
+		})
+	}
+}
+
+type failingWriteConn struct {
+	writeErr error
+	closed   bool
+}
+
+func (*failingWriteConn) Read([]byte) (int, error) { return 0, nil }
+func (c *failingWriteConn) Write([]byte) (int, error) {
+	return 0, c.writeErr
+}
+func (c *failingWriteConn) Close() error {
+	c.closed = true
+	return nil
+}
+func (*failingWriteConn) LocalAddr() net.Addr              { return nil }
+func (*failingWriteConn) RemoteAddr() net.Addr             { return nil }
+func (*failingWriteConn) SetDeadline(time.Time) error      { return nil }
+func (*failingWriteConn) SetReadDeadline(time.Time) error  { return nil }
+func (*failingWriteConn) SetWriteDeadline(time.Time) error { return nil }
+
+func TestScreenPipePTYToConn_NilUnwrapError(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name            string
+		writeErr        error
+		wantMetricValue float64
+	}{
+		{
+			name:            "NilUnwrapErrorDoesNotPanic",
+			writeErr:        errors.New("write failed"),
+			wantMetricValue: 1,
+		},
+		{
+			name:            "WrappedEndpointClosedSuppressed",
+			writeErr:        fmt.Errorf("send: %w", errors.New("endpoint is closed for send")),
+			wantMetricValue: 0,
+		},
+		{
+			name:            "UnwrappedEndpointClosedSuppressed",
+			writeErr:        errors.New("endpoint is closed for send"),
+			wantMetricValue: 0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			metrics := prometheus.NewCounterVec(prometheus.CounterOpts{
+				Name: "reconnectingpty_test_errors_total",
+			}, []string{"error"})
+			rpty := &screenReconnectingPTY{
+				metrics: metrics,
+			}
+			conn := &failingWriteConn{writeErr: tc.writeErr}
+			doneCalled := false
+
+			require.NotPanics(t, func() {
+				rpty.pipePTYToConn(
+					context.Background(),
+					bytes.NewReader([]byte("hello")),
+					conn,
+					codertestutil.Logger(t),
+					func() { doneCalled = true },
+				)
+			})
+			require.True(t, doneCalled)
+			require.True(t, conn.closed)
+			require.Equal(t, tc.wantMetricValue, testutil.ToFloat64(metrics.WithLabelValues("screen_write")))
 		})
 	}
 }
