@@ -31,6 +31,7 @@ const forbiddenTags = [
 	"a",
 	"audio",
 	"embed",
+	"foreignobject",
 	"iframe",
 	"image",
 	"img",
@@ -44,7 +45,46 @@ const forbiddenTags = [
 // the image while laying out the diagram, before any output can be
 // sanitized, so the viewer's IP would leak to the host. They are
 // rejected up front instead.
-const imageNodePattern = /@\{[^}]*\bimg\s*:/;
+const imageNodePattern =
+	/@\{(?:[^{}"']|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')*\bimg\s*:/;
+
+const localFragmentUrlPattern = /^#[A-Za-z0-9_.:-]+$/;
+
+const cssUrlAttributes = new Set([
+	"fill",
+	"stroke",
+	"filter",
+	"clip-path",
+	"mask",
+	"marker-start",
+	"marker-mid",
+	"marker-end",
+]);
+
+const stripUnsafeCssUrls = (css: string): string => {
+	const withoutImports = css.replace(/@import\b[^;]*(?:;|$)/gi, "");
+	const normalized = withoutImports.replace(
+		/\\([0-9a-fA-F]{1,6})\s?/g,
+		(_match, hex: string) => {
+			const codePoint = Number.parseInt(hex, 16);
+			return Number.isFinite(codePoint) &&
+				codePoint > 0 &&
+				codePoint <= 0x10ffff
+				? String.fromCodePoint(codePoint)
+				: "";
+		},
+	);
+	return normalized.replace(
+		/url\(\s*(['"]?)([^)'"]*)\1\s*\)/gi,
+		(fullMatch, _quote: string, target: string) => {
+			const trimmedTarget = target.trim();
+			if (localFragmentUrlPattern.test(trimmedTarget)) {
+				return fullMatch;
+			}
+			return "none";
+		},
+	);
+};
 
 const renderDiagram = async (
 	source: string,
@@ -83,10 +123,31 @@ const renderDiagram = async (
 		],
 	});
 	const { svg } = await mermaid.render(`mermaid-${generateUUID()}`, source);
-	return DOMPurify.sanitize(svg, {
-		USE_PROFILES: { html: true, svg: true, svgFilters: true },
-		FORBID_TAGS: forbiddenTags,
-	});
+	const sanitizeElementHook = (node: Node) => {
+		if (node instanceof Element && node.tagName.toLowerCase() === "style") {
+			node.textContent = stripUnsafeCssUrls(node.textContent ?? "");
+		}
+	};
+	const sanitizeAttributeHook = (
+		_node: Element,
+		data: { attrName: string; attrValue: string },
+	) => {
+		const attrName = data.attrName.toLowerCase();
+		if (attrName === "style" || cssUrlAttributes.has(attrName)) {
+			data.attrValue = stripUnsafeCssUrls(data.attrValue);
+		}
+	};
+	DOMPurify.addHook("uponSanitizeElement", sanitizeElementHook);
+	DOMPurify.addHook("uponSanitizeAttribute", sanitizeAttributeHook);
+	try {
+		return DOMPurify.sanitize(svg, {
+			USE_PROFILES: { html: true, svg: true, svgFilters: true },
+			FORBID_TAGS: forbiddenTags,
+		});
+	} finally {
+		DOMPurify.removeHook("uponSanitizeElement", sanitizeElementHook);
+		DOMPurify.removeHook("uponSanitizeAttribute", sanitizeAttributeHook);
+	}
 };
 
 /**

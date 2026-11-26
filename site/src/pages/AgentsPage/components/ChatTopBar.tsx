@@ -38,6 +38,7 @@ import {
 	DropdownMenuTrigger,
 } from "#/components/DropdownMenu/DropdownMenu";
 import { Popover, PopoverTrigger } from "#/components/Popover/Popover";
+import { SafeExternalLink } from "#/components/SafeExternalLink/SafeExternalLink";
 import { toast } from "#/components/Toaster/toast";
 import { useAuthenticated } from "#/hooks/useAuthenticated";
 import type { AgentsPageOutletContext } from "../AgentsPageLayout";
@@ -392,10 +393,8 @@ const PrLink: React.FC<PrLinkProps> = ({ status, className }) => {
 	const number = prNumber(status);
 
 	return (
-		<a
+		<SafeExternalLink
 			href={status.url}
-			target="_blank"
-			rel="noreferrer"
 			className={cn(
 				"inline-flex shrink-0 items-center gap-1.5 rounded-md border border-solid border-border px-2 py-0.5 text-xs font-medium text-content-secondary no-underline transition-colors hover:bg-surface-secondary hover:text-content-primary",
 				className,
@@ -410,6 +409,6 @@ const PrLink: React.FC<PrLinkProps> = ({ status, className }) => {
 				{status.pull_request_title || (number ? `#${number}` : "PR")}
 			</span>
 			<span className="sm:hidden">{number ?? "PR"}</span>
-		</a>
+		</SafeExternalLink>
 	);
 };

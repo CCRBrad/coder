@@ -82,6 +82,12 @@ export const Notifications: React.FC<NotificationsProps> = ({
 					type="button"
 					className="py-2 bg-transparent border-none cursor-pointer"
 					data-testid={`${severity}-notifications`}
+					aria-label={
+						items.length === 1
+							? "1 notification"
+							: `${items.length} notifications`
+					}
+					aria-expanded={isOpen}
 				>
 					<NotificationPill
 						items={items}

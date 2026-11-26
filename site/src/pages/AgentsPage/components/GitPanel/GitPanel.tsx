@@ -32,12 +32,14 @@ import {
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 } from "#/components/DropdownMenu/DropdownMenu";
+import { SafeExternalLink } from "#/components/SafeExternalLink/SafeExternalLink";
 import { toast } from "#/components/Toaster/toast";
 import {
 	Tooltip,
 	TooltipContent,
 	TooltipTrigger,
 } from "#/components/Tooltip/Tooltip";
+import { parseSafeHttpUrl } from "#/utils/safeExternalUrl";
 import { originRepoLabel } from "../../utils/originRepoLabel";
 import { parsePullRequestUrl } from "../../utils/pullRequest";
 import type { ChatMessageInputRef } from "../AgentChatInput";
@@ -585,14 +587,20 @@ type ViewPrButtonProps = {
 	href: string;
 };
 
-const ViewPrButton: React.FC<ViewPrButtonProps> = ({ href }) => (
-	<Button asChild variant="outline" size="sm" className="h-6">
-		<a href={href} target="_blank" rel="noreferrer">
-			View PR
-			<ExternalLinkIcon />
-		</a>
-	</Button>
-);
+const ViewPrButton: React.FC<ViewPrButtonProps> = ({ href }) => {
+	const safeUrl = parseSafeHttpUrl(href);
+	if (!safeUrl) {
+		return null;
+	}
+	return (
+		<Button asChild variant="outline" size="sm" className="h-6">
+			<SafeExternalLink href={safeUrl}>
+				View PR
+				<ExternalLinkIcon />
+			</SafeExternalLink>
+		</Button>
+	);
+};
 
 // ---------------------------------------------------------------
 // Git view switcher: dropdown for the active PR/Branch/Working view.

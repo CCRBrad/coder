@@ -1,5 +1,6 @@
 import { cn } from "cn";
 import { type FormikTouched, useFormik } from "formik";
+import { EyeIcon, EyeOffIcon } from "lucide-react";
 import { useState } from "react";
 import {
 	type FieldError,
@@ -26,6 +27,7 @@ import {
 } from "#/components/Dialog/Dialog";
 import { FileUpload } from "#/components/FileUpload/FileUpload";
 import { FormField } from "#/components/FormField/FormField";
+import { Input } from "#/components/Input/Input";
 import { Label } from "#/components/Label/Label";
 import { Separator } from "#/components/Separator/Separator";
 import { Spinner } from "#/components/Spinner/Spinner";
@@ -67,7 +69,7 @@ const emptyValues: SecretFormValues = {
 };
 
 const infoText = "Secret values cannot be retrieved once saved.";
-export const SAVED_SECRET_VALUE_DISPLAY = "••••••••••••••••••••";
+const SAVED_SECRET_VALUE_DISPLAY = "••••••••••••••••••••";
 
 export const SecretDialog: React.FC<SecretDialogProps> = ({
 	open,
@@ -91,6 +93,8 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 			}
 		: emptyValues;
 	const [clearValueRequested, setClearValueRequested] = useState(false);
+	const [hasHiddenSavedValue, setHasHiddenSavedValue] = useState(false);
+	const [showSecretValue, setShowSecretValue] = useState(false);
 	const [importFile, setImportFile] = useState<File | undefined>(undefined);
 	const [isImporting, setIsImporting] = useState(false);
 	const [importError, setImportError] = useState<unknown>(undefined);
@@ -114,6 +118,8 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 					await onCreateSecret(buildCreateUserSecretRequest(values));
 				}
 				setClearValueRequested(false);
+				setHasHiddenSavedValue(false);
+				setShowSecretValue(false);
 				helpers.resetForm();
 				onClose();
 			} catch (error) {
@@ -130,6 +136,8 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 
 	const closeDialog = () => {
 		setClearValueRequested(false);
+		setHasHiddenSavedValue(false);
+		setShowSecretValue(false);
 		setImportFile(undefined);
 		setImportError(undefined);
 		setIsImporting(false);
@@ -190,7 +198,7 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 	const confirmDisabled =
 		isBusy || !form.isValid || (secret ? !hasUpdate : !form.dirty);
 	const getFieldHelpers = getFormHelpers(form);
-	const formError = form.status as string | undefined;
+	const formError = typeof form.status === "string" ? form.status : undefined;
 
 	return (
 		<Dialog
@@ -256,19 +264,27 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 								/>
 							)}
 							<SecretValueField
-								key={`${secret.name}-${open}`}
+								key={secret.name}
 								field={getFieldHelpers("value", {
 									helperText: "Leave blank to keep the existing value.",
 								})}
 								placeholder="Leave blank to keep existing value"
 								showSavedValue={open}
+								hasHiddenSavedValue={hasHiddenSavedValue}
+								onHasHiddenSavedValueChange={setHasHiddenSavedValue}
+								showSecretValue={showSecretValue}
+								onToggleShowSecretValue={() =>
+									setShowSecretValue((visible) => !visible)
+								}
 								clearValueRequested={clearValueRequested}
 								onClearValue={() => {
 									setClearValueRequested(true);
+									setShowSecretValue(false);
 									void form.setFieldValue("value", "", false);
 								}}
 								onUndoClearValue={() => {
 									setClearValueRequested(false);
+									setHasHiddenSavedValue(false);
 									void form.setFieldValue("value", "", false);
 								}}
 							/>
@@ -307,6 +323,10 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 								filePathEnabled={filePathEnabled}
 								showRequiredLabels
 								showValue
+								showSecretValue={showSecretValue}
+								onToggleShowSecretValue={() =>
+									setShowSecretValue((visible) => !visible)
+								}
 							/>
 							<SecretDescriptionField field={getFieldHelpers("description")} />
 						</>
@@ -333,6 +353,8 @@ type SecretFieldsProps = {
 	disableName?: boolean;
 	showRequiredLabels?: boolean;
 	showValue: boolean;
+	showSecretValue?: boolean;
+	onToggleShowSecretValue?: () => void;
 };
 
 const SecretFields: React.FC<SecretFieldsProps> = ({
@@ -341,6 +363,8 @@ const SecretFields: React.FC<SecretFieldsProps> = ({
 	disableName,
 	showRequiredLabels,
 	showValue,
+	showSecretValue,
+	onToggleShowSecretValue,
 }) => {
 	const envNameRequired = Boolean(showRequiredLabels && !filePathEnabled);
 	const envNameHelperText = envNameRequired
@@ -401,6 +425,8 @@ const SecretFields: React.FC<SecretFieldsProps> = ({
 					field={getFieldHelpers("value")}
 					placeholder="Enter secret value"
 					required={showRequiredLabels}
+					showSecretValue={showSecretValue}
+					onToggleShowSecretValue={onToggleShowSecretValue}
 				/>
 			)}
 		</>
@@ -476,6 +502,10 @@ type SecretValueFieldProps = {
 	placeholder: string;
 	required?: boolean;
 	showSavedValue?: boolean;
+	hasHiddenSavedValue?: boolean;
+	onHasHiddenSavedValueChange?: (hidden: boolean) => void;
+	showSecretValue?: boolean;
+	onToggleShowSecretValue?: () => void;
 	clearValueRequested?: boolean;
 	onClearValue?: () => void;
 	onUndoClearValue?: () => void;
@@ -486,11 +516,14 @@ const SecretValueField: React.FC<SecretValueFieldProps> = ({
 	placeholder,
 	required,
 	showSavedValue = false,
+	hasHiddenSavedValue = false,
+	onHasHiddenSavedValueChange,
+	showSecretValue = false,
+	onToggleShowSecretValue,
 	clearValueRequested = false,
 	onClearValue,
 	onUndoClearValue,
 }) => {
-	const [hasHiddenSavedValue, setHasHiddenSavedValue] = useState(false);
 	const isShowingSavedValue =
 		showSavedValue && !clearValueRequested && !hasHiddenSavedValue;
 
@@ -499,11 +532,6 @@ const SecretValueField: React.FC<SecretValueFieldProps> = ({
 		: isShowingSavedValue
 			? SAVED_SECRET_VALUE_DISPLAY
 			: field.value;
-	const maskTypedValue =
-		!clearValueRequested &&
-		!isShowingSavedValue &&
-		typeof field.value === "string" &&
-		field.value !== "";
 	const displayField = clearValueRequested
 		? {
 				...field,
@@ -521,13 +549,13 @@ const SecretValueField: React.FC<SecretValueFieldProps> = ({
 				{required ? <RequiredFieldLabel>Value</RequiredFieldLabel> : "Value"}
 			</Label>
 			<div className="flex flex-col gap-2 sm:flex-row sm:items-start">
-				<Textarea
+				<Input
 					id={field.id}
 					name={field.name}
+					type={showSecretValue && !isShowingSavedValue ? "text" : "password"}
 					value={value}
 					placeholder={placeholder}
 					autoComplete="off"
-					rows={4}
 					aria-required={required}
 					aria-invalid={displayField.error}
 					aria-describedby={
@@ -541,27 +569,43 @@ const SecretValueField: React.FC<SecretValueFieldProps> = ({
 					className={cn(
 						"placeholder:text-content-disabled sm:flex-1 font-mono",
 						displayField.error && "border-border-destructive",
-						maskTypedValue && "[-webkit-text-security:disc]",
 					)}
 					onFocus={(event) => {
 						if (isShowingSavedValue) {
 							event.currentTarget.value = "";
-							setHasHiddenSavedValue(true);
+							onHasHiddenSavedValueChange?.(true);
 						}
 					}}
 					onChange={(event) => {
 						if (isShowingSavedValue) {
-							setHasHiddenSavedValue(true);
+							onHasHiddenSavedValueChange?.(true);
 						}
 						field.onChange(event);
 					}}
 					onBlur={(event) => {
 						field.onBlur(event);
 						if (showSavedValue && event.currentTarget.value === "") {
-							setHasHiddenSavedValue(false);
+							onHasHiddenSavedValueChange?.(false);
 						}
 					}}
 				/>
+				{onToggleShowSecretValue &&
+					!isShowingSavedValue &&
+					!clearValueRequested && (
+						<Button
+							type="button"
+							variant="outline"
+							size="icon"
+							className="h-10 w-10 shrink-0"
+							aria-label={
+								showSecretValue ? "Hide secret value" : "Show secret value"
+							}
+							aria-pressed={showSecretValue}
+							onClick={onToggleShowSecretValue}
+						>
+							{showSecretValue ? <EyeOffIcon /> : <EyeIcon />}
+						</Button>
+					)}
 				{onClearValue && onUndoClearValue && (
 					<Button
 						type="button"
@@ -653,8 +697,8 @@ const ImportSecretsError: React.FC<ImportSecretsErrorProps> = ({ error }) => {
 			</AlertTitle>
 			<AlertDescription>
 				<ul className="m-0 flex list-disc flex-col gap-1 pl-5">
-					{validations.map((validation) => (
-						<li key={validation.field}>
+					{validations.map((validation, index) => (
+						<li key={`${validation.field}-${index}`}>
 							<span className="font-semibold">{validation.field}</span>
 							<span className="block">{validation.detail}</span>
 						</li>

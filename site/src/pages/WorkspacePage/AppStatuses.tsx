@@ -10,6 +10,7 @@ import type {
 import { ChevronDownIcon } from "#/components/AnimatedIcons/ChevronDown";
 import { Button } from "#/components/Button/Button";
 import { ExternalImage } from "#/components/ExternalImage/ExternalImage";
+import { SafeExternalLink } from "#/components/SafeExternalLink/SafeExternalLink";
 import { ScrollArea } from "#/components/ScrollArea/ScrollArea";
 import {
 	Tooltip,
@@ -18,6 +19,7 @@ import {
 } from "#/components/Tooltip/Tooltip";
 import { AppStatusStateIcon } from "#/modules/apps/AppStatusStateIcon";
 import { useAppLink } from "#/modules/apps/useAppLink";
+import { parseSafeHttpUrl } from "#/utils/safeExternalUrl";
 import { timeFrom } from "#/utils/time";
 import { truncateURI } from "#/utils/uri";
 
@@ -28,10 +30,8 @@ type AppStatusesProps = {
 	referenceDate?: Date;
 };
 
-// Extend the API status type to include the app icon and the app itself
 type StatusWithAppInfo = APIWorkspaceAppStatus & {
-	appIcon?: string; // Kept for potential future use, but we'll primarily use app.icon
-	app?: WorkspaceApp; // Store the full app object
+	app?: WorkspaceApp;
 };
 
 export const AppStatuses: React.FC<AppStatusesProps> = ({
@@ -40,13 +40,26 @@ export const AppStatuses: React.FC<AppStatusesProps> = ({
 	referenceDate,
 }) => {
 	const [displayStatuses, setDisplayStatuses] = useState(false);
-	// Statuses are returned from the API sorted by created_at DESC, id DESC.
-	const allStatuses: StatusWithAppInfo[] = agent.apps.flatMap((app) =>
-		app.statuses.map((status) => ({
-			...status,
-			app,
-		})),
-	);
+	const allStatuses: StatusWithAppInfo[] = agent.apps
+		.flatMap((app) =>
+			app.statuses.map((status) => ({
+				...status,
+				app,
+			})),
+		)
+		.sort((a, b) => {
+			const aTime = Date.parse(a.created_at);
+			const bTime = Date.parse(b.created_at);
+			const aValid = Number.isFinite(aTime);
+			const bValid = Number.isFinite(bTime);
+			if (aValid && bValid && aTime !== bTime) {
+				return bTime - aTime;
+			}
+			if (aValid !== bValid) {
+				return bValid ? 1 : -1;
+			}
+			return b.id.localeCompare(a.id);
+		});
 
 	if (allStatuses.length === 0) {
 		return null;
@@ -55,6 +68,8 @@ export const AppStatuses: React.FC<AppStatusesProps> = ({
 	const comparisonDate = referenceDate ?? new Date();
 	const latestStatus = allStatuses[0];
 	const otherStatuses = allStatuses.slice(1);
+	const safeStatusUri = parseSafeHttpUrl(latestStatus.uri);
+	const toggleLabel = displayStatuses ? "Hide statuses" : "Show statuses";
 
 	return (
 		<div className="flex flex-col border border-solid border-border rounded-lg">
@@ -98,13 +113,20 @@ export const AppStatuses: React.FC<AppStatusesProps> = ({
 									This file is located in your workspace
 								</TooltipContent>
 							</Tooltip>
-						) : (
+						) : safeStatusUri ? (
 							<Button asChild variant="outline" size="sm">
-								<a href={latestStatus.uri} target="_blank" rel="noreferrer">
+								<SafeExternalLink href={safeStatusUri}>
 									<ExternalLinkIcon />
 									{truncateURI(latestStatus.uri)}
-								</a>
+								</SafeExternalLink>
 							</Button>
+						) : (
+							<SafeExternalLink
+								href={latestStatus.uri}
+								className="text-xs text-content-secondary"
+							>
+								{truncateURI(latestStatus.uri)}
+							</SafeExternalLink>
 						))}
 
 					<Tooltip>
@@ -113,6 +135,8 @@ export const AppStatuses: React.FC<AppStatusesProps> = ({
 								disabled={otherStatuses.length === 0}
 								size="icon"
 								variant="subtle"
+								aria-label={toggleLabel}
+								aria-expanded={displayStatuses}
 								onClick={() => {
 									setDisplayStatuses((display) => !display);
 								}}
@@ -120,9 +144,7 @@ export const AppStatuses: React.FC<AppStatusesProps> = ({
 								<ChevronDownIcon />
 							</Button>
 						</TooltipTrigger>
-						<TooltipContent>
-							{displayStatuses ? "Hide statuses" : "Show statuses"}
-						</TooltipContent>
+						<TooltipContent>{toggleLabel}</TooltipContent>
 					</Tooltip>
 				</div>
 			</div>
@@ -178,7 +200,7 @@ const AppLink: React.FC<AppLinkProps> = ({ app, agent, workspace }) => {
 				href={link.href}
 				onClick={link.onClick}
 				target="_blank"
-				rel="noreferrer"
+				rel="noopener noreferrer"
 			>
 				{app.icon ? <ExternalImage src={app.icon} /> : <LayoutGridIcon />}
 				{link.label}
