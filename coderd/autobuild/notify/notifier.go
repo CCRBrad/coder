@@ -56,7 +56,7 @@ func New(cond Condition, interval time.Duration, countdown []time.Duration, opts
 	// Ensure countdown is sorted in descending order and contains no duplicates.
 	ct := unique(countdown)
 	sort.Slice(ct, func(i, j int) bool {
-		return ct[i] < ct[j]
+		return ct[i] > ct[j]
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -84,6 +84,9 @@ func (n *Notifier) poll(interval time.Duration) {
 
 	// poll once immediately
 	_ = n.pollOnce()
+	if n.ctx.Err() != nil {
+		return
+	}
 	tkr := n.clock.TickerFunc(n.ctx, interval, n.pollOnce, "notifier", "poll")
 	_ = tkr.Wait()
 }
@@ -98,13 +101,13 @@ func (n *Notifier) Close() {
 func (n *Notifier) pollOnce() (_ error) {
 	tick := n.clock.Now()
 	n.lock.Lock()
-	defer n.lock.Unlock()
-
 	deadline, callback := n.condition(tick)
 	if deadline.IsZero() {
+		n.lock.Unlock()
 		return
 	}
 
+	var cb func()
 	timeRemaining := deadline.Sub(tick)
 	for _, tock := range n.countdown {
 		if n.notifiedAt[tock] {
@@ -113,9 +116,22 @@ func (n *Notifier) pollOnce() (_ error) {
 		if timeRemaining > tock {
 			continue
 		}
-		callback()
 		n.notifiedAt[tock] = true
-		return
+		cb = callback
+		break
+	}
+	n.lock.Unlock()
+
+	if cb != nil {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			cb()
+		}()
+		select {
+		case <-done:
+		case <-n.ctx.Done():
+		}
 	}
 	return
 }

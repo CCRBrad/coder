@@ -137,7 +137,14 @@ func (api *API) generateFakeAuditLog(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip := net.ParseIP(r.RemoteAddr)
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	if ip4 := ip.To4(); ip4 != nil {
+		ip = ip4
+	}
 	ipNet := pqtype.Inet{}
 	if ip != nil {
 		ipNet = pqtype.Inet{
@@ -195,16 +202,181 @@ func (api *API) generateFakeAuditLog(rw http.ResponseWriter, r *http.Request) {
 }
 
 func (api *API) convertAuditLogs(ctx context.Context, dblogs []database.GetAuditLogsOffsetRow) []codersdk.AuditLog {
+	preload := api.preloadAuditLogResources(ctx, dblogs)
 	alogs := make([]codersdk.AuditLog, 0, len(dblogs))
 
 	for _, dblog := range dblogs {
-		alogs = append(alogs, api.convertAuditLog(ctx, dblog))
+		alogs = append(alogs, api.convertAuditLog(ctx, dblog, preload))
 	}
 
 	return alogs
 }
 
-func (api *API) convertAuditLog(ctx context.Context, dblog database.GetAuditLogsOffsetRow) codersdk.AuditLog {
+type auditLogPreload struct {
+	activeTemplates  map[uuid.UUID]database.Template
+	templatesErr     error
+	users            map[uuid.UUID]database.User
+	usersErr         error
+	activeWorkspaces map[uuid.UUID]database.GetWorkspacesRow
+	workspacesErr    error
+	builds           map[uuid.UUID]database.WorkspaceBuild
+	buildNotFound    map[uuid.UUID]bool
+	buildErr         map[uuid.UUID]error
+	groups           map[uuid.UUID]database.GetGroupsRow
+	groupsErr        error
+	orgs             map[uuid.UUID]database.Organization
+	orgsErr          error
+}
+
+func appendUniqueUUID(dst []uuid.UUID, seen map[uuid.UUID]struct{}, id uuid.UUID) []uuid.UUID {
+	if id == uuid.Nil {
+		return dst
+	}
+	if _, ok := seen[id]; ok {
+		return dst
+	}
+	seen[id] = struct{}{}
+	return append(dst, id)
+}
+
+func (api *API) preloadAuditLogResources(ctx context.Context, dblogs []database.GetAuditLogsOffsetRow) *auditLogPreload {
+	p := &auditLogPreload{
+		activeTemplates:  make(map[uuid.UUID]database.Template),
+		users:            make(map[uuid.UUID]database.User),
+		activeWorkspaces: make(map[uuid.UUID]database.GetWorkspacesRow),
+		builds:           make(map[uuid.UUID]database.WorkspaceBuild),
+		buildNotFound:    make(map[uuid.UUID]bool),
+		buildErr:         make(map[uuid.UUID]error),
+		groups:           make(map[uuid.UUID]database.GetGroupsRow),
+		orgs:             make(map[uuid.UUID]database.Organization),
+	}
+	if len(dblogs) == 0 {
+		return p
+	}
+
+	var (
+		templateIDs     []uuid.UUID
+		seenTemplateIDs = make(map[uuid.UUID]struct{})
+		userIDs         []uuid.UUID
+		seenUserIDs     = make(map[uuid.UUID]struct{})
+		workspaceIDs    []uuid.UUID
+		seenWSIDs       = make(map[uuid.UUID]struct{})
+		buildIDs        []uuid.UUID
+		seenBuildIDs    = make(map[uuid.UUID]struct{})
+		groupIDs        []uuid.UUID
+		seenGroupIDs    = make(map[uuid.UUID]struct{})
+		orgIDs          []uuid.UUID
+		seenOrgIDs      = make(map[uuid.UUID]struct{})
+	)
+
+	for _, dblog := range dblogs {
+		id := dblog.AuditLog.ResourceID
+		switch dblog.AuditLog.ResourceType {
+		case database.ResourceTypeTemplate:
+			templateIDs = appendUniqueUUID(templateIDs, seenTemplateIDs, id)
+		case database.ResourceTypeUser:
+			userIDs = appendUniqueUUID(userIDs, seenUserIDs, id)
+		case database.ResourceTypeWorkspace:
+			workspaceIDs = appendUniqueUUID(workspaceIDs, seenWSIDs, id)
+		case database.ResourceTypeWorkspaceBuild:
+			buildIDs = appendUniqueUUID(buildIDs, seenBuildIDs, id)
+		case database.ResourceTypeGroupAIBudget:
+			groupIDs = appendUniqueUUID(groupIDs, seenGroupIDs, id)
+		case database.ResourceTypeMCPServerConfig:
+			orgIDs = appendUniqueUUID(orgIDs, seenOrgIDs, dblog.AuditLog.OrganizationID)
+		}
+	}
+
+	for _, buildID := range buildIDs {
+		build, err := api.Database.GetWorkspaceBuildByID(ctx, buildID)
+		if err != nil {
+			if xerrors.Is(err, sql.ErrNoRows) {
+				p.buildNotFound[buildID] = true
+			} else {
+				p.buildErr[buildID] = err
+				api.Logger.Error(ctx, "unable to fetch workspace build", slog.Error(err))
+			}
+			continue
+		}
+		p.builds[buildID] = build
+		workspaceIDs = appendUniqueUUID(workspaceIDs, seenWSIDs, build.WorkspaceID)
+	}
+
+	if len(templateIDs) > 0 {
+		templates, err := api.Database.GetTemplatesWithFilter(ctx, database.GetTemplatesWithFilterParams{
+			Deleted: false,
+			IDs:     templateIDs,
+		})
+		if err != nil {
+			p.templatesErr = err
+			api.Logger.Error(ctx, "unable to fetch templates", slog.Error(err))
+		} else {
+			for _, tpl := range templates {
+				p.activeTemplates[tpl.ID] = tpl
+			}
+		}
+	}
+
+	if len(workspaceIDs) > 0 {
+		workspaces, err := api.Database.GetWorkspaces(ctx, database.GetWorkspacesParams{
+			Deleted:      false,
+			WorkspaceIds: workspaceIDs,
+		})
+		if err != nil {
+			p.workspacesErr = err
+			api.Logger.Error(ctx, "unable to fetch workspaces", slog.Error(err))
+		} else {
+			for _, ws := range workspaces {
+				p.activeWorkspaces[ws.ID] = ws
+			}
+		}
+	}
+
+	if len(userIDs) > 0 {
+		users, err := api.Database.GetUsersByIDs(ctx, userIDs)
+		if err != nil {
+			p.usersErr = err
+			api.Logger.Error(ctx, "unable to fetch users", slog.Error(err))
+		} else {
+			for _, u := range users {
+				p.users[u.ID] = u
+			}
+		}
+	}
+
+	if len(groupIDs) > 0 {
+		groups, err := api.Database.GetGroups(ctx, database.GetGroupsParams{
+			GroupIds: groupIDs,
+		})
+		if err != nil {
+			p.groupsErr = err
+			api.Logger.Error(ctx, "unable to fetch groups", slog.Error(err))
+		} else {
+			for _, g := range groups {
+				p.groups[g.Group.ID] = g
+			}
+		}
+	}
+
+	if len(orgIDs) > 0 {
+		orgs, err := api.Database.GetOrganizations(ctx, database.GetOrganizationsParams{
+			Deleted: false,
+			IDs:     orgIDs,
+		})
+		if err != nil {
+			p.orgsErr = err
+			api.Logger.Error(ctx, "unable to fetch organizations", slog.Error(err))
+		} else {
+			for _, org := range orgs {
+				p.orgs[org.ID] = org
+			}
+		}
+	}
+
+	return p
+}
+
+func (api *API) convertAuditLog(ctx context.Context, dblog database.GetAuditLogsOffsetRow, preload *auditLogPreload) codersdk.AuditLog {
 	ip, _ := netip.AddrFromSlice(dblog.AuditLog.Ip.IPNet.IP)
 
 	diff := codersdk.AuditDiff{}
@@ -247,17 +419,19 @@ func (api *API) convertAuditLog(ctx context.Context, dblog database.GetAuditLogs
 		}
 
 		dblog.AuditLog.AdditionalFields, err = json.Marshal(resourceInfo)
-		api.Logger.Error(ctx, "marshal additional fields", slog.Error(err))
+		if err != nil {
+			api.Logger.Error(ctx, "marshal additional fields", slog.Error(err))
+		}
 	}
 
 	var (
-		isDeleted    = api.auditLogIsResourceDeleted(ctx, dblog)
+		isDeleted    = api.auditLogIsResourceDeletedWithPreload(ctx, dblog, preload)
 		resourceLink string
 	)
 	if isDeleted {
 		resourceLink = ""
 	} else {
-		resourceLink = api.auditLogResourceLink(ctx, dblog, additionalFields)
+		resourceLink = api.auditLogResourceLink(ctx, dblog, additionalFields, preload)
 	}
 
 	alog := codersdk.AuditLog{
@@ -404,53 +578,61 @@ func chatAuditLogDescription(alog database.GetAuditLogsOffsetRow) (string, bool)
 }
 
 func (api *API) auditLogIsResourceDeleted(ctx context.Context, alog database.GetAuditLogsOffsetRow) bool {
+	preload := api.preloadAuditLogResources(ctx, []database.GetAuditLogsOffsetRow{alog})
+	return api.auditLogIsResourceDeletedWithPreload(ctx, alog, preload)
+}
+
+func (api *API) auditLogIsResourceDeletedWithPreload(ctx context.Context, alog database.GetAuditLogsOffsetRow, preload *auditLogPreload) bool {
 	switch alog.AuditLog.ResourceType {
 	case database.ResourceTypeTask:
 		// Task audit history is retained, but the Tasks feature and its
 		// tables were removed, so the resource is always gone.
 		return true
 	case database.ResourceTypeTemplate:
-		template, err := api.Database.GetTemplateByID(ctx, alog.AuditLog.ResourceID)
-		if err != nil {
-			if xerrors.Is(err, sql.ErrNoRows) {
-				return true
-			}
-			api.Logger.Error(ctx, "unable to fetch template", slog.Error(err))
+		if preload.templatesErr != nil {
+			return false
+		}
+		template, ok := preload.activeTemplates[alog.AuditLog.ResourceID]
+		if !ok {
+			return true
 		}
 		return template.Deleted
 	case database.ResourceTypeUser:
-		user, err := api.Database.GetUserByID(ctx, alog.AuditLog.ResourceID)
-		if err != nil {
-			if xerrors.Is(err, sql.ErrNoRows) {
-				return true
-			}
-			api.Logger.Error(ctx, "unable to fetch user", slog.Error(err))
+		if preload.usersErr != nil {
+			return false
+		}
+		user, ok := preload.users[alog.AuditLog.ResourceID]
+		if !ok {
+			return true
 		}
 		return user.Deleted
 	case database.ResourceTypeWorkspace:
-		workspace, err := api.Database.GetWorkspaceByID(ctx, alog.AuditLog.ResourceID)
-		if err != nil {
-			if xerrors.Is(err, sql.ErrNoRows) {
-				return true
-			}
-			api.Logger.Error(ctx, "unable to fetch workspace", slog.Error(err))
+		if preload.workspacesErr != nil {
+			return false
+		}
+		workspace, ok := preload.activeWorkspaces[alog.AuditLog.ResourceID]
+		if !ok {
+			return true
 		}
 		return workspace.Deleted
 	case database.ResourceTypeWorkspaceBuild:
-		workspaceBuild, err := api.Database.GetWorkspaceBuildByID(ctx, alog.AuditLog.ResourceID)
-		if err != nil {
-			if xerrors.Is(err, sql.ErrNoRows) {
-				return true
-			}
-			api.Logger.Error(ctx, "unable to fetch workspace build", slog.Error(err))
+		if preload.buildNotFound[alog.AuditLog.ResourceID] {
+			return true
+		}
+		if preload.buildErr[alog.AuditLog.ResourceID] != nil {
+			return false
+		}
+		workspaceBuild, ok := preload.builds[alog.AuditLog.ResourceID]
+		if !ok {
+			return true
+		}
+		if preload.workspacesErr != nil {
+			return false
 		}
 		// We use workspace as a proxy for workspace build here
-		workspace, err := api.Database.GetWorkspaceByID(ctx, workspaceBuild.WorkspaceID)
-		if err != nil {
-			if xerrors.Is(err, sql.ErrNoRows) {
-				return true
-			}
-			api.Logger.Error(ctx, "unable to fetch workspace", slog.Error(err))
+		workspace, ok := preload.activeWorkspaces[workspaceBuild.WorkspaceID]
+		if !ok {
+			return true
 		}
 		return workspace.Deleted
 	case database.ResourceTypeWorkspaceAgent:
@@ -528,66 +710,58 @@ func (api *API) auditLogIsResourceDeleted(ctx context.Context, alog database.Get
 	}
 }
 
-func (api *API) auditLogResourceLink(ctx context.Context, alog database.GetAuditLogsOffsetRow, additionalFields audit.AdditionalFields) string {
+func (api *API) auditLogResourceLink(ctx context.Context, alog database.GetAuditLogsOffsetRow, additionalFields audit.AdditionalFields, preload *auditLogPreload) string {
 	switch alog.AuditLog.ResourceType {
 	case database.ResourceTypeTemplate:
 		return fmt.Sprintf("/templates/%s",
-			alog.AuditLog.ResourceTarget)
+			url.PathEscape(alog.AuditLog.ResourceTarget))
 
 	case database.ResourceTypeUser:
 		return fmt.Sprintf("/users?filter=%s",
-			alog.AuditLog.ResourceTarget)
+			url.QueryEscape(alog.AuditLog.ResourceTarget))
 
 	case database.ResourceTypeWorkspace:
-		workspace, getWorkspaceErr := api.Database.GetWorkspaceByID(ctx, alog.AuditLog.ResourceID)
-		if getWorkspaceErr != nil {
-			return ""
-		}
-		workspaceOwner, getWorkspaceOwnerErr := api.Database.GetUserByID(ctx, workspace.OwnerID)
-		if getWorkspaceOwnerErr != nil {
+		workspace, ok := preload.activeWorkspaces[alog.AuditLog.ResourceID]
+		if !ok {
 			return ""
 		}
 		return fmt.Sprintf("/@%s/%s",
-			workspaceOwner.Username, alog.AuditLog.ResourceTarget)
+			url.PathEscape(workspace.OwnerUsername), url.PathEscape(alog.AuditLog.ResourceTarget))
 
 	case database.ResourceTypeWorkspaceBuild:
 		if len(additionalFields.WorkspaceName) == 0 || len(additionalFields.BuildNumber) == 0 {
 			return ""
 		}
-		workspaceBuild, getWorkspaceBuildErr := api.Database.GetWorkspaceBuildByID(ctx, alog.AuditLog.ResourceID)
-		if getWorkspaceBuildErr != nil {
+		workspaceBuild, ok := preload.builds[alog.AuditLog.ResourceID]
+		if !ok {
 			return ""
 		}
-		workspace, getWorkspaceErr := api.Database.GetWorkspaceByID(ctx, workspaceBuild.WorkspaceID)
-		if getWorkspaceErr != nil {
-			return ""
-		}
-		workspaceOwner, getWorkspaceOwnerErr := api.Database.GetUserByID(ctx, workspace.OwnerID)
-		if getWorkspaceOwnerErr != nil {
+		workspace, ok := preload.activeWorkspaces[workspaceBuild.WorkspaceID]
+		if !ok {
 			return ""
 		}
 		return fmt.Sprintf("/@%s/%s/builds/%s",
-			workspaceOwner.Username, additionalFields.WorkspaceName, additionalFields.BuildNumber)
+			url.PathEscape(workspace.OwnerUsername), url.PathEscape(additionalFields.WorkspaceName), url.PathEscape(additionalFields.BuildNumber))
 
 	case database.ResourceTypeWorkspaceAgent:
 		if additionalFields.WorkspaceOwner != "" && additionalFields.WorkspaceName != "" {
-			return fmt.Sprintf("/@%s/%s", additionalFields.WorkspaceOwner, additionalFields.WorkspaceName)
+			return fmt.Sprintf("/@%s/%s", url.PathEscape(additionalFields.WorkspaceOwner), url.PathEscape(additionalFields.WorkspaceName))
 		}
 		workspace, getWorkspaceErr := api.Database.GetWorkspaceByAgentID(ctx, alog.AuditLog.ResourceID)
 		if getWorkspaceErr != nil {
 			return ""
 		}
-		return fmt.Sprintf("/@%s/%s", workspace.OwnerName, workspace.Name)
+		return fmt.Sprintf("/@%s/%s", url.PathEscape(workspace.OwnerName), url.PathEscape(workspace.Name))
 
 	case database.ResourceTypeWorkspaceApp:
 		if additionalFields.WorkspaceOwner != "" && additionalFields.WorkspaceName != "" {
-			return fmt.Sprintf("/@%s/%s", additionalFields.WorkspaceOwner, additionalFields.WorkspaceName)
+			return fmt.Sprintf("/@%s/%s", url.PathEscape(additionalFields.WorkspaceOwner), url.PathEscape(additionalFields.WorkspaceName))
 		}
 		workspace, getWorkspaceErr := api.Database.GetWorkspaceByWorkspaceAppID(ctx, alog.AuditLog.ResourceID)
 		if getWorkspaceErr != nil {
 			return ""
 		}
-		return fmt.Sprintf("/@%s/%s", workspace.OwnerName, workspace.Name)
+		return fmt.Sprintf("/@%s/%s", url.PathEscape(workspace.OwnerName), url.PathEscape(workspace.Name))
 
 	case database.ResourceTypeOauth2ProviderApp:
 		return fmt.Sprintf("/deployment/oauth2-provider/apps/%s", alog.AuditLog.ResourceID)
@@ -622,8 +796,8 @@ func (api *API) auditLogResourceLink(ctx context.Context, alog database.GetAudit
 				return ""
 			}
 		}
-		organization, err := api.Database.GetOrganizationByID(ctx, alog.AuditLog.OrganizationID)
-		if err != nil {
+		organization, ok := preload.orgs[alog.AuditLog.OrganizationID]
+		if !ok {
 			return ""
 		}
 		return fmt.Sprintf("/ai/settings/mcp-servers/%s?org=%s", alog.AuditLog.ResourceID, url.QueryEscape(organization.Name))
@@ -634,15 +808,11 @@ func (api *API) auditLogResourceLink(ctx context.Context, alog database.GetAudit
 	case database.ResourceTypeGroupAIBudget:
 		// The resource_id is the group's UUID; link to the group's
 		// settings page.
-		group, err := api.Database.GetGroupByID(ctx, alog.AuditLog.ResourceID)
-		if err != nil {
+		group, ok := preload.groups[alog.AuditLog.ResourceID]
+		if !ok {
 			return ""
 		}
-		org, err := api.Database.GetOrganizationByID(ctx, group.OrganizationID)
-		if err != nil {
-			return ""
-		}
-		return fmt.Sprintf("/organizations/%s/groups/%s", org.Name, group.Name)
+		return fmt.Sprintf("/organizations/%s/groups/%s", url.PathEscape(group.OrganizationName), url.PathEscape(group.Group.Name))
 	case database.ResourceTypeUserAIBudgetOverride:
 		// TODO: point at the user's AI budget override management page
 		// once it ships. Until then, the audit row links nowhere.
