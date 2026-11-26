@@ -34,8 +34,9 @@ var pkcs7Mutex sync.Mutex
 //
 // Source: https://learn.microsoft.com/en-us/azure/security/fundamentals/azure-ca-details
 var allowedCertHosts = map[string]bool{
-	"www.microsoft.com":    true,
-	"cacerts.digicert.com": true,
+	"www.microsoft.com":       true,
+	"caissuers.microsoft.com": true,
+	"cacerts.digicert.com":    true,
 }
 
 // maxCertResponseBytes is the maximum size of a certificate
@@ -325,6 +326,9 @@ func ParseCertificates() ([]*x509.Certificate, error) {
 	var certs []*x509.Certificate
 	for _, certPEM := range Certificates {
 		block, rest := pem.Decode([]byte(certPEM))
+		if block == nil {
+			return nil, xerrors.New("invalid certificate: failed to decode PEM block")
+		}
 		if len(rest) != 0 {
 			return nil, xerrors.Errorf("invalid certificate. %d bytes remain", len(rest))
 		}

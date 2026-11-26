@@ -2,6 +2,7 @@ package coderd
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/coder/coder/v2/coderd/apikey"
 	"github.com/coder/coder/v2/coderd/audit"
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/dbtime"
 	"github.com/coder/coder/v2/coderd/httpapi"
 	"github.com/coder/coder/v2/coderd/httpmw"
@@ -267,9 +269,12 @@ func (api *API) postAPIKey(rw http.ResponseWriter, r *http.Request) {
 // @Success 200 {object} codersdk.APIKey
 // @Router /api/v2/users/{user}/keys/{keyid} [get]
 func (api *API) apiKeyByID(rw http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+	var (
+		ctx   = r.Context()
+		user  = httpmw.UserParam(r)
+		keyID = chi.URLParam(r, "keyid")
+	)
 
-	keyID := chi.URLParam(r, "keyid")
 	key, err := api.Database.GetAPIKeyByID(ctx, keyID)
 	if httpapi.Is404Error(err) {
 		httpapi.ResourceNotFound(rw)
@@ -280,6 +285,10 @@ func (api *API) apiKeyByID(rw http.ResponseWriter, r *http.Request) {
 			Message: "Internal error fetching API key.",
 			Detail:  err.Error(),
 		})
+		return
+	}
+	if key.UserID != user.ID {
+		httpapi.ResourceNotFound(rw)
 		return
 	}
 
@@ -381,7 +390,20 @@ func (api *API) tokens(rw http.ResponseWriter, r *http.Request) {
 		userIDs = append(userIDs, key.UserID)
 	}
 
-	users, _ := api.Database.GetUsersByIDs(ctx, userIDs)
+	var users []database.User
+	if len(userIDs) > 0 {
+		users, err = api.Database.GetUsersByIDs(ctx, userIDs)
+		if err != nil && !dbauthz.IsNotAuthorizedError(err) {
+			httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
+				Message: "Internal error fetching key owners.",
+				Detail:  err.Error(),
+			})
+			return
+		}
+		if dbauthz.IsNotAuthorizedError(err) {
+			users = nil
+		}
+	}
 	usersByID := map[uuid.UUID]database.User{}
 	for _, user := range users {
 		usersByID[user.ID] = user
@@ -416,6 +438,7 @@ func (api *API) tokens(rw http.ResponseWriter, r *http.Request) {
 func (api *API) deleteAPIKey(rw http.ResponseWriter, r *http.Request) {
 	var (
 		ctx               = r.Context()
+		user              = httpmw.UserParam(r)
 		keyID             = chi.URLParam(r, "keyid")
 		auditor           = api.Auditor.Load()
 		aReq, commitAudit = audit.InitRequest[database.APIKey](rw, &audit.RequestParams{
@@ -424,13 +447,26 @@ func (api *API) deleteAPIKey(rw http.ResponseWriter, r *http.Request) {
 			Request: r,
 			Action:  database.AuditActionDelete,
 		})
-		key, err = api.Database.GetAPIKeyByID(ctx, keyID)
 	)
+	defer commitAudit()
+
+	key, err := api.Database.GetAPIKeyByID(ctx, keyID)
+	if httpapi.Is404Error(err) {
+		httpapi.ResourceNotFound(rw)
+		return
+	}
 	if err != nil {
-		api.Logger.Warn(ctx, "get API Key for audit log")
+		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
+			Message: "Internal error fetching API key.",
+			Detail:  err.Error(),
+		})
+		return
+	}
+	if key.UserID != user.ID {
+		httpapi.ResourceNotFound(rw)
+		return
 	}
 	aReq.Old = key
-	defer commitAudit()
 
 	err = api.Database.DeleteAPIKeyByID(ctx, keyID)
 	if httpapi.Is404Error(err) {
@@ -461,6 +497,7 @@ func (api *API) deleteAPIKey(rw http.ResponseWriter, r *http.Request) {
 func (api *API) expireAPIKey(rw http.ResponseWriter, r *http.Request) {
 	var (
 		ctx               = r.Context()
+		user              = httpmw.UserParam(r)
 		keyID             = chi.URLParam(r, "keyid")
 		auditor           = api.Auditor.Load()
 		aReq, commitAudit = audit.InitRequest[database.APIKey](rw, &audit.RequestParams{
@@ -477,14 +514,18 @@ func (api *API) expireAPIKey(rw http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return xerrors.Errorf("fetch API key: %w", err)
 		}
-		if !key.ExpiresAt.After(api.Clock.Now()) {
+		if key.UserID != user.ID {
+			return sql.ErrNoRows
+		}
+		now := dbtime.Time(api.Clock.Now())
+		if !key.ExpiresAt.After(now) {
 			return nil // Already expired
 		}
 		aReq.Old = key
 		if err := db.UpdateAPIKeyByID(ctx, database.UpdateAPIKeyByIDParams{
 			ID:        key.ID,
 			LastUsed:  key.LastUsed,
-			ExpiresAt: dbtime.Now(),
+			ExpiresAt: now,
 			IPAddress: key.IPAddress,
 		}); err != nil {
 			return xerrors.Errorf("expire API key: %w", err)
