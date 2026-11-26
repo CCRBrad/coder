@@ -411,7 +411,7 @@ tasks:
     exemplar: false
     follows: [T-0002]
     verify: ["go test -race -count=1 ./coderd/awsidentity/... ./coderd/azureidentity/... ./coderd/oauthpki/... ./coderd/authlink/... ./coderd/apikey/...", "go test -count=1 -run \"TestAPIKey\" ./coderd"]
-    status: todo
+    status: done
   - id: T-0016
     title: "Authenticate /entitlements, isolate wsproxy deregistration and org template users, and fix DERP/gateway races"
     spec: 05-plan/tasks/T-0016.md
@@ -432,7 +432,7 @@ tasks:
     exemplar: false
     follows: [T-0002]
     verify: ["go test -race -count=1 -run \"TestEntitlements|TestDERPMapper\" ./enterprise/coderd", "go test -race -count=1 -run \"TestWorkspaceProxy|TestTemplateAvailablePermissions\" ./enterprise/coderd"]
-    status: todo
+    status: done
   - id: T-0017
     title: "Make autobuild InTx serialization retries pure and batch-preload audit log resources"
     spec: 05-plan/tasks/T-0017.md
@@ -453,7 +453,7 @@ tasks:
     exemplar: false
     follows: []
     verify: ["go test -race -count=1 ./coderd/autobuild/...", "go test -race -count=1 -run \"TestAudit\" ./coderd"]
-    status: todo
+    status: done
   - id: T-0018
     title: "Ship corrective migration 000639, fix SQLC predicates and db.go tx.Ping, and isolate dbpurge batches"
     spec: 05-plan/tasks/T-0018.md
@@ -474,7 +474,7 @@ tasks:
     exemplar: true
     follows: []
     verify: ["go test -count=1 ./coderd/database/migrations/... ./coderd/database/dbpurge/...", "go test -race -count=1 -run \"TestQueries|TestUpdateSystemUser|TestGroupAuditable|TestTxPing\" ./coderd/database", "go test -count=1 ./enterprise/audit/..."]
-    status: todo
+    status: done
   - id: T-0019
     title: "Fix chatd subagent summary authCtx, drainInflight deadlock, stream races, and message-conversion panics"
     spec: 05-plan/tasks/T-0019.md

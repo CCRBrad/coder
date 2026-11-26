@@ -14,7 +14,7 @@ Pack version: 1 | Generated: 2026-11-22T13:45:00-05:00 | Source: https://github.
 - OUTPUT_DIR: `docs/factory/` on branch `factory/plan-20261119` in worktree `/Users/bradstrawbridge/.agents/workspaces/coder-factory-plan-20261119`
 
 ## Current Step
-- Step: `SP-04` (`PH-1`) PARTIAL CLOSEOUT on `factory/exec-ph0` (`13 / 30` tasks `done`: `T-0001`..`T-0010`, `T-0012`..`T-0014`; `T-0011` marked `blocked` at `86bfccb59f` in `coder-sp04-t0011` after `PARTIAL_VERIFIED` across all `AC-1`..`AC-3` fixes, awaiting operator decision `Q-007` on `#16160` `InsertProvisionerJob`/`InsertProvisionerJobLogs`/`mcp.go` unowned callers).
+- Step: `SP-05` (`PH-1`) CLOSED & MERGED on `factory/exec-ph0` (`18 / 31` tasks `done`: `T-0001`..`T-0018`; `T-0019`..`T-0031` `todo`); running `PH-1` Exit Gate prior to `000639` migration human checkpoint and `PH-2` (`SP-06`).
 
 ## Completed Items
 - [x] A0 Bootstrap, A1 Census (`13,258` files, `80` modules), A2 Intent Layer (`27` docs + deleted `.github/CODEOWNERS`, `80` claims), A3 Deep Read (`13,258 / 13,258` files `VERIFIED`, `1,864,032` FULL lines), A4 Cross-Cutting, A5 Git History, A6 Sandbox Reality Check, A7 Test Assessment, A8 Synthesis.
@@ -26,16 +26,17 @@ Pack version: 1 | Generated: 2026-11-22T13:45:00-05:00 | Source: https://github.
 - [x] `SP-01` (`PH-0`) Execution & Integration (`factory/exec-ph0`): Owner defaults `Q-001`..`Q-006` (`ASM-001`..`ASM-006`) signed off (`2026-11-23`); `T-0001`, `T-0002` (`A2` exemplar), `T-0003`, and `T-0004` (`A2` exemplar) verified read-only (`VERIFIER_APPROVED`), merged cleanly, passed integrated `-race` exit gate, and `05-plan/inbox.md` triaged (`7` rows).
 - [x] `SP-02` (`PH-0`) Execution & Integration (`factory/exec-ph0`): `T-0005`, `T-0006`, `T-0008` (`A2` Frontend `FE1` exemplar + 8-role `frontend-deep-review` clean), and `T-0009` (`A1` gate, `126` schema tables verified, `ADR-0006`/`ADR-0007` `Accepted`) verified read-only (`VERIFIER_APPROVED`), merged cleanly, passed integrated `-race`/Vitest/lint exit gate, and `05-plan/inbox.md` triaged (`11` rows total).
 - [x] `SP-03` (`PH-0` final sprint) & `PH-0` Phase Exit Gate (`factory/exec-ph0`): `T-0007` (nil-slice panics, cachecompress fallback, in-transaction HTTP double writes, insights/workspaces/wsbuildorchestrator fixes) and `T-0010` (`dbauthz` `NoActorErrorTest` + 7 pass-through characterization tests, `dbpurge` full-retention RBAC, `querier_test.go` zero `time.Sleep`) verified read-only (`VERIFIER_APPROVED`), merged (`7bb9c0297a`, `f78f9b6238`), passed full `PH-0` Go `-race`, Frontend Vitest/lint, architecture, slim build, and independent `PH-0` Phase-Gate Auditor (`PHASE_GATE_PASS`).
-- [ ] `SP-04` (`PH-1` sprint 1): `T-0012` (`gitsync`/`db2sdk`), `T-0013` (`agentapi`), and `T-0014` (`chatd` hooks/plan/redaction) verified `VERIFIER_APPROVED` (`12c2f145`), merged (`factory/exec-ph0`), and passed integrated `-race`, slim build, and architecture checks; `T-0011` (`86bfccb59f` in `coder-sp04-t0011`) `PARTIAL_VERIFIED` across `AC-1`..`AC-3` and set `status: blocked` pending operator ruling (`Q-007`) on unowned `#16160` callers (`InsertProvisionerJob`, `InsertProvisionerJobLogs`, `coderd/mcp.go`).
+- [x] `SP-04` (`PH-1` sprint 1): Closed (`Q-007` resolved via Option A, scheduling `T-0031` in `SP-07` at `35c8ac1098`). `T-0011` (`dbauthz` ActorFromContext + per-org Rego voting), `T-0012` (`gitsync`/`db2sdk`), `T-0013` (`agentapi`), and `T-0014` (`chatd` hooks/plan/redaction) verified `VERIFIER_APPROVED`, merged onto `factory/exec-ph0`, and passed integrated `-race`, slim build, and architecture checks.
+- [x] `SP-05` (`PH-1` sprint 2): `T-0018` (`49b6e80a71`, migration `000639` + SQLC predicates + `tx.Ping` + `dbpurge`), `T-0016` (`bfa63012f1`, `/entitlements` auth + `wsproxy` region/primary checks + org templates + `aibridgeproxy` atomic + `aimodelprices` audit), `T-0015` (`7bd6741035`, cloud identity + API key + OIDC PKI), and `T-0017` (`7a94544305`, `autobuild` pure `InTx` retries + `Notifier` descending/unlock + `audit.go` batch preloading) independently `VERIFIER_APPROVED` and merged in hot-file order onto `factory/exec-ph0` (`75df3c336d`). `05-plan/inbox.md` triaged (`1` `NEW` `P3` row -> `DEFERRED`). `18 / 31` tasks `done`.
 
 ## Ledger Totals (Verified)
 - Total files: `13,258` (`100.0%` `VERIFIED`: `9,074` `FULL` / `1,864,032` lines + `93` `STRUCTURED` + `4,091` `CATALOG`, `0` `PENDING`)
 
 ## In-Flight Items
-- `T-0011` (`SP-04` Lane A) held at `86bfccb59f` in `/Users/bradstrawbridge/.agents/workspaces/coder-sp04-t0011` (`status: blocked` awaiting `Q-007`).
+- None in `PH-1` (`T-0019`..`T-0031` remain `todo` for `PH-2` / `SP-06`..`SP-07`).
 
 ## Next Concrete Action
-- Resolve `Q-007` for `T-0011` (either merge `86bfccb59f` now and split unowned `#16160` callers into a promoted `T-0031` task, or widen `T-0011` `Owns` to align callers before merging), then launch `SP-05` (`T-0015`, `T-0016`, `T-0017`, `T-0018`).
+- Complete integrated `PH-1` Exit Gate checks and Independent Phase-Gate Auditor (`PHASE_GATE_PASS`), obtain human checkpoint sign-off on migration `000639` (`coderd/database/migrations/000639_security_hardening_guards.up.sql`), then launch `PH-2` (`SP-06` and `SP-07` including `T-0031`).
 
 ## Blockers
-- `Q-007` / `T-0011`: `InsertProvisionerJob` (`wsbuilder.go:L452`, `templateversions.go:L602`, `subjectAutostart`, `subjectPrebuildsOrchestrator`, `coder:workspaces.delete` tokens), `InsertProvisionerJobLogs` (`jobreaper/detector_test.go:L685`), and single-action `GetAuthorizedMCPServerConfigs` (`coderd/mcp.go:L181-L187`) require changes outside `T-0011` `Owns`.
+- None blocking `PH-1` closeout (`T-0031` scheduled in `SP-07` for deferred `#16160` callers; `000639` awaits operator migration checkpoint before `PH-2`).
