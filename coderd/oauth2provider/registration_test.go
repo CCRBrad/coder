@@ -101,10 +101,8 @@ func TestCreateDynamicClientRegistration_DCREnabled(t *testing.T) {
 				return
 			}
 
-			var errResp map[string]string
-			require.NoError(t, json.Unmarshal(rw.Body.Bytes(), &errResp))
-			require.Equal(t, "invalid_request", errResp["error"])
-			require.Contains(t, errResp["error_description"], "disabled")
+			errResp := requireRegistrationOAuth2Error(t, rw, http.StatusForbidden, "invalid_request")
+			require.Contains(t, errResp.ErrorDescription, "disabled")
 		})
 	}
 }
@@ -344,6 +342,11 @@ func TestCreateDynamicClientRegistration_Transaction(t *testing.T) {
 
 			handler.ServeHTTP(rw, r)
 			require.Equal(t, tt.wantStatus, rw.Code)
+			if tt.secretInsertErr != nil {
+				errResp := requireRegistrationOAuth2Error(t, rw, http.StatusInternalServerError, codersdk.OAuth2ErrorCodeServerError)
+				require.NotContains(t, rw.Body.String(), tt.secretInsertErr.Error())
+				require.NotEmpty(t, errResp.ErrorDescription)
+			}
 		})
 	}
 }
@@ -947,4 +950,146 @@ func TestClientConfiguration_ReportedAuthMethod(t *testing.T) {
 			require.Equal(t, tt.clientType, stored.ClientType)
 		})
 	}
+}
+
+func requireRegistrationOAuth2Error(t *testing.T, rw *httptest.ResponseRecorder, wantStatus int, wantCode codersdk.OAuth2ErrorCode) codersdk.OAuth2Error {
+	t.Helper()
+
+	require.Equal(t, wantStatus, rw.Code, "body: %s", rw.Body.String())
+	require.True(t, strings.HasPrefix(rw.Header().Get("Content-Type"), "application/json"),
+		"unexpected Content-Type: %q", rw.Header().Get("Content-Type"))
+	require.Equal(t, "no-store", rw.Header().Get("Cache-Control"))
+	require.Equal(t, "no-cache", rw.Header().Get("Pragma"))
+
+	var errResp codersdk.OAuth2Error
+	require.NoError(t, json.Unmarshal(rw.Body.Bytes(), &errResp), "body: %s", rw.Body.String())
+	require.Equal(t, wantCode, errResp.Error)
+	return errResp
+}
+
+func TestRegistrationErrorResponses(t *testing.T) {
+	t.Parallel()
+
+	accessURL, err := url.Parse("https://oauth2-registration-errors-test.example.com")
+	require.NoError(t, err)
+
+	t.Run("CreateInvalidClientMetadata", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+
+		db, _ := dbtestutil.NewDB(t)
+		require.NoError(t, db.UpsertOAuth2DCREnabled(ctx, true))
+
+		logger := slogtest.Make(t, nil)
+		auditor := audit.NewNop()
+		handler := tracing.StatusWriterMiddleware(oauth2provider.CreateDynamicClientRegistration(db, accessURL, &auditor, logger))
+
+		body, err := json.Marshal(codersdk.OAuth2ClientRegistrationRequest{
+			RedirectURIs: []string{"not-a-valid-uri"},
+		})
+		require.NoError(t, err)
+
+		r := httptest.NewRequest(http.MethodPost, "/oauth2/register", bytes.NewReader(body)).WithContext(ctx)
+		r.Header.Set("Content-Type", "application/json")
+		rw := httptest.NewRecorder()
+
+		handler.ServeHTTP(rw, r)
+		errResp := requireRegistrationOAuth2Error(t, rw, http.StatusBadRequest, "invalid_client_metadata")
+		require.NotEmpty(t, errResp.ErrorDescription)
+	})
+
+	t.Run("CreateDCRCheckDBFailureRedactsError", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+
+		ctrl := gomock.NewController(t)
+		mDB := dbmock.NewMockStore(ctrl)
+		rawDBErr := xerrors.New("pq: password authentication failed for user coder")
+		mDB.EXPECT().GetOAuth2DCREnabled(gomock.Any()).Return(false, rawDBErr).Times(1)
+
+		logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true})
+		auditor := audit.NewNop()
+		handler := tracing.StatusWriterMiddleware(oauth2provider.CreateDynamicClientRegistration(mDB, accessURL, &auditor, logger))
+
+		body, err := json.Marshal(codersdk.OAuth2ClientRegistrationRequest{
+			RedirectURIs: []string{"https://example.com/callback"},
+		})
+		require.NoError(t, err)
+
+		r := httptest.NewRequest(http.MethodPost, "/oauth2/register", bytes.NewReader(body)).WithContext(ctx)
+		r.Header.Set("Content-Type", "application/json")
+		rw := httptest.NewRecorder()
+
+		handler.ServeHTTP(rw, r)
+		errResp := requireRegistrationOAuth2Error(t, rw, http.StatusInternalServerError, codersdk.OAuth2ErrorCodeServerError)
+		require.NotContains(t, rw.Body.String(), "password authentication failed")
+		require.NotEmpty(t, errResp.ErrorDescription)
+	})
+
+	t.Run("ManagementMiddlewareInvalidTokenAndClientID", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+
+		db, _ := dbtestutil.NewDB(t)
+		mw := oauth2provider.RequireRegistrationAccessToken(db)
+		handler := mw(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+			rw.WriteHeader(http.StatusOK)
+		}))
+
+		// Invalid client ID format -> 400 invalid_client_id.
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("client_id", "not-a-uuid")
+		r := httptest.NewRequest(http.MethodGet, "/oauth2/clients/not-a-uuid", nil).
+			WithContext(context.WithValue(ctx, chi.RouteCtxKey, rctx))
+		rw := httptest.NewRecorder()
+		handler.ServeHTTP(rw, r)
+		requireRegistrationOAuth2Error(t, rw, http.StatusBadRequest, "invalid_client_id")
+
+		// Missing Authorization header -> 401 invalid_token.
+		id := uuid.New()
+		rctx = chi.NewRouteContext()
+		rctx.URLParams.Add("client_id", id.String())
+		r = httptest.NewRequest(http.MethodGet, "/oauth2/clients/"+id.String(), nil).
+			WithContext(context.WithValue(ctx, chi.RouteCtxKey, rctx))
+		rw = httptest.NewRecorder()
+		handler.ServeHTTP(rw, r)
+		requireRegistrationOAuth2Error(t, rw, http.StatusUnauthorized, "invalid_token")
+
+		// Non-DCR client -> 403 invalid_token.
+		nonDCR := dbgen.OAuth2ProviderApp(t, db, database.OAuth2ProviderApp{
+			CallbackURL:           "https://example.com/callback",
+			RedirectUris:          []string{"https://example.com/callback"},
+			DynamicallyRegistered: sql.NullBool{Bool: false, Valid: true},
+		})
+		rctx = chi.NewRouteContext()
+		rctx.URLParams.Add("client_id", nonDCR.ID.String())
+		r = httptest.NewRequest(http.MethodGet, "/oauth2/clients/"+nonDCR.ID.String(), nil).
+			WithContext(context.WithValue(ctx, chi.RouteCtxKey, rctx))
+		r.Header.Set("Authorization", "Bearer some-token")
+		rw = httptest.NewRecorder()
+		handler.ServeHTTP(rw, r)
+		requireRegistrationOAuth2Error(t, rw, http.StatusForbidden, "invalid_token")
+	})
+
+	t.Run("ManagementDBFailureRedactsError", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+
+		ctrl := gomock.NewController(t)
+		mDB := dbmock.NewMockStore(ctrl)
+		rawDBErr := xerrors.New("pq: deadlock detected on relation oauth2_provider_apps")
+		mDB.EXPECT().GetOAuth2ProviderAppByClientID(gomock.Any(), gomock.Any()).Return(database.OAuth2ProviderApp{}, rawDBErr).Times(1)
+
+		id := uuid.New()
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("client_id", id.String())
+		r := httptest.NewRequest(http.MethodGet, "/oauth2/clients/"+id.String(), nil).
+			WithContext(context.WithValue(ctx, chi.RouteCtxKey, rctx))
+		rw := httptest.NewRecorder()
+
+		oauth2provider.GetClientConfiguration(mDB).ServeHTTP(rw, r)
+		errResp := requireRegistrationOAuth2Error(t, rw, http.StatusInternalServerError, codersdk.OAuth2ErrorCodeServerError)
+		require.NotContains(t, rw.Body.String(), "deadlock detected")
+		require.NotEmpty(t, errResp.ErrorDescription)
+	})
 }
