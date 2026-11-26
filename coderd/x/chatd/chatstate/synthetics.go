@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/sqlc-dev/pqtype"
@@ -39,9 +38,16 @@ func synthesizePendingToolCancellations(
 	if err != nil {
 		return nil, err
 	}
-	var out []Message
+	if len(calls) == 0 {
+		return nil, nil
+	}
+	reasonJSON, err := json.Marshal(reason)
+	if err != nil {
+		return nil, xerrors.Errorf("marshal synthetic tool cancellation reason: %w", err)
+	}
+	out := make([]Message, 0, len(calls))
 	for _, call := range calls {
-		result := codersdk.ChatMessageToolResult(call.ToolCallID, call.ToolName, json.RawMessage(fmt.Sprintf("%q", reason)), true, false)
+		result := codersdk.ChatMessageToolResult(call.ToolCallID, call.ToolName, json.RawMessage(reasonJSON), true, false)
 		raw, err := chatprompt.MarshalParts([]codersdk.ChatMessagePart{result})
 		if err != nil {
 			return nil, xerrors.Errorf("marshal synthetic tool result: %w", err)

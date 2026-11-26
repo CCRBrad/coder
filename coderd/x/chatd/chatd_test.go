@@ -13059,7 +13059,6 @@ func TestInterruptChatCancelsToolCallsOnAgent(t *testing.T) {
 // cancels the running execute call the edit deletes on the agent, before the
 // replacement turn calls the model.
 func TestEditMessageCancelsToolCallsOnAgent(t *testing.T) {
-	t.Skip("flaky until PLAT-717: the agent netstack drops a SYN that reuses a source port it holds in TIME_WAIT")
 	t.Parallel()
 
 	client, _, api := coderdtest.NewWithAPI(t, &coderdtest.Options{
@@ -13077,10 +13076,10 @@ func TestEditMessageCancelsToolCallsOnAgent(t *testing.T) {
 		ProvisionApply: echo.ApplyComplete,
 		ProvisionGraph: echo.ProvisionGraphWithAgent(agentToken),
 	})
-	coderdtest.AwaitTemplateVersionJobCompleted(t, client, version.ID)
+	coderdtest.AwaitTemplateVersionJobCompletedWithTimeout(t, client, version.ID, testutil.WaitSuperLong)
 	template := coderdtest.CreateTemplate(t, client, user.OrganizationID, version.ID)
 	workspace := coderdtest.CreateWorkspace(t, client, template.ID)
-	coderdtest.AwaitWorkspaceBuildJobCompleted(t, client, workspace.LatestBuild.ID)
+	coderdtest.AwaitWorkspaceBuildJobCompletedWithTimeout(t, client, workspace.LatestBuild.ID, testutil.WaitSuperLong)
 	_ = agenttest.New(t, client.URL, agentToken)
 	resources := coderdtest.NewWorkspaceAgentWaiter(t, client, workspace.ID).Wait()
 	agentID := resources[0].Agents[0].ID
@@ -13104,6 +13103,7 @@ func TestEditMessageCancelsToolCallsOnAgent(t *testing.T) {
 		prompt            string
 		editedPrompt      string
 		executeChunk      chattest.OpenAIChunk
+		promptServed      chan struct{}
 		editedTurnRequest chan modelRequest
 		// deletedProcess is the agent process of the execute call the edit
 		// deletes. The subtest stores it before the edit.
@@ -13123,6 +13123,7 @@ func TestEditMessageCancelsToolCallsOnAgent(t *testing.T) {
 		})
 		require.NoError(t, err)
 		tc.executeChunk = chattest.OpenAIToolCallChunk("execute", string(executeArgs))
+		tc.promptServed = make(chan struct{}, 1)
 		tc.editedTurnRequest = make(chan modelRequest, 1)
 	}
 
@@ -13145,6 +13146,10 @@ func TestEditMessageCancelsToolCallsOnAgent(t *testing.T) {
 				}
 				return chattest.OpenAIStreamingResponse(chattest.OpenAITextChunks("done")...)
 			case strings.Contains(body, tc.prompt):
+				select {
+				case tc.promptServed <- struct{}{}:
+				default:
+				}
 				return chattest.OpenAIStreamingResponse(tc.executeChunk)
 			}
 		}
@@ -13154,9 +13159,7 @@ func TestEditMessageCancelsToolCallsOnAgent(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			ctx := testutil.Context(t, testutil.WaitSuperLong)
+			ctx := testutil.Context(t, 3*testutil.WaitSuperLong)
 			var dynamicTools []codersdk.DynamicTool
 			for _, name := range tc.dynamicTools {
 				dynamicTools = append(dynamicTools, codersdk.DynamicTool{
@@ -13177,25 +13180,33 @@ func TestEditMessageCancelsToolCallsOnAgent(t *testing.T) {
 			})
 			require.NoError(t, err)
 
+			// Dial while chatd runs the initial turn, then wait for the
+			// assistant tool call before polling ListProcesses so we do
+			// not flood the agent netstack with TIME_WAIT connections.
 			conn := dialAgentForChat(ctx, t, client, agentID, chat.ID)
-			proc := awaitRunningChatProcess(ctx, t, conn)
+			testutil.RequireReceive(ctx, t, tc.promptServed)
 
 			providerToolCallID := tc.executeChunk.Choices[0].ToolCalls[0].ID
-			messages, err := expClient.GetChatMessages(ctx, chat.ID, nil)
-			require.NoError(t, err)
 			var userMessageID, assistantMessageID int64
-			for _, message := range messages.Messages {
-				if message.Role == codersdk.ChatMessageRoleUser && userMessageID == 0 {
-					userMessageID = message.ID
+			testutil.Eventually(ctx, t, func(ctx context.Context) bool {
+				messages, err := expClient.GetChatMessages(ctx, chat.ID, nil)
+				if err != nil {
+					return false
 				}
-				for _, part := range message.Content {
-					if part.Type == codersdk.ChatMessagePartTypeToolCall && part.ToolCallID == providerToolCallID {
-						assistantMessageID = message.ID
+				for _, message := range messages.Messages {
+					if message.Role == codersdk.ChatMessageRoleUser && userMessageID == 0 {
+						userMessageID = message.ID
+					}
+					for _, part := range message.Content {
+						if part.Type == codersdk.ChatMessagePartTypeToolCall && part.ToolCallID == providerToolCallID {
+							assistantMessageID = message.ID
+						}
 					}
 				}
-			}
-			require.NotZero(t, userMessageID)
-			require.NotZero(t, assistantMessageID)
+				return userMessageID != 0 && assistantMessageID != 0
+			}, testutil.IntervalFast, "assistant execute tool call should be persisted")
+
+			proc := awaitRunningChatProcess(ctx, t, conn)
 			require.Equal(t, chattool.ToolCallID(chat.ID, assistantMessageID, providerToolCallID).String(), proc.ID,
 				"the agent should run the execute call under its tool call ID")
 			tc.deletedProcess.Store(&agentProcess{conn: conn, id: proc.ID})
@@ -13249,7 +13260,7 @@ func awaitRunningChatProcess(ctx context.Context, t *testing.T, conn workspacesd
 		}
 		proc = list.Processes[0]
 		return true
-	}, testutil.IntervalFast, "execute should start a process on the agent")
+	}, testutil.IntervalMedium, "execute should start a process on the agent")
 	return proc
 }
 

@@ -101,6 +101,9 @@ func stopNudgeKey(messages []database.ChatMessage) int64 {
 }
 
 func (t *stopNudgeTracker) claim(turnKey int64) bool {
+	if t == nil {
+		return false
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.turnKey != turnKey {
@@ -116,6 +119,9 @@ func (t *stopNudgeTracker) claim(turnKey int64) bool {
 }
 
 func (t *stopNudgeTracker) consume(turnKey int64) bool {
+	if t == nil {
+		return false
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.turnKey != turnKey || !t.pending {
@@ -126,6 +132,9 @@ func (t *stopNudgeTracker) consume(turnKey int64) bool {
 }
 
 func (t *stopNudgeTracker) cancel(turnKey int64) {
+	if t == nil {
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.turnKey != turnKey || !t.pending {
@@ -136,6 +145,9 @@ func (t *stopNudgeTracker) cancel(turnKey int64) {
 }
 
 func (t *stopNudgeTracker) reset() {
+	if t == nil {
+		return
+	}
 	t.mu.Lock()
 	t.turnKey = 0
 	t.claimed = false
@@ -150,6 +162,9 @@ type sessionStartTracker struct {
 }
 
 func (t *sessionStartTracker) claim(ctx context.Context) (bool, func(bool), error) {
+	if t == nil {
+		return false, func(bool) {}, nil
+	}
 	for {
 		t.mu.Lock()
 		if t.completed {
