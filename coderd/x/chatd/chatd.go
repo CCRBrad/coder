@@ -159,6 +159,8 @@ type Server struct {
 	inflight       sync.WaitGroup
 	inflightMu     sync.Mutex
 	inflightClosed atomic.Bool
+	inflightCount  int
+	inflightIdle   chan struct{}
 
 	db                 database.Store
 	logger             slog.Logger
@@ -187,6 +189,7 @@ type Server struct {
 	debugSvcReady                  atomic.Bool
 	debugSvcInit                   sync.Once
 	configCache                    *chatConfigCache
+	cacheUnsubscribeMu             sync.Mutex
 	configCacheUnsubscribe         func()
 	providerCacheUnsubscribe       func()
 
@@ -195,6 +198,7 @@ type Server struct {
 	metrics              *chatloop.Metrics
 	stages               *chatloop.StageTracer
 	chatWorker           *chatWorker
+	messagePartBufferMu  sync.Mutex
 	messagePartBuffer    *messagepartbuffer.Buffer
 	streamSyncPoller     *streamSyncPoller
 	recordingSem         chan struct{}
@@ -218,7 +222,10 @@ type Server struct {
 // The block is meant for the parent agent (it advertises the advisor tool)
 // and would waste context tokens if forwarded to the advisor's nested run.
 func stripAdvisorGuidanceBlock(msgs []fantasy.Message) []fantasy.Message {
-	filtered := msgs[:0]
+	if len(msgs) == 0 {
+		return slices.Clone(msgs)
+	}
+	filtered := make([]fantasy.Message, 0, len(msgs))
 	for _, msg := range msgs {
 		if msg.Role == fantasy.MessageRoleSystem && isAdvisorGuidanceMessage(msg) {
 			continue
@@ -2219,7 +2226,7 @@ func (p *Server) finalizeSuccessfulTurnStatusLabelAndPush(
 	logger slog.Logger,
 ) {
 	p.finalizeSuccessfulTurnStatusLabelWithAfterFunc(ctx, chat, status, runResult, logger, func(finalizeCtx context.Context, statusLabel string) {
-		p.dispatchSuccessfulTurnPush(finalizeCtx, chat, statusLabel, logger)
+		p.dispatchSuccessfulTurnPush(finalizeCtx, chat, status, statusLabel, logger)
 	})
 }
 
@@ -2291,17 +2298,18 @@ func (p *Server) generateFinalTurnStatusLabel(
 func (p *Server) dispatchSuccessfulTurnPush(
 	ctx context.Context,
 	chat database.Chat,
+	status database.ChatStatus,
 	statusLabel string,
 	logger slog.Logger,
 ) {
 	if !p.webpushConfigured() {
 		return
 	}
-	pushBody := fallbackTurnStatusLabel(database.ChatStatusWaiting)
+	pushBody := fallbackTurnStatusLabel(status)
 	if statusLabel != "" {
 		pushBody = statusLabel
 	}
-	p.dispatchPush(ctx, chat, pushBody, database.ChatStatusWaiting, logger)
+	p.dispatchPush(ctx, chat, pushBody, status, logger)
 }
 
 func (p *Server) setLastTurnSummaryAsync(
@@ -2645,7 +2653,7 @@ func (p *Server) storeSubagentReportSummary(
 	if summary == "" {
 		return
 	}
-	p.updateChatSummary(ctx, logger, chat, chat.HistoryVersion, summary)
+	p.updateChatSummary(authCtx, logger, chat, chat.HistoryVersion, summary)
 }
 
 func (p *Server) webpushConfigured() bool {
@@ -2676,14 +2684,21 @@ func (p *Server) dispatchPush(
 
 // Close stops the processor and waits for it to finish.
 func (p *Server) Close() error {
+	p.inflightMu.Lock()
 	p.inflightClosed.Store(true)
-	if unsub := p.configCacheUnsubscribe; unsub != nil {
-		p.configCacheUnsubscribe = nil
-		unsub()
+	p.inflightMu.Unlock()
+
+	p.cacheUnsubscribeMu.Lock()
+	configUnsub := p.configCacheUnsubscribe
+	p.configCacheUnsubscribe = nil
+	providerUnsub := p.providerCacheUnsubscribe
+	p.providerCacheUnsubscribe = nil
+	p.cacheUnsubscribeMu.Unlock()
+	if configUnsub != nil {
+		configUnsub()
 	}
-	if unsub := p.providerCacheUnsubscribe; unsub != nil {
-		p.providerCacheUnsubscribe = nil
-		unsub()
+	if providerUnsub != nil {
+		providerUnsub()
 	}
 	if p.chatWorker != nil {
 		if err := p.chatWorker.Close(); err != nil {
@@ -2693,10 +2708,15 @@ func (p *Server) Close() error {
 	if p.streamSyncPoller != nil {
 		p.streamSyncPoller.Close()
 	}
-	if p.messagePartBuffer != nil {
-		p.messagePartBuffer.Close()
+	p.messagePartBufferMu.Lock()
+	mpb := p.messagePartBuffer
+	p.messagePartBufferMu.Unlock()
+	if mpb != nil {
+		mpb.Close()
 	}
-	p.cancel()
+	if p.cancel != nil {
+		p.cancel()
+	}
 	p.wg.Wait()
 	p.drainInflight()
 	return nil
@@ -2758,28 +2778,54 @@ func (p *Server) goInflight(f func()) error {
 		return errInflightClosed
 	}
 
-	// Acquire inflightMu around the inflight.Go so Close() cannot
-	// call drainInflight concurrently when the counter is at zero.
-	// See drainInflight for the WaitGroup contract this preserves.
+	// Acquire inflightMu around the WaitGroup.Add(1) and count increment so
+	// Close() establishing inflightClosed=true under inflightMu forms a
+	// happens-before barrier before Wait().
 	p.inflightMu.Lock()
-	defer p.inflightMu.Unlock()
 	if p.inflightClosed.Load() {
+		p.inflightMu.Unlock()
 		return errInflightClosed
 	}
-	p.inflight.Go(f)
+	if p.inflightCount == 0 {
+		p.inflightIdle = make(chan struct{})
+	}
+	p.inflightCount++
+	p.inflight.Add(1)
+	p.inflightMu.Unlock()
+
+	go func() {
+		defer func() {
+			p.inflight.Done()
+			p.inflightMu.Lock()
+			p.inflightCount--
+			if p.inflightCount == 0 && p.inflightIdle != nil {
+				close(p.inflightIdle)
+				p.inflightIdle = nil
+			}
+			p.inflightMu.Unlock()
+		}()
+		f()
+	}()
 	return nil
 }
 
-// drainInflight waits for already-admitted in-flight operations to complete.
-// It acquires inflightMu so Wait cannot race with a positive Add from
-// goInflight when the WaitGroup counter is zero.
-//
-// https://pkg.go.dev/sync#WaitGroup.Add
-// > Note that calls with a positive delta that occur when the counter is zero must happen before a Wait.
+// drainInflight waits for already-admitted in-flight operations to complete
+// without holding inflightMu across the wait, so nested goInflight calls do
+// not deadlock.
 func (p *Server) drainInflight() {
-	p.inflightMu.Lock()
-	p.inflight.Wait()
-	p.inflightMu.Unlock()
+	for {
+		p.inflightMu.Lock()
+		idle := p.inflightIdle
+		closed := p.inflightClosed.Load()
+		p.inflightMu.Unlock()
+		if idle == nil {
+			if closed {
+				p.inflight.Wait()
+			}
+			return
+		}
+		<-idle
+	}
 }
 
 // refreshExpiredMCPTokens checks each MCP OAuth2 token and refreshes
