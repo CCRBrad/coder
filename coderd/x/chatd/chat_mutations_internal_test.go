@@ -106,7 +106,6 @@ func TestUpdateChat(t *testing.T) {
 func TestSubmitToolResults_ModelConfigValidation(t *testing.T) {
 	t.Parallel()
 
-	ctx := testutil.Context(t, testutil.WaitLong)
 	fixture := newWorkerTestFixture(t)
 	server := newInternalTestServer(t, fixture.db, fixture.pubsub, chatprovider.ProviderAPIKeys{})
 
@@ -142,6 +141,7 @@ func TestSubmitToolResults_ModelConfigValidation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitLong)
 			chat := fixture.createRequiresActionChat(t)
 			msgs, err := fixture.db.GetChatMessagesByChatID(ctx, database.GetChatMessagesByChatIDParams{ChatID: chat.ID})
 			require.NoError(t, err)

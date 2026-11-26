@@ -265,6 +265,10 @@ func newWorkspaceToolTestServer(
 		Return(workspacesdk.ContextConfigResponse{}, xerrors.New("not supported")).AnyTimes()
 	mockConn.EXPECT().LS(gomock.Any(), gomock.Any(), gomock.Any()).
 		Return(workspacesdk.LSResponse{AbsolutePathString: "/home/coder"}, nil).AnyTimes()
+	mockConn.EXPECT().ResolvePath(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, path string) (string, error) {
+			return path, nil
+		}).AnyTimes()
 	mockConn.EXPECT().ReadFile(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 		DoAndReturn(func(_ context.Context, path string, _, _ int64) (io.ReadCloser, string, error) {
 			if strings.HasPrefix(path, "/home/coder/.coder/plans/PLAN-") || path == "/home/coder/PLAN.md" {
@@ -11941,6 +11945,10 @@ func TestPlanModeRootChatApprovedExternalMCPWorkflowCanReachProposePlan(t *testi
 		Return(workspacesdk.ContextConfigResponse{}, xerrors.New("not supported")).AnyTimes()
 	mockConn.EXPECT().LS(gomock.Any(), gomock.Any(), gomock.Any()).
 		Return(workspacesdk.LSResponse{AbsolutePathString: "/home/coder"}, nil).AnyTimes()
+	mockConn.EXPECT().ResolvePath(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, path string) (string, error) {
+			return path, nil
+		}).AnyTimes()
 	mockConn.EXPECT().ReadFile(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 		DoAndReturn(func(_ context.Context, path string, _, _ int64) (io.ReadCloser, string, error) {
 			if strings.HasSuffix(path, ".md") {
