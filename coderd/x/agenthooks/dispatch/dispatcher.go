@@ -58,7 +58,6 @@ const (
 	ResultTimeout         Result = "timeout"
 	ResultConnectionError Result = "connection_error"
 	ResultOverCapacity    Result = "over_capacity"
-	ResultInternalError   Result = "internal_error"
 )
 
 // Event carries the identities delivered with each dispatch attempt.
