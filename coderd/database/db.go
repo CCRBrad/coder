@@ -180,6 +180,9 @@ func (q *sqlQuerier) InTx(function func(Store) error, txOpts *TxOptions) error {
 		if txOpts.SerialMaxAttempts > 0 {
 			maxAttempts = txOpts.SerialMaxAttempts
 		}
+		if maxAttempts < 1 {
+			maxAttempts = 1
+		}
 		var err error
 		attempts := 0
 		for attempts = 0; attempts < maxAttempts; attempts++ {
@@ -233,7 +236,11 @@ func (q *sqlQuerier) runTx(function func(Store) error, txOpts *sql.TxOptions) (e
 		// couldn't roll back for some reason, extend returned error
 		err = xerrors.Errorf("defer (%s): %w", rerr.Error(), err)
 	}()
-	err = function(&sqlQuerier{db: transaction})
+	err = function(&sqlQuerier{
+		sdb:              q.sdb,
+		db:               transaction,
+		serialRetryCount: q.serialRetryCount,
+	})
 	if err != nil {
 		return xerrors.Errorf("execute transaction: %w", err)
 	}

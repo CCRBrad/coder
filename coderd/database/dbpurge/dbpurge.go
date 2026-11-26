@@ -55,8 +55,9 @@ const (
 	// rows per tick. Benchmarks on a dogfood-class machine (EPYC 9454P)
 	// with containerized Postgres were measured to take ~800ms per batch.
 	// This is considered acceptable but may need dialing in later.
-	chatSearchBackfillBatchSize  = 10000
-	chatSearchBackfillMaxBatches = 5
+	chatSearchBackfillBatchSize    = 10000
+	chatSearchBackfillMaxBatches   = 5
+	chatSearchStaleRecheckInterval = 1 * time.Hour
 )
 
 type Option func(*instance)
@@ -181,54 +182,106 @@ func (i *instance) purgeTick(ctx context.Context, db database.Store, start time.
 
 	chatConfigErr := errors.Join(chatRetentionErr, chatDebugRetentionErr)
 
-	// Set inside the transaction closure, applied to the instance only
-	// after the transaction commits.
-	var staleDrained bool
+	var (
+		lockAcquired                       bool
+		abortedByLockContention            bool
+		stepErrs                           error
+		purgedWorkspaceAgentLogs           int64
+		expiredAPIKeys                     int64
+		purgedAIBridgeRecords              int64
+		purgedConnectionLogs               int64
+		purgedAuditLogs                    int64
+		purgedBoundaryLogs                 int64
+		purgedBoundarySessions             int64
+		purgedWorkspaceBuildOrchestrations int64
+		purgedChats                        int64
+		purgedChatFiles                    int64
+		purgedChatDebugRuns                int64
+		backfilledChatSearchRows           int64
+		reindexedChatSearchRows            int64
+	)
 
-	// Start a transaction to grab advisory lock, we don't want to run
-	// multiple purges at the same time (multiple replicas).
-	err := db.InTx(func(tx database.Store) error {
-		// Acquire a lock to ensure that only one instance of the
-		// purge is running at a time.
-		ok, err := tx.TryAcquireLock(ctx, database.LockIDDBPurge)
-		if err != nil {
-			return err
+	// Run each retention domain in its own transaction under the advisory lock
+	// so a transient failure in one domain cannot roll back unrelated purges or
+	// hold long-lived locks across 100k tsvector updates.
+	runStep := func(name string, fn func(tx database.Store) error) bool {
+		if abortedByLockContention {
+			return false
 		}
-		if !ok {
-			i.logger.Debug(ctx, "unable to acquire lock for purging old database entries, skipping")
-			return nil
-		}
-
-		var purgedWorkspaceAgentLogs int64
-		workspaceAgentLogsRetention := i.vals.Retention.WorkspaceAgentLogs.Value()
-		if workspaceAgentLogsRetention > 0 {
-			deleteOldWorkspaceAgentLogsBefore := start.Add(-workspaceAgentLogsRetention)
-			purgedWorkspaceAgentLogs, err = tx.DeleteOldWorkspaceAgentLogs(ctx, deleteOldWorkspaceAgentLogsBefore)
+		var acquired bool
+		err := db.InTx(func(tx database.Store) error {
+			ok, err := tx.TryAcquireLock(ctx, database.LockIDDBPurge)
 			if err != nil {
-				return xerrors.Errorf("failed to delete old workspace agent logs: %w", err)
+				return err
 			}
+			if !ok {
+				i.logger.Debug(ctx, "unable to acquire lock for purging old database entries, skipping", slog.F("step", name))
+				return nil
+			}
+			acquired = true
+			return fn(tx)
+		}, database.DefaultTXOptions().WithID("db_purge"))
+		if err != nil {
+			stepErrs = errors.Join(stepErrs, xerrors.Errorf("%s: %w", name, err))
+			return false
 		}
+		if !acquired {
+			abortedByLockContention = true
+			return false
+		}
+		lockAcquired = true
+		return true
+	}
+
+	runStep("workspace_agent_stats", func(tx database.Store) error {
 		if err := tx.DeleteOldWorkspaceAgentStats(ctx); err != nil {
 			return xerrors.Errorf("failed to delete old workspace agent stats: %w", err)
 		}
+		return nil
+	})
+
+	workspaceAgentLogsRetention := i.vals.Retention.WorkspaceAgentLogs.Value()
+	if workspaceAgentLogsRetention > 0 {
+		deleteOldWorkspaceAgentLogsBefore := start.Add(-workspaceAgentLogsRetention)
+		runStep("workspace_agent_logs", func(tx database.Store) error {
+			n, err := tx.DeleteOldWorkspaceAgentLogs(ctx, deleteOldWorkspaceAgentLogsBefore)
+			if err != nil {
+				return xerrors.Errorf("failed to delete old workspace agent logs: %w", err)
+			}
+			purgedWorkspaceAgentLogs = n
+			return nil
+		})
+	}
+
+	runStep("provisioner_daemons", func(tx database.Store) error {
 		if err := tx.DeleteOldProvisionerDaemons(ctx); err != nil {
 			return xerrors.Errorf("failed to delete old provisioner daemons: %w", err)
 		}
+		return nil
+	})
+
+	runStep("notification_messages", func(tx database.Store) error {
 		if err := tx.DeleteOldNotificationMessages(ctx); err != nil {
 			return xerrors.Errorf("failed to delete old notification messages: %w", err)
 		}
+		return nil
+	})
+
+	runStep("expire_prebuilds_api_keys", func(tx database.Store) error {
 		if err := tx.ExpirePrebuildsAPIKeys(ctx, dbtime.Time(start)); err != nil {
 			return xerrors.Errorf("failed to expire prebuilds user api keys: %w", err)
 		}
+		return nil
+	})
 
-		var expiredAPIKeys int64
-		apiKeysRetention := i.vals.Retention.APIKeys.Value()
-		if apiKeysRetention > 0 {
-			// Delete keys that have been expired for at least the retention period.
-			// A higher retention period allows the backend to return a more helpful
-			// error message when a user tries to use an expired key.
-			deleteExpiredKeysBefore := start.Add(-apiKeysRetention)
-			expiredAPIKeys, err = tx.DeleteExpiredAPIKeys(ctx, database.DeleteExpiredAPIKeysParams{
+	apiKeysRetention := i.vals.Retention.APIKeys.Value()
+	if apiKeysRetention > 0 {
+		// Delete keys that have been expired for at least the retention period.
+		// A higher retention period allows the backend to return a more helpful
+		// error message when a user tries to use an expired key.
+		deleteExpiredKeysBefore := start.Add(-apiKeysRetention)
+		runStep("expired_api_keys", func(tx database.Store) error {
+			n, err := tx.DeleteExpiredAPIKeys(ctx, database.DeleteExpiredAPIKeysParams{
 				Before: dbtime.Time(deleteExpiredKeysBefore),
 				// There could be a lot of expired keys here, so set a limit to prevent
 				// this taking too long. This runs every 10 minutes, so it deletes
@@ -238,148 +291,199 @@ func (i *instance) purgeTick(ctx context.Context, db database.Store, start time.
 			if err != nil {
 				return xerrors.Errorf("failed to delete expired api keys: %w", err)
 			}
-		}
-		deleteOldTelemetryLocksBefore := start.Add(-maxTelemetryHeartbeatAge)
+			expiredAPIKeys = n
+			return nil
+		})
+	}
+
+	deleteOldTelemetryLocksBefore := start.Add(-maxTelemetryHeartbeatAge)
+	runStep("telemetry_locks", func(tx database.Store) error {
 		if err := tx.DeleteOldTelemetryLocks(ctx, deleteOldTelemetryLocksBefore); err != nil {
 			return xerrors.Errorf("failed to delete old telemetry locks: %w", err)
 		}
+		return nil
+	})
 
-		deleteOldAuditLogConnectionEventsBefore := start.Add(-maxAuditLogConnectionEventAge)
+	deleteOldAuditLogConnectionEventsBefore := start.Add(-maxAuditLogConnectionEventAge)
+	runStep("audit_log_connection_events", func(tx database.Store) error {
 		if err := tx.DeleteOldAuditLogConnectionEvents(ctx, database.DeleteOldAuditLogConnectionEventsParams{
 			BeforeTime: deleteOldAuditLogConnectionEventsBefore,
 			LimitCount: auditLogConnectionEventBatchSize,
 		}); err != nil {
 			return xerrors.Errorf("failed to delete old audit log connection events: %w", err)
 		}
+		return nil
+	})
 
-		var purgedAIBridgeRecords int64
-		aibridgeRetention := i.vals.AI.BridgeConfig.Retention.Value()
-		if aibridgeRetention > 0 {
-			deleteAIBridgeRecordsBefore := start.Add(-aibridgeRetention)
-			// nolint:gocritic // Needs to run as aibridge context.
-			purgedAIBridgeRecords, err = tx.DeleteOldAIBridgeRecords(dbauthz.AsAIBridged(ctx), deleteAIBridgeRecordsBefore)
+	aibridgeRetention := i.vals.AI.BridgeConfig.Retention.Value()
+	if aibridgeRetention > 0 {
+		deleteAIBridgeRecordsBefore := start.Add(-aibridgeRetention)
+		runStep("aibridge_records", func(tx database.Store) error {
+			n, err := tx.DeleteOldAIBridgeRecords(ctx, deleteAIBridgeRecordsBefore)
 			if err != nil {
 				return xerrors.Errorf("failed to delete old aibridge records: %w", err)
 			}
-		}
+			purgedAIBridgeRecords = n
+			return nil
+		})
+	}
 
-		var purgedConnectionLogs int64
-		connectionLogsRetention := i.vals.Retention.ConnectionLogs.Value()
-		if connectionLogsRetention > 0 {
-			deleteConnectionLogsBefore := start.Add(-connectionLogsRetention)
-			purgedConnectionLogs, err = tx.DeleteOldConnectionLogs(ctx, database.DeleteOldConnectionLogsParams{
+	connectionLogsRetention := i.vals.Retention.ConnectionLogs.Value()
+	if connectionLogsRetention > 0 {
+		deleteConnectionLogsBefore := start.Add(-connectionLogsRetention)
+		runStep("connection_logs", func(tx database.Store) error {
+			n, err := tx.DeleteOldConnectionLogs(ctx, database.DeleteOldConnectionLogsParams{
 				BeforeTime: deleteConnectionLogsBefore,
 				LimitCount: connectionLogsBatchSize,
 			})
 			if err != nil {
 				return xerrors.Errorf("failed to delete old connection logs: %w", err)
 			}
-		}
+			purgedConnectionLogs = n
+			return nil
+		})
+	}
 
-		var purgedAuditLogs int64
-		auditLogsRetention := i.vals.Retention.AuditLogs.Value()
-		if auditLogsRetention > 0 {
-			deleteAuditLogsBefore := start.Add(-auditLogsRetention)
-			purgedAuditLogs, err = tx.DeleteOldAuditLogs(ctx, database.DeleteOldAuditLogsParams{
+	auditLogsRetention := i.vals.Retention.AuditLogs.Value()
+	if auditLogsRetention > 0 {
+		deleteAuditLogsBefore := start.Add(-auditLogsRetention)
+		runStep("audit_logs", func(tx database.Store) error {
+			n, err := tx.DeleteOldAuditLogs(ctx, database.DeleteOldAuditLogsParams{
 				BeforeTime: deleteAuditLogsBefore,
 				LimitCount: auditLogsBatchSize,
 			})
 			if err != nil {
 				return xerrors.Errorf("failed to delete old audit logs: %w", err)
 			}
-		}
+			purgedAuditLogs = n
+			return nil
+		})
+	}
 
-		var purgedBoundaryLogs, purgedBoundarySessions int64
-		boundaryLogsRetention := i.vals.Retention.BoundaryLogs.Value()
-		if boundaryLogsRetention > 0 {
-			deleteBoundaryLogsBefore := start.Add(-boundaryLogsRetention)
-			purgedBoundaryLogs, err = tx.DeleteOldBoundaryLogs(ctx, database.DeleteOldBoundaryLogsParams{
+	boundaryLogsRetention := i.vals.Retention.BoundaryLogs.Value()
+	if boundaryLogsRetention > 0 {
+		deleteBoundaryLogsBefore := start.Add(-boundaryLogsRetention)
+		runStep("boundary_logs", func(tx database.Store) error {
+			n, err := tx.DeleteOldBoundaryLogs(ctx, database.DeleteOldBoundaryLogsParams{
 				BeforeTime: deleteBoundaryLogsBefore,
 				LimitCount: boundaryLogsBatchSize,
 			})
 			if err != nil {
 				return xerrors.Errorf("failed to delete old boundary logs: %w", err)
 			}
-			purgedBoundarySessions, err = tx.DeleteOldBoundarySessions(ctx, database.DeleteOldBoundarySessionsParams{
+			purgedBoundaryLogs = n
+			return nil
+		})
+		runStep("boundary_sessions", func(tx database.Store) error {
+			n, err := tx.DeleteOldBoundarySessions(ctx, database.DeleteOldBoundarySessionsParams{
 				BeforeTime: deleteBoundaryLogsBefore,
 				LimitCount: boundarySessionsBatchSize,
 			})
 			if err != nil {
 				return xerrors.Errorf("failed to delete old boundary sessions: %w", err)
 			}
-		}
+			purgedBoundarySessions = n
+			return nil
+		})
+	}
 
-		deleteOldWorkspaceBuildOrchestrationsBefore := start.Add(-workspaceBuildOrchestrationTerminalRetention)
-		purgedWorkspaceBuildOrchestrations, err := tx.DeleteOldWorkspaceBuildOrchestrations(ctx, database.DeleteOldWorkspaceBuildOrchestrationsParams{
+	deleteOldWorkspaceBuildOrchestrationsBefore := start.Add(-workspaceBuildOrchestrationTerminalRetention)
+	runStep("workspace_build_orchestrations", func(tx database.Store) error {
+		n, err := tx.DeleteOldWorkspaceBuildOrchestrations(ctx, database.DeleteOldWorkspaceBuildOrchestrationsParams{
 			BeforeTime: deleteOldWorkspaceBuildOrchestrationsBefore,
 			LimitCount: workspaceBuildOrchestrationsBatchSize,
 		})
 		if err != nil {
 			return xerrors.Errorf("failed to delete old workspace build orchestrations: %w", err)
 		}
+		purgedWorkspaceBuildOrchestrations = n
+		return nil
+	})
 
-		var purgedChats, purgedChatFiles, purgedChatDebugRuns int64
-		if purgeChats {
-			purgedChats, purgedChatFiles, err = i.purgeChatsInTx(ctx, tx, start, chatRetentionDays)
+	if purgeChats {
+		runStep("chats", func(tx database.Store) error {
+			chats, files, err := i.purgeChatsInTx(ctx, tx, start, chatRetentionDays)
 			if err != nil {
 				return xerrors.Errorf("failed to purge chats: %w", err)
 			}
-		}
-		if purgeChatDebugRuns && chatDebugRetentionDays > 0 {
-			deleteChatDebugRunsBefore := start.Add(-time.Duration(chatDebugRetentionDays) * 24 * time.Hour)
+			purgedChats = chats
+			purgedChatFiles = files
+			return nil
+		})
+	}
+
+	if purgeChatDebugRuns && chatDebugRetentionDays > 0 {
+		deleteChatDebugRunsBefore := start.Add(-time.Duration(chatDebugRetentionDays) * 24 * time.Hour)
+		runStep("chat_debug_runs", func(tx database.Store) error {
 			// updated_at is the retention clock, so the window starts after
 			// the run stops being written to. There is intentionally no
 			// finished_at guard, so abandoned in-flight rows can be purged.
-			purgedChatDebugRuns, err = tx.DeleteOldChatDebugRuns(ctx, database.DeleteOldChatDebugRunsParams{
+			n, err := tx.DeleteOldChatDebugRuns(ctx, database.DeleteOldChatDebugRunsParams{
 				BeforeTime: deleteChatDebugRunsBefore,
 				LimitCount: chatDebugRunsBatchSize,
 			})
 			if err != nil {
 				return xerrors.Errorf("failed to delete old chat debug runs: %w", err)
 			}
-		}
+			purgedChatDebugRuns = n
+			return nil
+		})
+	}
 
-		// Backfill search_tsv tsvector on chat_messages in batches. Doing this here because it's
-		// potentially too much for a regular migration, especially on larger deployments:
-		// - Each row with search_tsv = NULL is present in idx_chat_messages_search_tsv_pending.
-		// - Content of chat_messages is not changed after insert.
-		// - Rows that are soft-deleted are no longer part of the index.
-		// NOTE: This should not remain in dbpurge and should be adjusted when the "DBOps" gets
-		//   implemented.
-		var backfilledChatSearchRows int64
-		for range i.chatSearchBackfillMaxBatches {
+	// Backfill search_tsv tsvector on chat_messages in isolated batches.
+	for range i.chatSearchBackfillMaxBatches {
+		var batchCount int64
+		ok := runStep("chat_search_backfill", func(tx database.Store) error {
 			n, err := tx.BackfillChatMessagesSearchTsv(ctx, i.chatSearchBackfillBatchSize)
 			if err != nil {
 				return xerrors.Errorf("backfill chat_messages.search_tsv: %w", err)
 			}
+			batchCount = n
 			backfilledChatSearchRows += n
-			if n < int64(i.chatSearchBackfillBatchSize) {
-				break
-			}
+			return nil
+		})
+		if !ok || batchCount < int64(i.chatSearchBackfillBatchSize) {
+			break
 		}
+	}
 
-		// Rewrite vectors produced with a stale text search config
-		// ('simple' rows from before migration 000585, or rows written by
-		// an old binary mid rolling upgrade). Upgraded binaries always
-		// stamp search_tsv_config, so this backlog is finite: once a pass
-		// returns fewer rows than the batch size the scan has reached the
-		// end of the table and is skipped for the process lifetime.
-		var reindexedChatSearchRows int64
-		if !i.chatSearchStaleDrained {
-			for range i.chatSearchBackfillMaxBatches {
+	// Rewrite vectors produced with a stale text search config
+	// ('simple' rows from before migration 000585, or rows written by
+	// an old binary mid rolling upgrade). Once drained, skip the scan
+	// until chatSearchStaleRecheckInterval elapses so rolling upgrades
+	// still self-heal without scanning every tick.
+	if i.chatSearchStaleDrained && start.Sub(i.chatSearchStaleDrainedAt) >= chatSearchStaleRecheckInterval {
+		i.chatSearchStaleDrained = false
+	}
+	if !i.chatSearchStaleDrained {
+		for range i.chatSearchBackfillMaxBatches {
+			var batchCount int64
+			ok := runStep("chat_search_reindex", func(tx database.Store) error {
 				n, err := tx.ReindexStaleChatMessagesSearchTsv(ctx, i.chatSearchBackfillBatchSize)
 				if err != nil {
 					return xerrors.Errorf("reindex stale chat_messages.search_tsv: %w", err)
 				}
+				batchCount = n
 				reindexedChatSearchRows += n
-				if n < int64(i.chatSearchBackfillBatchSize) {
-					staleDrained = true
-					break
-				}
+				return nil
+			})
+			if !ok {
+				break
+			}
+			if batchCount < int64(i.chatSearchBackfillBatchSize) {
+				i.chatSearchStaleDrained = true
+				i.chatSearchStaleDrainedAt = start
+				break
 			}
 		}
-		backfilledChatSearchRows += reindexedChatSearchRows
+	}
+	backfilledChatSearchRows += reindexedChatSearchRows
 
+	if abortedByLockContention && !lockAcquired && stepErrs == nil {
+		return nil
+	}
+
+	if lockAcquired {
 		i.logger.Debug(ctx, "purged old database entries",
 			slog.F("workspace_agent_logs", purgedWorkspaceAgentLogs),
 			slog.F("expired_api_keys", expiredAPIKeys),
@@ -412,27 +516,24 @@ func (i *instance) purgeTick(ctx context.Context, db database.Store, start time.
 		if i.chatSearchRowsBackfilled != nil {
 			i.chatSearchRowsBackfilled.Add(float64(backfilledChatSearchRows))
 		}
-
-		// chatConfigErr is returned after the tx, so do not record this
-		// iteration as successful when only the deferred config read failed.
-		if i.iterationDuration != nil && chatConfigErr == nil {
-			duration := i.clk.Since(start)
-			i.iterationDuration.WithLabelValues("true").Observe(duration.Seconds())
-		}
-
-		return nil
-	}, database.DefaultTXOptions().WithID("db_purge"))
-	if err != nil {
-		return err
 	}
-	if staleDrained {
-		i.chatSearchStaleDrained = true
+
+	if stepErrs != nil {
+		if chatConfigErr != nil {
+			return errors.Join(stepErrs, xerrors.Errorf("chat config read failed this tick: %w", chatConfigErr))
+		}
+		return stepErrs
 	}
 
 	// Surface the deferred chat-config error so doTick records
 	// the failed iteration metric.
 	if chatConfigErr != nil {
 		return xerrors.Errorf("chat config read failed this tick: %w", chatConfigErr)
+	}
+
+	if i.iterationDuration != nil && lockAcquired {
+		duration := i.clk.Since(start)
+		i.iterationDuration.WithLabelValues("true").Observe(duration.Seconds())
 	}
 
 	return nil
@@ -450,6 +551,7 @@ type instance struct {
 	chatSearchBackfillBatchSize  int32
 	chatSearchBackfillMaxBatches int
 	chatSearchStaleDrained       bool
+	chatSearchStaleDrainedAt     time.Time
 }
 
 func (i *instance) Close() error {
