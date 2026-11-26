@@ -227,7 +227,7 @@ func (e *Executor) runOnce(t time.Time) Stats {
 
 		eg.Go(func() error {
 			err := func() error {
-				var (
+				type lifecycleAttemptOutcome struct {
 					job                   *database.ProvisionerJob
 					auditLog              *auditParams
 					shouldNotifyDormancy  bool
@@ -239,9 +239,28 @@ func (e *Executor) runOnce(t time.Time) Stats {
 					ws                    database.Workspace
 					tmpl                  database.Template
 					didAutoUpdate         bool
+					nextTransition        database.WorkspaceTransition
+				}
+				const maxLifecycleRetries = 5
+				var (
+					outcome lifecycleAttemptOutcome
+					err     error
 				)
-				err := e.db.InTx(func(tx database.Store) error {
-					var err error
+				txFn := func(tx database.Store) error {
+					var (
+						job                   *database.ProvisionerJob
+						auditLog              *auditParams
+						shouldNotifyDormancy  bool
+						shouldRemind          bool
+						reminderDeadline      time.Time
+						reminderBuildID       uuid.UUID
+						nextBuild             *database.WorkspaceBuild
+						activeTemplateVersion database.TemplateVersion
+						ws                    database.Workspace
+						tmpl                  database.Template
+						didAutoUpdate         bool
+						err                   error
+					)
 
 					ok, err := tx.TryAcquireLock(e.ctx, database.GenLockID(fmt.Sprintf("lifecycle-executor:%s", wsID)))
 					if err != nil {
@@ -334,26 +353,44 @@ func (e *Executor) runOnce(t time.Time) Stats {
 							reminderBuildID = latestBuild.ID
 							shouldRemind = true
 						}
+						outcome = lifecycleAttemptOutcome{
+							shouldRemind:     shouldRemind,
+							reminderDeadline: reminderDeadline,
+							reminderBuildID:  reminderBuildID,
+							ws:               ws,
+						}
 						return nil
 					}
 
-					// Get the template version job to access tags
-					templateVersionJob, err := tx.GetProvisionerJobByID(e.ctx, activeTemplateVersion.JobID)
-					if err != nil {
-						return xerrors.Errorf("get template version job: %w", err)
-					}
-
-					// Before creating the workspace build, check for available provisioners
-					hasProvisioners, err := e.hasValidProvisioner(e.ctx, tx, t, ws, templateVersionJob.Tags)
-					if err != nil {
-						return xerrors.Errorf("check provisioner availability: %w", err)
-					}
-					if !hasProvisioners {
-						log.Warn(e.ctx, "skipping autostart - no available provisioners")
-						return nil // Skip this workspace
-					}
-
 					if nextTransition != "" {
+						useActive := nextTransition == database.WorkspaceTransitionStart &&
+							useActiveVersion(accessControl, ws)
+						targetVersionID := latestBuild.TemplateVersionID
+						if useActive {
+							targetVersionID = activeTemplateVersion.ID
+						}
+						targetVersion := activeTemplateVersion
+						if targetVersionID != activeTemplateVersion.ID {
+							targetVersion, err = tx.GetTemplateVersionByID(e.ctx, targetVersionID)
+							if err != nil {
+								return xerrors.Errorf("get target template version by ID: %w", err)
+							}
+						}
+						templateVersionJob, err := tx.GetProvisionerJobByID(e.ctx, targetVersion.JobID)
+						if err != nil {
+							return xerrors.Errorf("get template version job: %w", err)
+						}
+
+						// Before creating the workspace build, check for available provisioners.
+						hasProvisioners, err := e.hasValidProvisioner(e.ctx, tx, t, ws, templateVersionJob.Tags)
+						if err != nil {
+							return xerrors.Errorf("check provisioner availability: %w", err)
+						}
+						if !hasProvisioners {
+							log.Warn(e.ctx, "skipping autostart - no available provisioners")
+							return nil // Skip this workspace
+						}
+
 						builder := wsbuilder.New(ws, nextTransition, *e.buildUsageChecker.Load()).
 							SetLastWorkspaceBuildInTx(&latestBuild).
 							SetLastWorkspaceBuildJobInTx(&latestJob).
@@ -361,8 +398,7 @@ func (e *Executor) runOnce(t time.Time) Stats {
 							Reason(reason).
 							BuildMetrics(e.workspaceBuilderMetrics)
 						log.Debug(e.ctx, "auto building workspace", slog.F("transition", nextTransition))
-						if nextTransition == database.WorkspaceTransitionStart &&
-							useActiveVersion(accessControl, ws) {
+						if useActive {
 							log.Debug(e.ctx, "autostarting with active version")
 							builder = builder.ActiveVersion()
 
@@ -421,27 +457,45 @@ func (e *Executor) runOnce(t time.Time) Stats {
 						)
 					}
 
-					if nextTransition == "" {
-						return nil
+					if nextTransition != "" {
+						log.Info(e.ctx, "scheduling workspace transition",
+							slog.F("transition", nextTransition),
+							slog.F("reason", reason),
+						)
 					}
 
-					statsMu.Lock()
-					stats.Transitions[ws.ID] = nextTransition
-					statsMu.Unlock()
-
-					log.Info(e.ctx, "scheduling workspace transition",
-						slog.F("transition", nextTransition),
-						slog.F("reason", reason),
-					)
-
+					outcome = lifecycleAttemptOutcome{
+						job:                   job,
+						auditLog:              auditLog,
+						shouldNotifyDormancy:  shouldNotifyDormancy,
+						shouldRemind:          shouldRemind,
+						reminderDeadline:      reminderDeadline,
+						reminderBuildID:       reminderBuildID,
+						nextBuild:             nextBuild,
+						activeTemplateVersion: activeTemplateVersion,
+						ws:                    ws,
+						tmpl:                  tmpl,
+						didAutoUpdate:         didAutoUpdate,
+						nextTransition:        nextTransition,
+					}
 					return nil
-
+				}
+				txOpts := &database.TxOptions{
 					// Run with RepeatableRead isolation so that the build process sees the same data
 					// as our calculation that determines whether an autobuild is necessary.
-				}, &database.TxOptions{
 					Isolation:    sql.LevelRepeatableRead,
 					TxIdentifier: "lifecycle",
-				})
+				}
+				for range maxLifecycleRetries {
+					outcome = lifecycleAttemptOutcome{}
+					err = e.db.InTx(txFn, txOpts)
+					if !database.IsSerializedError(err) {
+						break
+					}
+				}
+				if database.IsSerializedError(err) {
+					outcome = lifecycleAttemptOutcome{}
+				}
 				// A concurrent build (e.g. from the API or another lifecycle
 				// executor) may have already inserted a build with the same
 				// number. This is a benign race; the other actor's build
@@ -450,41 +504,40 @@ func (e *Executor) runOnce(t time.Time) Stats {
 				if database.IsUniqueViolation(err, database.UniqueWorkspaceBuildsWorkspaceIDBuildNumberKey) {
 					log.Info(e.ctx, "skipping workspace: concurrent build already inserted", slog.Error(err))
 					err = nil
-					// Reset notification flags set before builder.Build.
-					// The build was rolled back, so this executor did not
-					// perform the transition. The concurrent actor handles
-					// both the build and any notifications. Without these
-					// resets, downstream code would send duplicate or
-					// incorrect notifications.
-					didAutoUpdate = false
+					outcome = lifecycleAttemptOutcome{}
 				}
-				if auditLog != nil {
+				if err == nil && outcome.nextTransition != "" {
+					statsMu.Lock()
+					stats.Transitions[outcome.ws.ID] = outcome.nextTransition
+					statsMu.Unlock()
+				}
+				if outcome.auditLog != nil {
 					// If the transition didn't succeed then updating the workspace
 					// to indicate dormant didn't either.
-					auditLog.Success = err == nil
-					auditBuild(e.ctx, log, *e.auditor.Load(), *auditLog)
+					outcome.auditLog.Success = err == nil
+					auditBuild(e.ctx, log, *e.auditor.Load(), *outcome.auditLog)
 				}
-				if didAutoUpdate && err == nil {
+				if outcome.didAutoUpdate && err == nil {
 					nextBuildReason := ""
-					if nextBuild != nil {
-						nextBuildReason = string(nextBuild.Reason)
+					if outcome.nextBuild != nil {
+						nextBuildReason = string(outcome.nextBuild.Reason)
 					}
 
-					templateVersionMessage := activeTemplateVersion.Message
+					templateVersionMessage := outcome.activeTemplateVersion.Message
 					if templateVersionMessage == "" {
 						templateVersionMessage = "None provided"
 					}
 
-					if _, err := e.notificationsEnqueuer.Enqueue(e.ctx, ws.OwnerID, notifications.TemplateWorkspaceAutoUpdated,
+					if _, err := e.notificationsEnqueuer.Enqueue(e.ctx, outcome.ws.OwnerID, notifications.TemplateWorkspaceAutoUpdated,
 						map[string]string{
-							"name":                     ws.Name,
+							"name":                     outcome.ws.Name,
 							"initiator":                "autobuild",
 							"reason":                   nextBuildReason,
-							"template_version_name":    activeTemplateVersion.Name,
+							"template_version_name":    outcome.activeTemplateVersion.Name,
 							"template_version_message": templateVersionMessage,
 						}, "autobuild",
 						// Associate this notification with all the related entities.
-						ws.ID, ws.OwnerID, ws.TemplateID, ws.OrganizationID,
+						outcome.ws.ID, outcome.ws.OwnerID, outcome.ws.TemplateID, outcome.ws.OrganizationID,
 					); err != nil {
 						log.Warn(e.ctx, "failed to notify of autoupdated workspace", slog.Error(err))
 					}
@@ -492,59 +545,59 @@ func (e *Executor) runOnce(t time.Time) Stats {
 				if err != nil {
 					return xerrors.Errorf("transition workspace: %w", err)
 				}
-				if job != nil {
+				if outcome.job != nil {
 					// Note that we can't refactor such that posting the job happens inside wsbuilder because it's called
 					// with an outer transaction like this, and we need to make sure the outer transaction commits before
 					// posting the job.  If we post before the transaction commits, provisionerd might try to acquire the
 					// job, fail, and then sit idle instead of picking up the job.
-					err = provisionerjobs.PostJob(e.ps, *job)
+					err = provisionerjobs.PostJob(e.ps, *outcome.job)
 					if err != nil {
 						return xerrors.Errorf("post provisioner job to pubsub: %w", err)
 					}
 				}
-				if shouldNotifyDormancy {
+				if outcome.shouldNotifyDormancy {
 					labels := map[string]string{
-						"name":   ws.Name,
+						"name":   outcome.ws.Name,
 						"reason": "inactivity exceeded the dormancy threshold",
 					}
 					// DeletingAt is set by the UPDATE only when the template's
 					// time_til_dormant_autodelete is non-zero, so skip the label when
 					// auto-delete is disabled so the body omits the deletion
 					// timeline.
-					if ws.DeletingAt.Valid {
-						labels["timeTilDelete"] = humanize.Time(ws.DeletingAt.Time)
+					if outcome.ws.DeletingAt.Valid {
+						labels["timeTilDelete"] = humanize.Time(outcome.ws.DeletingAt.Time)
 					}
 					_, err = e.notificationsEnqueuer.Enqueue(
 						e.ctx,
-						ws.OwnerID,
+						outcome.ws.OwnerID,
 						notifications.TemplateWorkspaceDormant,
 						labels,
 						"lifecycle_executor",
-						ws.ID,
-						ws.OwnerID,
-						ws.TemplateID,
-						ws.OrganizationID,
+						outcome.ws.ID,
+						outcome.ws.OwnerID,
+						outcome.ws.TemplateID,
+						outcome.ws.OrganizationID,
 					)
 					if err != nil {
-						log.Warn(e.ctx, "failed to notify of workspace marked as dormant", slog.Error(err), slog.F("workspace_id", ws.ID))
+						log.Warn(e.ctx, "failed to notify of workspace marked as dormant", slog.Error(err), slog.F("workspace_id", outcome.ws.ID))
 					}
 				}
-				if shouldRemind {
+				if outcome.shouldRemind {
 					// At-most-once: the marker is already committed, so a failed
 					// enqueue only logs (no retry).
 					if _, err := e.notificationsEnqueuer.Enqueue(
 						e.ctx,
-						ws.OwnerID,
+						outcome.ws.OwnerID,
 						notifications.TemplateWorkspaceAutostopReminder,
 						map[string]string{
-							"workspace":       ws.Name,
-							"timeTilShutdown": humanize.Time(reminderDeadline),
+							"workspace":       outcome.ws.Name,
+							"timeTilShutdown": humanize.Time(outcome.reminderDeadline),
 						},
 						"lifecycle_executor",
 						// Associate this notification with all the related entities.
-						ws.ID, ws.OwnerID, ws.TemplateID, ws.OrganizationID,
+						outcome.ws.ID, outcome.ws.OwnerID, outcome.ws.TemplateID, outcome.ws.OrganizationID,
 					); err != nil {
-						log.Warn(e.ctx, "failed to notify of upcoming workspace autostop", slog.F("build_id", reminderBuildID), slog.Error(err))
+						log.Warn(e.ctx, "failed to notify of upcoming workspace autostop", slog.F("build_id", outcome.reminderBuildID), slog.Error(err))
 					}
 				}
 				return nil
