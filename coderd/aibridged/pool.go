@@ -111,9 +111,15 @@ type CachedBridgePool struct {
 
 	shutDownOnce   sync.Once
 	shuttingDownCh chan struct{}
-	// drainCancel bounds all bridge drains when the pool shuts down, even
-	// those for bridges already evicted from the cache.
+	// drainCtx and drainCancel bound all bridge drains when the pool shuts
+	// down, including bridges evicted or rejected from the cache.
+	drainCtx    context.Context
 	drainCancel context.CancelFunc
+
+	// uncachedMu guards uncached bridges that were rejected by Ristretto,
+	// dropped before buffering, or superseded by a provider reload mid-Acquire.
+	uncachedMu sync.Mutex
+	uncached   map[*aibridge.RequestBridge]*quartz.Timer
 
 	// cacheMu + cacheWG order cache use against Shutdown. Without it,
 	// (*ristretto.Cache).Close may race against cache usage.
@@ -128,6 +134,26 @@ func (p *CachedBridgePool) Options() PoolOptions {
 
 func NewCachedBridgePool(options PoolOptions, providers []aibridge.Provider, logger slog.Logger, metrics *aibridge.Metrics, tracer trace.Tracer) (*CachedBridgePool, error) {
 	drainCtx, drainCancel := context.WithCancel(context.Background())
+	clk := options.Clock
+	if clk == nil {
+		clk = quartz.NewReal()
+	}
+
+	pool := &CachedBridgePool{
+		clock:   clk,
+		options: options,
+		metrics: metrics,
+		tracer:  tracer,
+		logger:  logger,
+
+		singleflight: &singleflight.Group[string, *aibridge.RequestBridge]{},
+
+		shuttingDownCh: make(chan struct{}),
+		drainCtx:       drainCtx,
+		drainCancel:    drainCancel,
+		uncached:       make(map[*aibridge.RequestBridge]*quartz.Timer),
+	}
+
 	cache, err := ristretto.NewCache(&ristretto.Config[string, *aibridge.RequestBridge]{
 		NumCounters:        options.MaxItems * 10,        // Docs suggest setting this 10x number of keys.
 		MaxCost:            options.MaxItems * cacheCost, // Up to n instances.
@@ -144,17 +170,13 @@ func NewCachedBridgePool(options PoolOptions, providers []aibridge.Provider, log
 			// Clear/Set. The shutdown still runs in the background to
 			// avoid blocking ristretto's eviction loop.
 			bridge := item.Value
-			go func() {
-				shutdownCtx, cancel := context.WithTimeout(drainCtx, bridgeDrainTimeout)
-				defer cancel()
-				// Pool shutdown cancels drainCtx instead, so a deadline error
-				// means retirement alone cut in-flight requests short.
-				if err := bridge.Shutdown(shutdownCtx); errors.Is(err, context.DeadlineExceeded) {
-					logger.Warn(context.Background(), "retired request bridge did not drain in time, canceled in-flight requests",
-						slog.F("drain_timeout", bridgeDrainTimeout),
-					)
-				}
-			}()
+			go pool.drainBridge(bridge)
+		},
+		OnReject: func(item *ristretto.Item[*aibridge.RequestBridge]) {
+			if item == nil || item.Value == nil {
+				return
+			}
+			pool.trackUncached(item.Value)
 		},
 	})
 	if err != nil {
@@ -162,24 +184,7 @@ func NewCachedBridgePool(options PoolOptions, providers []aibridge.Provider, log
 		return nil, xerrors.Errorf("create cache: %w", err)
 	}
 
-	clk := options.Clock
-	if clk == nil {
-		clk = quartz.NewReal()
-	}
-
-	pool := &CachedBridgePool{
-		cache:   cache,
-		clock:   clk,
-		options: options,
-		metrics: metrics,
-		tracer:  tracer,
-		logger:  logger,
-
-		singleflight: &singleflight.Group[string, *aibridge.RequestBridge]{},
-
-		shuttingDownCh: make(chan struct{}),
-		drainCancel:    drainCancel,
-	}
+	pool.cache = cache
 	initial := slices.Clone(providers)
 	pool.providers.Store(&initial)
 	return pool, nil
@@ -202,8 +207,8 @@ func (p *CachedBridgePool) ReplaceProviders(providers []aibridge.Provider) {
 
 	snapshot := slices.Clone(providers)
 	p.providers.Store(&snapshot)
-	version := p.clock.Now("provider_reload_version").UnixNano()
-	p.providerVersion.Store(version)
+	_ = p.clock.Now("provider_reload_version")
+	version := p.providerVersion.Add(1)
 	// Clear evicts every cached bridge; OnEvict shuts each one down in
 	// the background. Wait for buffered writes to drain so a replacement
 	// immediately followed by an Acquire always sees the cleared cache.
@@ -256,10 +261,6 @@ func (p *CachedBridgePool) Acquire(ctx context.Context, req Request, clientFn Cl
 	p.cacheWG.Add(1)
 	p.cacheMu.RUnlock()
 	defer p.cacheWG.Done()
-
-	// Wait for all buffered writes to be applied, otherwise multiple calls in quick succession
-	// may visit the slow path unnecessarily.
-	defer p.cache.Wait()
 
 	// Fast path.
 	cacheKey := req.InitiatorID.String() + "|" + req.APIKeyID
@@ -316,7 +317,15 @@ func (p *CachedBridgePool) Acquire(ctx context.Context, req Request, clientFn Cl
 		}
 
 		if p.providerVersion.Load() == providerVersion {
-			p.cache.SetWithTTL(cacheKey, bridge, cacheCost, p.options.TTL)
+			if p.cache.SetWithTTL(cacheKey, bridge, cacheCost, p.options.TTL) {
+				// Drain buffered writes on the slow path so subsequent
+				// Acquires hit the cache and any OnReject runs promptly.
+				p.cache.Wait()
+			} else {
+				p.trackUncached(bridge)
+			}
+		} else {
+			p.trackUncached(bridge)
 		}
 
 		return bridge, nil
@@ -333,10 +342,94 @@ func (p *CachedBridgePool) CacheMetrics() PoolMetrics {
 	return p.cache.Metrics
 }
 
+// UpdateMaxCostForTest overrides the underlying Ristretto cache MaxCost so
+// tests can deterministically exercise OnReject without relying on -race
+// sync.Pool behavior.
+func (p *CachedBridgePool) UpdateMaxCostForTest(t interface{ Helper() }, maxCost int64) {
+	t.Helper()
+	p.cache.UpdateMaxCost(maxCost)
+}
+
+// trackUncached schedules TTL-based retirement for bridges not admitted into
+// the cache so immediate ServeHTTP calls succeed while resources still close.
+func (p *CachedBridgePool) trackUncached(bridge *aibridge.RequestBridge) {
+	if bridge == nil {
+		return
+	}
+
+	p.uncachedMu.Lock()
+	select {
+	case <-p.shuttingDownCh:
+		p.uncachedMu.Unlock()
+		go p.drainBridge(bridge)
+		return
+	default:
+	}
+	if _, exists := p.uncached[bridge]; exists {
+		p.uncachedMu.Unlock()
+		return
+	}
+
+	var timer *quartz.Timer
+	timer = p.clock.AfterFunc(p.options.TTL, func() {
+		p.uncachedMu.Lock()
+		current, ok := p.uncached[bridge]
+		if !ok || current != timer {
+			p.uncachedMu.Unlock()
+			return
+		}
+		delete(p.uncached, bridge)
+		p.uncachedMu.Unlock()
+
+		p.drainBridge(bridge)
+	})
+	p.uncached[bridge] = timer
+	p.uncachedMu.Unlock()
+}
+
+func (p *CachedBridgePool) drainBridge(bridge *aibridge.RequestBridge) {
+	shutdownCtx, cancel := context.WithTimeout(p.drainCtx, bridgeDrainTimeout)
+	defer cancel()
+	// Pool shutdown cancels drainCtx instead, so a deadline error
+	// means retirement alone cut in-flight requests short.
+	if err := bridge.Shutdown(shutdownCtx); errors.Is(err, context.DeadlineExceeded) {
+		p.logger.Warn(context.Background(), "retired request bridge did not drain in time, canceled in-flight requests",
+			slog.F("drain_timeout", bridgeDrainTimeout),
+		)
+	}
+}
+
+func (p *CachedBridgePool) closeAndRetire() {
+	p.cache.Close()
+	p.retireUncachedBridges()
+}
+
+func (p *CachedBridgePool) retireUncachedBridges() {
+	p.uncachedMu.Lock()
+	bridges := make([]*aibridge.RequestBridge, 0, len(p.uncached))
+	for bridge, timer := range p.uncached {
+		if timer != nil {
+			timer.Stop()
+		}
+		delete(p.uncached, bridge)
+		bridges = append(bridges, bridge)
+	}
+	p.uncachedMu.Unlock()
+
+	var wg sync.WaitGroup
+	for _, bridge := range bridges {
+		wg.Go(func() {
+			p.drainBridge(bridge)
+		})
+	}
+	wg.Wait()
+}
+
 // Shutdown will close the cache which will trigger eviction of all the Bridge entries.
 // Bridge drains are canceled when ctx ends or after poolShutdownTimeout,
 // whichever comes first.
 func (p *CachedBridgePool) Shutdown(ctx context.Context) error {
+	var shutdownErr error
 	p.shutDownOnce.Do(func() {
 		// Block new cache use, drain in-flight ops, then close (see cacheMu).
 		p.cacheMu.Lock()
@@ -346,12 +439,27 @@ func (p *CachedBridgePool) Shutdown(ctx context.Context) error {
 		// Arm cancellation before waiting for acquisitions, which may be
 		// blocked initializing MCP connections. Retired bridges must not
 		// keep draining for the longer eviction grace period during shutdown.
-		time.AfterFunc(poolShutdownTimeout, p.drainCancel)
+		p.clock.AfterFunc(poolShutdownTimeout, p.drainCancel)
 		// Drains outlive Shutdown, so the registration is never stopped.
 		_ = context.AfterFunc(ctx, p.drainCancel)
-		p.cacheWG.Wait()
-		p.cache.Close()
+
+		waitDone := make(chan struct{})
+		go func() {
+			p.cacheWG.Wait()
+			close(waitDone)
+		}()
+
+		select {
+		case <-waitDone:
+			p.closeAndRetire()
+		case <-ctx.Done():
+			shutdownErr = ctx.Err()
+			go func() {
+				<-waitDone
+				p.closeAndRetire()
+			}()
+		}
 	})
 
-	return nil
+	return shutdownErr
 }
