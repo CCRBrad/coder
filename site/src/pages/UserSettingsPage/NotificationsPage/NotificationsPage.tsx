@@ -71,35 +71,40 @@ const NotificationsPage: React.FC = () => {
 	const disableMutation = useMutation(
 		disableNotification(user.id, queryClient),
 	);
-	const [searchParams] = useSearchParams();
+	const { mutate: disableNotificationById } = disableMutation;
+	const [searchParams, setSearchParams] = useSearchParams();
 	const disabledId = searchParams.get("disabled");
 	useEffect(() => {
 		if (!disabledId) {
 			return;
 		}
-		searchParams.delete("disabled");
-		disableMutation
-			.mutateAsync(disabledId)
-			.then(() => {
+		const next = new URLSearchParams(searchParams);
+		next.delete("disabled");
+		setSearchParams(next, { replace: true });
+		disableNotificationById(disabledId, {
+			onSuccess: () => {
 				toast.success("Notification has been disabled.");
-			})
-			.catch((error) => {
+			},
+			onError: (error) => {
 				toast.error("Error disabling notification.", {
 					description: getErrorDetail(error),
 				});
-			});
-	}, [searchParams, disabledId, disableMutation]);
+			},
+		});
+	}, [searchParams, setSearchParams, disabledId, disableNotificationById]);
 
 	const ready =
 		disabledPreferences.data &&
 		systemTemplatesByGroup.data &&
 		customTemplatesByGroup.data &&
 		dispatchMethods.data;
-	// Combine system and custom notification templates
-	const allTemplatesByGroup = {
-		...systemTemplatesByGroup.data,
-		...customTemplatesByGroup.data,
-	};
+	// Combine system and custom notification templates without overwriting shared groups.
+	const allTemplatesByGroup = ready
+		? mergeTemplatesByGroup(
+				systemTemplatesByGroup.data,
+				customTemplatesByGroup.data,
+			)
+		: {};
 
 	return (
 		<>
@@ -119,7 +124,7 @@ const NotificationsPage: React.FC = () => {
 							return null;
 						}
 
-						const allDisabled = templates.some((tpl) => {
+						const allDisabled = templates.every((tpl) => {
 							return notificationIsDisabled(disabledPreferences.data, tpl);
 						});
 
@@ -134,12 +139,12 @@ const NotificationsPage: React.FC = () => {
 											<Switch
 												id={group}
 												checked={!allDisabled}
-												onCheckedChange={async (checked) => {
+												onCheckedChange={(checked) => {
 													const updated = { ...disabledPreferences.data };
 													for (const tpl of templates) {
 														updated[tpl.id] = !checked;
 													}
-													await updatePreferences.mutateAsync(
+													updatePreferences.mutate(
 														{
 															template_disabled_map: updated,
 														},
@@ -185,8 +190,8 @@ const NotificationsPage: React.FC = () => {
 														<Switch
 															id={tmpl.id}
 															checked={!disabled}
-															onCheckedChange={async (checked) => {
-																await updatePreferences.mutateAsync(
+															onCheckedChange={(checked) => {
+																updatePreferences.mutate(
 																	{
 																		template_disabled_map: {
 																			...disabledPreferences.data,
@@ -250,6 +255,23 @@ const NotificationsPage: React.FC = () => {
 };
 
 export default NotificationsPage;
+
+function mergeTemplatesByGroup(
+	system: Record<string, NotificationTemplate[]>,
+	custom: Record<string, NotificationTemplate[]>,
+): Record<string, NotificationTemplate[]> {
+	const merged: Record<string, NotificationTemplate[]> = {};
+	for (const [group, templates] of Object.entries(system)) {
+		merged[group] = [...templates];
+	}
+	for (const [group, templates] of Object.entries(custom)) {
+		const existing = merged[group];
+		merged[group] = existing
+			? [...existing, ...templates].sort((a, b) => a.name.localeCompare(b.name))
+			: [...templates];
+	}
+	return merged;
+}
 
 function canSeeNotificationGroup(
 	group: string,
