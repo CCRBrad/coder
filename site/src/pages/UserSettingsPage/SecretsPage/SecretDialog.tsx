@@ -1,7 +1,7 @@
 import { cn } from "cn";
 import { type FormikTouched, useFormik } from "formik";
 import { EyeIcon, EyeOffIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
 	type FieldError,
 	getErrorMessage,
@@ -93,8 +93,6 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 			}
 		: emptyValues;
 	const [clearValueRequested, setClearValueRequested] = useState(false);
-	const [hasHiddenSavedValue, setHasHiddenSavedValue] = useState(false);
-	const [showSecretValue, setShowSecretValue] = useState(false);
 	const [prevOpen, setPrevOpen] = useState(open);
 	const [prevSecretName, setPrevSecretName] = useState(secret?.name);
 	if (open !== prevOpen || secret?.name !== prevSecretName) {
@@ -102,8 +100,6 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 		setPrevSecretName(secret?.name);
 		if (!open || secret?.name !== prevSecretName) {
 			setClearValueRequested(false);
-			setHasHiddenSavedValue(false);
-			setShowSecretValue(false);
 		}
 	}
 	const [importFile, setImportFile] = useState<File | undefined>(undefined);
@@ -129,8 +125,6 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 					await onCreateSecret(buildCreateUserSecretRequest(values));
 				}
 				setClearValueRequested(false);
-				setHasHiddenSavedValue(false);
-				setShowSecretValue(false);
 				helpers.resetForm();
 				onClose();
 			} catch (error) {
@@ -147,8 +141,6 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 
 	const closeDialog = () => {
 		setClearValueRequested(false);
-		setHasHiddenSavedValue(false);
-		setShowSecretValue(false);
 		setImportFile(undefined);
 		setImportError(undefined);
 		setIsImporting(false);
@@ -276,26 +268,20 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 							)}
 							<SecretValueField
 								key={secret.name}
+								open={open}
+								secretName={secret.name}
 								field={getFieldHelpers("value", {
 									helperText: "Leave blank to keep the existing value.",
 								})}
 								placeholder="Leave blank to keep existing value"
 								showSavedValue={open}
-								hasHiddenSavedValue={hasHiddenSavedValue}
-								onHasHiddenSavedValueChange={setHasHiddenSavedValue}
-								showSecretValue={showSecretValue}
-								onToggleShowSecretValue={() =>
-									setShowSecretValue((visible) => !visible)
-								}
 								clearValueRequested={clearValueRequested}
 								onClearValue={() => {
 									setClearValueRequested(true);
-									setShowSecretValue(false);
 									void form.setFieldValue("value", "", false);
 								}}
 								onUndoClearValue={() => {
 									setClearValueRequested(false);
-									setHasHiddenSavedValue(false);
 									void form.setFieldValue("value", "", false);
 								}}
 							/>
@@ -330,14 +316,11 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 								<Separator className="flex-1" />
 							</div>
 							<SecretFields
+								open={open}
 								getFieldHelpers={getFieldHelpers}
 								filePathEnabled={filePathEnabled}
 								showRequiredLabels
 								showValue
-								showSecretValue={showSecretValue}
-								onToggleShowSecretValue={() =>
-									setShowSecretValue((visible) => !visible)
-								}
 							/>
 							<SecretDescriptionField field={getFieldHelpers("description")} />
 						</>
@@ -359,23 +342,21 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 };
 
 type SecretFieldsProps = {
+	open?: boolean;
 	getFieldHelpers: ReturnType<typeof getFormHelpers<SecretFormValues>>;
 	filePathEnabled: boolean;
 	disableName?: boolean;
 	showRequiredLabels?: boolean;
 	showValue: boolean;
-	showSecretValue?: boolean;
-	onToggleShowSecretValue?: () => void;
 };
 
 const SecretFields: React.FC<SecretFieldsProps> = ({
+	open = true,
 	getFieldHelpers,
 	filePathEnabled,
 	disableName,
 	showRequiredLabels,
 	showValue,
-	showSecretValue,
-	onToggleShowSecretValue,
 }) => {
 	const envNameRequired = Boolean(showRequiredLabels && !filePathEnabled);
 	const envNameHelperText = envNameRequired
@@ -433,11 +414,10 @@ const SecretFields: React.FC<SecretFieldsProps> = ({
 			)}
 			{showValue && (
 				<SecretValueField
+					open={open}
 					field={getFieldHelpers("value")}
 					placeholder="Enter secret value"
 					required={showRequiredLabels}
-					showSecretValue={showSecretValue}
-					onToggleShowSecretValue={onToggleShowSecretValue}
 				/>
 			)}
 		</>
@@ -509,32 +489,52 @@ const RequiredFieldLabel: React.FC<RequiredFieldLabelProps> = ({
 };
 
 type SecretValueFieldProps = {
+	open: boolean;
+	secretName?: string;
 	field: ReturnType<ReturnType<typeof getFormHelpers<SecretFormValues>>>;
 	placeholder: string;
 	required?: boolean;
 	showSavedValue?: boolean;
-	hasHiddenSavedValue?: boolean;
-	onHasHiddenSavedValueChange?: (hidden: boolean) => void;
-	showSecretValue?: boolean;
-	onToggleShowSecretValue?: () => void;
 	clearValueRequested?: boolean;
 	onClearValue?: () => void;
 	onUndoClearValue?: () => void;
 };
 
 const SecretValueField: React.FC<SecretValueFieldProps> = ({
+	open,
+	secretName,
 	field,
 	placeholder,
 	required,
 	showSavedValue = false,
-	hasHiddenSavedValue = false,
-	onHasHiddenSavedValueChange,
-	showSecretValue = false,
-	onToggleShowSecretValue,
 	clearValueRequested = false,
 	onClearValue,
 	onUndoClearValue,
 }) => {
+	const [hasHiddenSavedValue, setHasHiddenSavedValue] = useState(false);
+	const [showSecretValue, setShowSecretValue] = useState(false);
+	const [prevOpen, setPrevOpen] = useState(open);
+	const [prevSecretName, setPrevSecretName] = useState(secretName);
+	const [prevClearValueRequested, setPrevClearValueRequested] =
+		useState(clearValueRequested);
+	if (open !== prevOpen || secretName !== prevSecretName) {
+		setPrevOpen(open);
+		setPrevSecretName(secretName);
+		if (!open || secretName !== prevSecretName) {
+			setHasHiddenSavedValue(false);
+			setShowSecretValue(false);
+		}
+	}
+	if (clearValueRequested !== prevClearValueRequested) {
+		setPrevClearValueRequested(clearValueRequested);
+		if (clearValueRequested) {
+			setShowSecretValue(false);
+		} else {
+			setHasHiddenSavedValue(false);
+		}
+	}
+	const valueGroupRef = useRef<HTMLDivElement>(null);
+
 	const isShowingSavedValue =
 		showSavedValue && !clearValueRequested && !hasHiddenSavedValue;
 
@@ -559,7 +559,10 @@ const SecretValueField: React.FC<SecretValueFieldProps> = ({
 			<Label htmlFor={field.id}>
 				{required ? <RequiredFieldLabel>Value</RequiredFieldLabel> : "Value"}
 			</Label>
-			<div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+			<div
+				ref={valueGroupRef}
+				className="flex flex-col gap-2 sm:flex-row sm:items-start"
+			>
 				<Input
 					id={field.id}
 					name={field.name}
@@ -584,39 +587,54 @@ const SecretValueField: React.FC<SecretValueFieldProps> = ({
 					onFocus={(event) => {
 						if (isShowingSavedValue) {
 							event.currentTarget.value = "";
-							onHasHiddenSavedValueChange?.(true);
+							setHasHiddenSavedValue(true);
 						}
 					}}
 					onChange={(event) => {
 						if (isShowingSavedValue) {
-							onHasHiddenSavedValueChange?.(true);
+							setHasHiddenSavedValue(true);
 						}
 						field.onChange(event);
 					}}
 					onBlur={(event) => {
 						field.onBlur(event);
-						if (showSavedValue && event.currentTarget.value === "") {
-							onHasHiddenSavedValueChange?.(false);
+						const relatedTarget = event.relatedTarget;
+						const staysInValueGroup =
+							relatedTarget instanceof Node &&
+							valueGroupRef.current?.contains(relatedTarget);
+						if (
+							showSavedValue &&
+							event.currentTarget.value === "" &&
+							!staysInValueGroup
+						) {
+							setHasHiddenSavedValue(false);
 						}
 					}}
 				/>
-				{onToggleShowSecretValue &&
-					!isShowingSavedValue &&
-					!clearValueRequested && (
-						<Button
-							type="button"
-							variant="outline"
-							size="icon"
-							className="h-10 w-10 shrink-0"
-							aria-label={
-								showSecretValue ? "Hide secret value" : "Show secret value"
+				{!isShowingSavedValue && !clearValueRequested && (
+					<Button
+						type="button"
+						variant="outline"
+						size="icon"
+						className="size-10 shrink-0"
+						aria-label={
+							showSecretValue ? "Hide secret value" : "Show secret value"
+						}
+						aria-pressed={showSecretValue}
+						onClick={() => setShowSecretValue((visible) => !visible)}
+						onBlur={(event) => {
+							const relatedTarget = event.relatedTarget;
+							const staysInValueGroup =
+								relatedTarget instanceof Node &&
+								valueGroupRef.current?.contains(relatedTarget);
+							if (showSavedValue && field.value === "" && !staysInValueGroup) {
+								setHasHiddenSavedValue(false);
 							}
-							aria-pressed={showSecretValue}
-							onClick={onToggleShowSecretValue}
-						>
-							{showSecretValue ? <EyeOffIcon /> : <EyeIcon />}
-						</Button>
-					)}
+						}}
+					>
+						{showSecretValue ? <EyeOffIcon /> : <EyeIcon />}
+					</Button>
+				)}
 				{onClearValue && onUndoClearValue && (
 					<Button
 						type="button"

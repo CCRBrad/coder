@@ -2,18 +2,17 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { AssignableRoles, RBACAction } from "#/api/typesGenerated";
-import { MockOrganization } from "#/testHelpers/entities";
+import {
+	MockOrganization,
+	MockRoleWithOrgPermissions,
+} from "#/testHelpers/entities";
 import { render } from "#/testHelpers/renderHelpers";
 import { CreateEditRolePageView } from "./CreateEditRolePageView";
 
-const baseRoleWithNegatedPermission: AssignableRoles = {
+const mockRoleWithNegatedPermission: AssignableRoles = {
+	...MockRoleWithOrgPermissions,
 	name: "custom-negated-role",
 	display_name: "Custom Negated Role",
-	assignable: true,
-	built_in: false,
-	site_permissions: [],
-	user_permissions: [],
-	organization_id: MockOrganization.id,
 	organization_permissions: [
 		{
 			negate: true,
@@ -26,7 +25,6 @@ const baseRoleWithNegatedPermission: AssignableRoles = {
 			action: "read",
 		},
 	],
-	organization_member_permissions: [],
 };
 
 const wildcardAction = "*" as RBACAction;
@@ -38,7 +36,7 @@ describe("CreateEditRolePageView", () => {
 
 		render(
 			<CreateEditRolePageView
-				role={baseRoleWithNegatedPermission}
+				role={mockRoleWithNegatedPermission}
 				onSubmit={onSubmit}
 				isLoading={false}
 				organizationName={MockOrganization.name}
@@ -52,7 +50,9 @@ describe("CreateEditRolePageView", () => {
 			name: "workspace:read",
 		});
 
+		expect(negatedCheckbox).toBeDisabled();
 		expect(negatedCheckbox).not.toBeChecked();
+		expect(grantedCheckbox).toBeEnabled();
 		expect(grantedCheckbox).toBeChecked();
 
 		await user.click(screen.getByRole("checkbox", { name: "audit_log:read" }));
@@ -87,7 +87,7 @@ describe("CreateEditRolePageView", () => {
 
 		render(
 			<CreateEditRolePageView
-				role={baseRoleWithNegatedPermission}
+				role={mockRoleWithNegatedPermission}
 				onSubmit={onSubmit}
 				isLoading={false}
 				organizationName={MockOrganization.name}
@@ -117,7 +117,7 @@ describe("CreateEditRolePageView", () => {
 		render(
 			<CreateEditRolePageView
 				role={{
-					...baseRoleWithNegatedPermission,
+					...mockRoleWithNegatedPermission,
 					organization_permissions: [
 						{
 							negate: true,
@@ -170,7 +170,7 @@ describe("CreateEditRolePageView", () => {
 
 		render(
 			<CreateEditRolePageView
-				role={baseRoleWithNegatedPermission}
+				role={mockRoleWithNegatedPermission}
 				onSubmit={onSubmit}
 				isLoading={false}
 				organizationName={MockOrganization.name}
@@ -217,14 +217,14 @@ describe("CreateEditRolePageView", () => {
 		]);
 	});
 
-	it("keeps parent checkbox unchecked when all actions on a resource are negated", async () => {
+	it("disables and keeps parent checkbox unchecked when all actions on a resource are negated", async () => {
 		const user = userEvent.setup();
 		const onSubmit = vi.fn();
 
 		render(
 			<CreateEditRolePageView
 				role={{
-					...baseRoleWithNegatedPermission,
+					...mockRoleWithNegatedPermission,
 					organization_permissions: [
 						{
 							negate: true,
@@ -246,6 +246,8 @@ describe("CreateEditRolePageView", () => {
 			name: "audit_log:read",
 		});
 
+		expect(auditParentCheckbox).toBeDisabled();
+		expect(auditReadCheckbox).toBeDisabled();
 		expect(auditParentCheckbox).not.toBeChecked();
 		expect(auditReadCheckbox).not.toBeChecked();
 
@@ -275,7 +277,7 @@ describe("CreateEditRolePageView", () => {
 		render(
 			<CreateEditRolePageView
 				role={{
-					...baseRoleWithNegatedPermission,
+					...mockRoleWithNegatedPermission,
 					organization_permissions: [
 						{
 							negate: false,

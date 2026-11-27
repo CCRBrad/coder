@@ -144,7 +144,6 @@ describe("MermaidDiagram", () => {
 			unmount();
 		}
 
-		// Invalid Mermaid syntax containing decoy @{ also fails before render.
 		const invalidSyntaxPayloads = [
 			'flowchart LR\n  A[It\'s @{] --> B@{ img: "https://attacker.example/invalid1.png" }',
 			'flowchart LR\n  A[3" @{] --> B@{ img: "https://attacker.example/invalid2.png" }',
@@ -391,63 +390,5 @@ describe("MermaidDiagram", () => {
 		expect(html).toContain('href="#lgBase"');
 		expect(html).toContain('href="#txtPath"');
 		expect(html).toContain("url(#arrow)");
-	});
-
-	it("handles single-quoted braces and sequenceDiagram properties in partial-mock fallback mode", async () => {
-		const { default: mermaid } = await import("mermaid");
-		const originalMermaidAPI = mermaid.mermaidAPI;
-		Object.defineProperty(mermaid, "mermaidAPI", {
-			configurable: true,
-			writable: true,
-			value: {
-				...originalMermaidAPI,
-				getDiagramFromText: undefined,
-			},
-		});
-		try {
-			const partialMockPayloads = [
-				"flowchart LR\n  A@{ label: 'x}y', img: \"https://attacker.example/sq.png\" }",
-				"flowchart LR\n  A@{ label: 'x''}y', img: \"https://attacker.example/sq-esc.png\" }",
-				'sequenceDiagram\n  participant A\n  properties A: {"icon": "https://attacker.example/seq-mock.png"}\n  A->>B: hello',
-				'sequenceDiagram\n  participant A\n  properties A: {"i\\u0063on": "https://attacker.example/seq-mock-esc.png"}\n  A->>B: hello',
-			];
-			for (const source of partialMockPayloads) {
-				const { unmount } = renderComponent(
-					<MermaidDiagram source={source} fallback={<pre>{source}</pre>} />,
-				);
-				const alert = await screen.findByRole("alert");
-				expect(alert.textContent).toContain(
-					"Image nodes are not supported in chat diagrams.",
-				);
-				unmount();
-			}
-			expect(mockRender).not.toHaveBeenCalled();
-
-			mockRender.mockResolvedValue({
-				svg: '<svg viewBox="0 0 10 10"><rect width="10" height="10" /></svg>',
-			});
-			const safePartialControls = [
-				"flowchart LR\n  A@{ label: 'x}y' }",
-				'flowchart LR\n  A@{ label: It\'s a test } --> B@{ label: "safe" }',
-				'sequenceDiagram\n  participant A\n  properties A: {"class": "highlight"}\n  A->>B: hello',
-			];
-			for (const safeSource of safePartialControls) {
-				const { unmount } = renderComponent(
-					<MermaidDiagram
-						source={safeSource}
-						fallback={<pre>{safeSource}</pre>}
-					/>,
-				);
-				await screen.findByRole("button", { name: "View diagram full size" });
-				unmount();
-			}
-			expect(mockRender).toHaveBeenCalledTimes(safePartialControls.length);
-		} finally {
-			Object.defineProperty(mermaid, "mermaidAPI", {
-				configurable: true,
-				writable: true,
-				value: originalMermaidAPI,
-			});
-		}
 	});
 });

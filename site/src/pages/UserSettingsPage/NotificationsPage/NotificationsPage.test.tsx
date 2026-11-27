@@ -8,52 +8,22 @@ import type {
 } from "#/api/typesGenerated";
 import { Toaster } from "#/components/Toaster/Toaster";
 import {
+	MockCustomNotificationTemplates,
 	MockNotificationMethodsResponse,
-	MockUserOwner,
+	MockSystemNotificationTemplates,
 } from "#/testHelpers/entities";
 import { renderWithAuth } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
 import NotificationsPage from "./NotificationsPage";
 
-const systemTemplates: NotificationTemplate[] = [
-	{
-		id: "sys-ws-1",
-		name: "Workspace Autobuild Failed",
-		title_template: "Autobuild failed",
-		body_template: "Body",
-		actions: "[]",
-		group: "Workspace Events",
-		method: "smtp",
-		kind: "system",
-		enabled_by_default: true,
-	},
-	{
-		id: "sys-ws-2",
-		name: "Workspace Deleted",
-		title_template: "Deleted",
-		body_template: "Body",
-		actions: "[]",
-		group: "Workspace Events",
-		method: "smtp",
-		kind: "system",
-		enabled_by_default: true,
-	},
-	{
-		id: "sys-ws-3",
-		name: "Workspace Dormant",
-		title_template: "Dormant",
-		body_template: "Body",
-		actions: "[]",
-		group: "Workspace Events",
-		method: "smtp",
-		kind: "system",
-		enabled_by_default: true,
-	},
-];
+const mockSystemTemplates: NotificationTemplate[] =
+	MockSystemNotificationTemplates.filter(
+		(template) => template.group === "Workspace Events",
+	).slice(0, 3);
 
 const setupNotificationHandlers = ({
 	preferences = [],
-	system = systemTemplates,
+	system = mockSystemTemplates,
 	custom = [],
 	onPut,
 	putErrorStatus,
@@ -113,61 +83,17 @@ describe("NotificationsPage", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("keeps group switch checked when only 1 of 3 templates is disabled", async () => {
+	it("disables all templates in group when toggling a partially disabled group switch", async () => {
+		const user = userEvent.setup();
+		const capturedRequests: unknown[] = [];
 		setupNotificationHandlers({
 			preferences: [
 				{
-					id: "sys-ws-1",
+					id: mockSystemTemplates[0].id,
 					disabled: true,
 					updated_at: "2026-01-01T00:00:00Z",
 				},
 			],
-		});
-
-		renderWithAuth(<NotificationsPage />);
-
-		const groupSwitch = await screen.findByRole("switch", {
-			name: "Workspace Events",
-		});
-		expect(groupSwitch).toBeChecked();
-	});
-
-	it("unchecks group switch when all 3 templates are disabled", async () => {
-		setupNotificationHandlers({
-			preferences: systemTemplates.map((tpl) => ({
-				id: tpl.id,
-				disabled: true,
-				updated_at: "2026-01-01T00:00:00Z",
-			})),
-		});
-
-		renderWithAuth(<NotificationsPage />);
-
-		const groupSwitch = await screen.findByRole("switch", {
-			name: "Workspace Events",
-		});
-		expect(groupSwitch).not.toBeChecked();
-	});
-
-	it("merges system and custom templates sharing the same group without overwriting", async () => {
-		const user = userEvent.setup();
-		const capturedRequests: unknown[] = [];
-		const customSharedGroup: NotificationTemplate[] = [
-			{
-				id: "custom-ws-1",
-				name: "Custom Workspace Alert",
-				title_template: "Custom",
-				body_template: "Body",
-				actions: "[]",
-				group: "Workspace Events",
-				method: "webhook",
-				kind: "custom",
-				enabled_by_default: true,
-			},
-		];
-
-		setupNotificationHandlers({
-			custom: customSharedGroup,
 			onPut: (body) => {
 				capturedRequests.push(body);
 			},
@@ -185,9 +111,81 @@ describe("NotificationsPage", () => {
 		});
 		expect(capturedRequests[0]).toEqual({
 			template_disabled_map: {
-				"sys-ws-1": true,
-				"sys-ws-2": true,
-				"sys-ws-3": true,
+				[mockSystemTemplates[0].id]: true,
+				[mockSystemTemplates[1].id]: true,
+				[mockSystemTemplates[2].id]: true,
+			},
+		});
+	});
+
+	it("enables all templates in group when toggling an all-disabled group switch", async () => {
+		const user = userEvent.setup();
+		const capturedRequests: unknown[] = [];
+		setupNotificationHandlers({
+			preferences: mockSystemTemplates.map((tpl) => ({
+				id: tpl.id,
+				disabled: true,
+				updated_at: "2026-01-01T00:00:00Z",
+			})),
+			onPut: (body) => {
+				capturedRequests.push(body);
+			},
+		});
+
+		renderWithAuth(<NotificationsPage />);
+
+		const groupSwitch = await screen.findByRole("switch", {
+			name: "Workspace Events",
+		});
+		await user.click(groupSwitch);
+
+		await waitFor(() => {
+			expect(capturedRequests).toHaveLength(1);
+		});
+		expect(capturedRequests[0]).toEqual({
+			template_disabled_map: {
+				[mockSystemTemplates[0].id]: false,
+				[mockSystemTemplates[1].id]: false,
+				[mockSystemTemplates[2].id]: false,
+			},
+		});
+	});
+
+	it("merges system and custom templates sharing the same group without overwriting", async () => {
+		const user = userEvent.setup();
+		const capturedRequests: unknown[] = [];
+		const mockCustomSharedGroupTemplates: NotificationTemplate[] = [
+			{
+				...MockCustomNotificationTemplates[0],
+				id: "custom-ws-1",
+				name: "Custom Workspace Alert",
+				group: "Workspace Events",
+				method: "webhook",
+			},
+		];
+
+		setupNotificationHandlers({
+			custom: mockCustomSharedGroupTemplates,
+			onPut: (body) => {
+				capturedRequests.push(body);
+			},
+		});
+
+		renderWithAuth(<NotificationsPage />);
+
+		const groupSwitch = await screen.findByRole("switch", {
+			name: "Workspace Events",
+		});
+		await user.click(groupSwitch);
+
+		await waitFor(() => {
+			expect(capturedRequests).toHaveLength(1);
+		});
+		expect(capturedRequests[0]).toEqual({
+			template_disabled_map: {
+				[mockSystemTemplates[0].id]: true,
+				[mockSystemTemplates[1].id]: true,
+				[mockSystemTemplates[2].id]: true,
 				"custom-ws-1": true,
 			},
 		});
@@ -219,8 +217,9 @@ describe("NotificationsPage", () => {
 			await user.click(itemSwitch);
 
 			await screen.findByText("Error updating notification preferences.");
-			await new Promise((resolve) => setTimeout(resolve, 20));
-			expect(unhandledRejections).toHaveLength(0);
+			await waitFor(() => {
+				expect(unhandledRejections).toHaveLength(0);
+			});
 		} finally {
 			process.off("unhandledRejection", onUnhandledRejection);
 		}
@@ -240,7 +239,7 @@ describe("NotificationsPage", () => {
 				<NotificationsPage />
 			</>,
 			{
-				route: `/settings/notifications?disabled=${systemTemplates[0].id}`,
+				route: `/settings/notifications?disabled=${mockSystemTemplates[0].id}`,
 				path: "/settings/notifications",
 			},
 		);
@@ -249,13 +248,12 @@ describe("NotificationsPage", () => {
 		expect(capturedRequests).toEqual([
 			{
 				template_disabled_map: {
-					[systemTemplates[0].id]: true,
+					[mockSystemTemplates[0].id]: true,
 				},
 			},
 		]);
 		await waitFor(() => {
 			expect(router.state.location.search).toBe("");
 		});
-		expect(MockUserOwner.id).toBeTruthy();
 	});
 });

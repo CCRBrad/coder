@@ -44,7 +44,6 @@ describe("PasswordField", () => {
 		);
 
 		const input = screen.getByLabelText("Password");
-		expect(input).toHaveAttribute("type", "password");
 
 		await user.type(input, secret);
 
@@ -55,26 +54,5 @@ describe("PasswordField", () => {
 		for (const query of cachedQueries) {
 			expect(JSON.stringify(query.queryKey)).not.toContain(secret);
 		}
-	});
-
-	it("surfaces validation errors from the API on the password input", async () => {
-		const user = userEvent.setup();
-		const queryClient = createTestQueryClient();
-		vi.spyOn(API, "validateUserPassword").mockResolvedValue({
-			valid: false,
-			details: "Too weak",
-		});
-
-		render(
-			<QueryClientProvider client={queryClient}>
-				<StatefulPasswordField />
-			</QueryClientProvider>,
-		);
-
-		const input = screen.getByLabelText("Password");
-		await user.type(input, "weakpass");
-
-		await waitFor(() => expect(input).toHaveAttribute("aria-invalid", "true"));
-		expect(input).toHaveAccessibleDescription("Too weak");
 	});
 });

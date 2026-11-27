@@ -251,7 +251,7 @@ const resolveViewerLanguage = (rawLang: string): SupportedLanguages => {
 		return fromExtension;
 	}
 	if (RegisteredCustomLanguages.has(normalized)) {
-		return normalized as SupportedLanguages;
+		return normalized;
 	}
 	return "text";
 };

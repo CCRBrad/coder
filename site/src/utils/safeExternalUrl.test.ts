@@ -3,8 +3,6 @@ import { parseSafeHttpUrl } from "./safeExternalUrl";
 
 const JAVASCRIPT_URL = `${"javascript"}:alert(1)`;
 const JAVASCRIPT_UPPER_URL = `${"JAVASCRIPT"}:alert(1)`;
-const DATA_HTML_URL = "data:text/html,<script>alert(1)</script>";
-const VBSCRIPT_URL = "vbscript:msgbox('xss')";
 
 describe("parseSafeHttpUrl", () => {
 	it("accepts valid http and https URLs", () => {
@@ -22,8 +20,8 @@ describe("parseSafeHttpUrl", () => {
 	it.each([
 		["javascript scheme", JAVASCRIPT_URL],
 		["uppercase javascript scheme", JAVASCRIPT_UPPER_URL],
-		["data scheme", DATA_HTML_URL],
-		["vbscript scheme", VBSCRIPT_URL],
+		["data scheme", "data:text/html,<script>alert(1)</script>"],
+		["vbscript scheme", "vbscript:msgbox('xss')"],
 		["file scheme", "file:///etc/passwd"],
 		["custom scheme", "vscode://coder.coder-remote/open"],
 		["protocol-relative URL", "//evil.example/path"],

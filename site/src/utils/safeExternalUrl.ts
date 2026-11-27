@@ -1,8 +1,10 @@
 /**
  * Validates and normalizes an external URL, permitting only explicit
- * `http:` and `https:` URLs without ASCII control characters.
+ * `http:` and `https:` URLs without control characters.
  */
-export const parseSafeHttpUrl = (raw?: string | null): string | null => {
+export const parseSafeHttpUrl = (
+	raw: string | null | undefined,
+): string | null => {
 	if (!raw || /\p{Cc}/u.test(raw)) {
 		return null;
 	}

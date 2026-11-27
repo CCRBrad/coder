@@ -25,10 +25,10 @@ import {
 	EmbedContext,
 } from "../components/EmbedContext";
 
-const resolveParentOrigin = (configuredOrigin?: string | null): string => {
+const resolveParentOrigin = (configuredOrigin: string | null): string => {
 	const raw = configuredOrigin?.trim();
 	if (!raw || raw === "*" || raw === "null") {
-		return window.location.origin;
+		return location.origin;
 	}
 	try {
 		const parsed = new URL(raw);
@@ -45,18 +45,16 @@ const resolveParentOrigin = (configuredOrigin?: string | null): string => {
 			) {
 				return `vscode-webview://${parsed.hostname}`;
 			}
-			return window.location.origin;
-		}
-		if (
+		} else if (
 			(parsed.protocol === "http:" || parsed.protocol === "https:") &&
-			parsed.origin === window.location.origin
+			parsed.origin === location.origin
 		) {
 			return parsed.origin;
 		}
 	} catch {
-		return window.location.origin;
+		// Malformed URL falls through to the same-origin default below.
 	}
-	return window.location.origin;
+	return location.origin;
 };
 
 const getBootstrapToken = (data: unknown): string | undefined => {
@@ -189,7 +187,7 @@ const AgentEmbedPage: React.FC = () => {
 		}
 		const candidateUrl = new URL(
 			nextLocation.pathname + nextLocation.search + nextLocation.hash,
-			window.location.origin,
+			location.origin,
 		).toString();
 		const safeUrl = parseSafeHttpUrl(candidateUrl);
 		if (safeUrl) {

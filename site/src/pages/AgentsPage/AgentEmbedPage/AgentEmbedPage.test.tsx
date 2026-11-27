@@ -85,7 +85,7 @@ describe("AgentEmbedPage", () => {
 		await waitFor(() =>
 			expect(postMessageSpy).toHaveBeenCalledWith(
 				{ type: "coder:vscode-ready", payload: { agentId: AGENT_ID } },
-				window.location.origin,
+				location.origin,
 			),
 		);
 		for (const call of postMessageSpy.mock.calls) {
@@ -116,7 +116,7 @@ describe("AgentEmbedPage", () => {
 
 		window.dispatchEvent(
 			new MessageEvent("message", {
-				origin: window.location.origin,
+				origin: location.origin,
 				source: window.parent,
 				data: {
 					type: "coder:vscode-auth-bootstrap",
@@ -144,7 +144,7 @@ describe("AgentEmbedPage", () => {
 		await waitFor(() =>
 			expect(postMessageSpy).toHaveBeenCalledWith(
 				{ type: "coder:vscode-ready", payload: { agentId: AGENT_ID } },
-				window.location.origin,
+				location.origin,
 			),
 		);
 		expect(postMessageSpy).not.toHaveBeenCalledWith(
@@ -167,7 +167,7 @@ describe("AgentEmbedPage", () => {
 
 		window.dispatchEvent(
 			new MessageEvent("message", {
-				origin: window.location.origin,
+				origin: location.origin,
 				source: window.parent,
 				data: {
 					type: "coder:vscode-auth-bootstrap",
@@ -212,7 +212,7 @@ describe("AgentEmbedPage", () => {
 
 		window.dispatchEvent(
 			new MessageEvent("message", {
-				origin: window.location.origin,
+				origin: location.origin,
 				source: window.parent,
 				data: { type: "coder:set-theme", payload: { theme: "dark" } },
 			}),
@@ -236,15 +236,15 @@ describe("AgentEmbedPage", () => {
 			{
 				type: "coder:agent-embed:navigation-blocked",
 				agentId: AGENT_ID,
-				url: `${window.location.origin}/workspaces`,
+				url: `${location.origin}/workspaces`,
 			},
-			window.location.origin,
+			location.origin,
 		);
 
 		await user.click(screen.getByRole("button", { name: "Notify ready" }));
 		expect(postMessageSpy).toHaveBeenCalledWith(
 			{ type: "coder:chat-ready" },
-			window.location.origin,
+			location.origin,
 		);
 		for (const call of postMessageSpy.mock.calls) {
 			expect(call[1]).not.toBe("*");

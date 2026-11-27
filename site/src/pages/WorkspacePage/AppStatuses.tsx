@@ -121,12 +121,9 @@ export const AppStatuses: React.FC<AppStatusesProps> = ({
 								</SafeExternalLink>
 							</Button>
 						) : (
-							<SafeExternalLink
-								href={latestStatus.uri}
-								className="text-xs text-content-secondary"
-							>
+							<span className="text-xs text-content-secondary">
 								{truncateURI(latestStatus.uri)}
-							</SafeExternalLink>
+							</span>
 						))}
 
 					<Tooltip>

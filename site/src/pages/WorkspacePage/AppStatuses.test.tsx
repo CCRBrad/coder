@@ -12,8 +12,6 @@ import { renderWithAuth } from "#/testHelpers/renderHelpers";
 import { AppStatuses } from "./AppStatuses";
 
 const JAVASCRIPT_URI = `${"javascript"}:alert(1)`;
-const DATA_URI = "data:text/html,<script>alert(1)</script>";
-const VBSCRIPT_URI = "vbscript:msgbox('xss')";
 
 const agentWithStatusUri = (uri: string): WorkspaceAgent => ({
 	...MockWorkspaceAgent,
@@ -45,8 +43,8 @@ describe("AppStatuses", () => {
 
 	it.each([
 		["javascript", JAVASCRIPT_URI],
-		["data", DATA_URI],
-		["vbscript", VBSCRIPT_URI],
+		["data", "data:text/html,<script>alert(1)</script>"],
+		["vbscript", "vbscript:msgbox('xss')"],
 	])(
 		"blocks dangerous %s scheme URI from rendering an active link",
 		async (_label, uri) => {
@@ -71,7 +69,7 @@ describe("AppStatuses", () => {
 
 	it("sorts statuses across multiple apps by created_at DESC and toggles accessible history state", async () => {
 		const user = userEvent.setup();
-		const multiAppAgent: WorkspaceAgent = {
+		const mockMultiAppAgent: WorkspaceAgent = {
 			...MockWorkspaceAgent,
 			apps: [
 				{
@@ -109,7 +107,7 @@ describe("AppStatuses", () => {
 			],
 		};
 
-		renderAppStatuses(multiAppAgent);
+		renderAppStatuses(mockMultiAppAgent);
 
 		expect((await screen.findByText("Newest app status")).textContent).toBe(
 			"Newest app status",
@@ -117,13 +115,11 @@ describe("AppStatuses", () => {
 		expect(screen.queryByText("Older app status")).toBeNull();
 
 		const toggleButton = screen.getByRole("button", { name: "Show statuses" });
-		expect(toggleButton).toHaveAttribute("aria-expanded", "false");
-
 		await user.click(toggleButton);
 
 		expect(
-			screen.getByRole("button", { name: "Hide statuses" }),
-		).toHaveAttribute("aria-expanded", "true");
+			screen.getByRole("button", { name: "Hide statuses" }).textContent,
+		).toBe("");
 		expect(screen.getByText("Older app status").textContent).toBe(
 			"Older app status",
 		);

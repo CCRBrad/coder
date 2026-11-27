@@ -429,6 +429,7 @@ const PermissionCheckboxGroup: React.FC<PermissionCheckboxGroupProps> = ({
 	const isResourceIndeterminate =
 		checkedSelectableCount > 0 &&
 		checkedSelectableCount < selectableActionCount;
+	const allActionsNegated = selectableActionCount === 0;
 
 	return (
 		<TableRow>
@@ -439,6 +440,12 @@ const PermissionCheckboxGroup: React.FC<PermissionCheckboxGroupProps> = ({
 							name={resourceKey}
 							checked={
 								isResourceIndeterminate ? "indeterminate" : isResourceChecked
+							}
+							disabled={allActionsNegated}
+							title={
+								allActionsNegated
+									? "All actions on this resource are explicitly denied by this role."
+									: undefined
 							}
 							data-testid={resourceKey}
 							aria-label={resourceKey}
@@ -472,6 +479,12 @@ const PermissionCheckboxGroup: React.FC<PermissionCheckboxGroupProps> = ({
 										<Checkbox
 											name={actionName}
 											checked={isActionChecked}
+											disabled={isNegated}
+											title={
+												isNegated
+													? "This action is explicitly denied by this role."
+													: undefined
+											}
 											aria-label={actionName}
 											onCheckedChange={(checked) =>
 												handleActionCheckChange(actionName, checked === true)

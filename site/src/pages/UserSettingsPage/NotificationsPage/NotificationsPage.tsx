@@ -61,9 +61,17 @@ const NotificationsPage: React.FC = () => {
 		],
 	});
 	const queryClient = useQueryClient();
-	const updatePreferences = useMutation(
-		updateUserNotificationPreferences(user.id, queryClient),
-	);
+	const updatePreferences = useMutation({
+		...updateUserNotificationPreferences(user.id, queryClient),
+		onSuccess: () => {
+			toast.success("Notification preferences updated.");
+		},
+		onError: (error) => {
+			toast.error("Error updating notification preferences.", {
+				description: getErrorDetail(error),
+			});
+		},
+	});
 
 	// Notification emails contain a link to disable a specific notification
 	// template. This functionality is achieved using the query string parameter
@@ -98,7 +106,6 @@ const NotificationsPage: React.FC = () => {
 		systemTemplatesByGroup.data &&
 		customTemplatesByGroup.data &&
 		dispatchMethods.data;
-	// Combine system and custom notification templates without overwriting shared groups.
 	const allTemplatesByGroup = ready
 		? mergeTemplatesByGroup(
 				systemTemplatesByGroup.data,
@@ -144,26 +151,9 @@ const NotificationsPage: React.FC = () => {
 													for (const tpl of templates) {
 														updated[tpl.id] = !checked;
 													}
-													updatePreferences.mutate(
-														{
-															template_disabled_map: updated,
-														},
-														{
-															onSuccess: () => {
-																toast.success(
-																	"Notification preferences updated.",
-																);
-															},
-															onError: (error) => {
-																toast.error(
-																	"Error updating notification preferences.",
-																	{
-																		description: getErrorDetail(error),
-																	},
-																);
-															},
-														},
-													);
+													updatePreferences.mutate({
+														template_disabled_map: updated,
+													});
 												}}
 											/>
 										</div>
@@ -191,29 +181,12 @@ const NotificationsPage: React.FC = () => {
 															id={tmpl.id}
 															checked={!disabled}
 															onCheckedChange={(checked) => {
-																updatePreferences.mutate(
-																	{
-																		template_disabled_map: {
-																			...disabledPreferences.data,
-																			[tmpl.id]: !checked,
-																		},
+																updatePreferences.mutate({
+																	template_disabled_map: {
+																		...disabledPreferences.data,
+																		[tmpl.id]: !checked,
 																	},
-																	{
-																		onSuccess: () => {
-																			toast.success(
-																				"Notification preferences updated.",
-																			);
-																		},
-																		onError: (error) => {
-																			toast.error(
-																				"Error updating notification preferences.",
-																				{
-																					description: getErrorDetail(error),
-																				},
-																			);
-																		},
-																	},
-																);
+																});
 															}}
 														/>
 														<label

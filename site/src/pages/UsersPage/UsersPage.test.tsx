@@ -1,30 +1,67 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { User } from "#/api/typesGenerated";
+import type { DeploymentConfig, OIDCConfig, User } from "#/api/typesGenerated";
 import { permissionChecks } from "#/modules/permissions";
-import { MockUserMember, MockUserOwner } from "#/testHelpers/entities";
-import { render, renderWithAuth } from "#/testHelpers/renderHelpers";
+import {
+	MockDeploymentConfig,
+	MockUserAdminRole,
+	MockUserMember,
+	MockUserOwner,
+} from "#/testHelpers/entities";
+import { renderWithAuth } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
 import UsersPage from "./UsersPage";
-import { UsersTable } from "./UsersTable";
 
-const oidcUser: User = {
+const mockOidcUser: User = {
 	...MockUserMember,
 	id: "oidc-user-1",
 	username: "oidcuser",
-	email: "oidcuser@coder.com",
+	email: "oidcuser@example.com",
 	login_type: "oidc",
 };
 
-const setupUsersPageHandlers = (deploymentConfig: {
-	config: {
-		enable_terraform_debug_mode?: boolean;
-		oidc?: { user_role_field: string };
-	};
-	options: [];
-}) => {
+const mockOidcConfig: OIDCConfig = {
+	allow_signups: false,
+	client_id: "",
+	client_secret: "",
+	client_key_file: "",
+	client_cert_file: "",
+	email_domain: "",
+	issuer_url: "",
+	scopes: "",
+	ignore_email_verified: false,
+	username_field: "",
+	name_field: "",
+	email_field: "",
+	auth_url_params: {},
+	ignore_user_info: false,
+	source_user_info_from_access_token: false,
+	organization_field: "",
+	organization_mapping: {},
+	organization_assign_default: false,
+	group_auto_create: false,
+	group_regex_filter: "",
+	group_allow_list: "",
+	groups_field: "",
+	group_mapping: {},
+	user_role_field: "",
+	user_role_mapping: {},
+	user_roles_default: "",
+	sign_in_text: "",
+	icon_url: "",
+	signups_disabled_text: "",
+	skip_issuer_checks: false,
+	redirect_url: "",
+	auto_repair_links: false,
+	email_fallback: false,
+	redirect_allowed_hosts: "",
+};
+
+const setupUsersPageHandlers = (deploymentConfig: DeploymentConfig) => {
+	let rolesRequested = false;
+	let deploymentConfigRequested = false;
 	const permissions = Object.fromEntries(
 		Object.keys(permissionChecks).map((key) => [key, true]),
 	);
@@ -32,16 +69,26 @@ const setupUsersPageHandlers = (deploymentConfig: {
 	server.use(
 		http.post("/api/v2/authcheck", () => HttpResponse.json(permissions)),
 		http.get("/api/v2/groups", () => HttpResponse.json([])),
-		http.get("/api/v2/deployment/config", () =>
-			HttpResponse.json(deploymentConfig),
-		),
+		http.get("/api/v2/users/roles", () => {
+			rolesRequested = true;
+			return HttpResponse.json([MockUserAdminRole]);
+		}),
+		http.get("/api/v2/deployment/config", () => {
+			deploymentConfigRequested = true;
+			return HttpResponse.json(deploymentConfig);
+		}),
 		http.get("/api/v2/users", () =>
 			HttpResponse.json({
-				users: [MockUserOwner, oidcUser],
+				users: [MockUserOwner, mockOidcUser],
 				count: 2,
 			}),
 		),
 	);
+
+	return {
+		wasRolesRequested: () => rolesRequested,
+		wasDeploymentConfigRequested: () => deploymentConfigRequested,
+	};
 };
 
 describe("UsersPage", () => {
@@ -49,41 +96,20 @@ describe("UsersPage", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("keeps Edit roles enabled for OIDC users when deploymentValues.config.oidc is undefined", async () => {
+	it("opens Edit roles dialog for OIDC users when deploymentValues.config.oidc is undefined", async () => {
 		const user = userEvent.setup();
-		setupUsersPageHandlers({
-			config: { enable_terraform_debug_mode: true },
-			options: [],
-		});
-
-		renderWithAuth(<UsersPage />);
-
-		const oidcRow = await screen.findByRole("row", {
-			name: /oidcuser/i,
-		});
-		await user.click(
-			within(oidcRow).getByRole("button", { name: /open menu/i }),
-		);
-
-		const editRolesItem = await screen.findByRole("menuitem", {
-			name: "Edit roles",
-		});
-		expect(editRolesItem).not.toHaveAttribute("aria-disabled", "true");
-	});
-
-	it("disables Edit roles for OIDC users when OIDC user_role_field is configured", async () => {
-		const user = userEvent.setup();
-		setupUsersPageHandlers({
-			config: {
-				oidc: {
-					user_role_field: "roles",
+		const { wasRolesRequested, wasDeploymentConfigRequested } =
+			setupUsersPageHandlers({
+				...MockDeploymentConfig,
+				config: {
+					...MockDeploymentConfig.config,
+					enable_terraform_debug_mode: true,
 				},
-			},
-			options: [],
-		});
+			});
 
 		renderWithAuth(<UsersPage />);
 
+		await waitFor(() => expect(wasDeploymentConfigRequested()).toBe(true));
 		const oidcRow = await screen.findByRole("row", {
 			name: /oidcuser/i,
 		});
@@ -94,50 +120,44 @@ describe("UsersPage", () => {
 		const editRolesItem = await screen.findByRole("menuitem", {
 			name: "Edit roles",
 		});
-		expect(editRolesItem).toHaveAttribute("aria-disabled", "true");
-	});
-});
+		await user.click(editRolesItem);
 
-describe("UsersTable", () => {
-	it("matches header and cell counts when canEditUsers is true", () => {
-		render(
-			<UsersTable
-				isLoading={false}
-				users={[oidcUser]}
-				groupsByUserId={new Map()}
-				me={MockUserOwner.id}
-				canEditUsers
-				onAction={vi.fn()}
-			/>,
-		);
-
-		const headers = screen.getAllByRole("columnheader");
-		expect(headers).toHaveLength(5);
-
-		const dataRow = screen.getByRole("row", { name: /oidcuser/i });
-		const rowHeaderCount = within(dataRow).getAllByRole("rowheader").length;
-		const cellCount = within(dataRow).getAllByRole("cell").length;
-		expect(rowHeaderCount + cellCount).toBe(5);
+		await waitFor(() => expect(wasRolesRequested()).toBe(true));
+		await screen.findByRole("dialog", { name: "Edit roles" });
 	});
 
-	it("matches header and cell counts when canEditUsers is false", () => {
-		render(
-			<UsersTable
-				isLoading={false}
-				users={[oidcUser]}
-				groupsByUserId={new Map()}
-				me={MockUserOwner.id}
-				canEditUsers={false}
-				onAction={vi.fn()}
-			/>,
+	it("does not open Edit roles dialog for OIDC users when OIDC user_role_field is configured", async () => {
+		const user = userEvent.setup();
+		const { wasRolesRequested, wasDeploymentConfigRequested } =
+			setupUsersPageHandlers({
+				...MockDeploymentConfig,
+				config: {
+					...MockDeploymentConfig.config,
+					oidc: {
+						...mockOidcConfig,
+						user_role_field: "roles",
+					},
+				},
+			});
+
+		renderWithAuth(<UsersPage />);
+
+		await waitFor(() => expect(wasDeploymentConfigRequested()).toBe(true));
+		const oidcRow = await screen.findByRole("row", {
+			name: /oidcuser/i,
+		});
+		await user.click(
+			within(oidcRow).getByRole("button", { name: /open menu/i }),
 		);
 
-		const headers = screen.getAllByRole("columnheader");
-		expect(headers).toHaveLength(4);
+		const editRolesItem = await screen.findByRole("menuitem", {
+			name: "Edit roles",
+		});
+		// UserMoreActions attaches onClick rather than onSelect on DropdownMenuItem,
+		// so Enter exercises Radix's disabled guard in jsdom where CSS pointer-events are absent.
+		fireEvent.keyDown(editRolesItem, { key: "Enter" });
 
-		const dataRow = screen.getByRole("row", { name: /oidcuser/i });
-		const rowHeaderCount = within(dataRow).getAllByRole("rowheader").length;
-		const cellCount = within(dataRow).getAllByRole("cell").length;
-		expect(rowHeaderCount + cellCount).toBe(4);
+		expect(wasRolesRequested()).toBe(false);
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 });

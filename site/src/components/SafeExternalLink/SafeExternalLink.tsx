@@ -4,18 +4,16 @@ type SafeExternalLinkProps = Omit<
 	React.ComponentProps<"a">,
 	"href" | "target" | "rel"
 > & {
-	href?: string | null;
-	fallback?: React.ReactNode;
+	href: string | null | undefined;
 };
 
 /**
  * Renders an external link that opens in a new tab with `rel="noopener noreferrer"`
  * when `href` validates as `http:` or `https:`. Invalid URLs render as a
- * non-interactive `<span>` (or `fallback`) without an `href`.
+ * non-interactive `<span>` without an `href`.
  */
 export const SafeExternalLink: React.FC<SafeExternalLinkProps> = ({
 	href,
-	fallback,
 	children,
 	className,
 	title,
@@ -23,9 +21,6 @@ export const SafeExternalLink: React.FC<SafeExternalLinkProps> = ({
 }) => {
 	const safeUrl = parseSafeHttpUrl(href);
 	if (!safeUrl) {
-		if (fallback !== undefined) {
-			return fallback;
-		}
 		return (
 			<span className={className} title={title}>
 				{children}

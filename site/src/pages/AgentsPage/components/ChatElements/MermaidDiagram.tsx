@@ -1,4 +1,7 @@
-import DOMPurify from "dompurify";
+import DOMPurify, {
+	type UponSanitizeAttributeHook,
+	type UponSanitizeElementHook,
+} from "dompurify";
 import { Maximize2Icon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useIsCodeFenceIncomplete } from "streamdown";
@@ -42,15 +45,6 @@ const forbiddenTags = [
 	"video",
 ];
 
-// Flowchart/swimlane image nodes (`id@{ img: "https://..." }`) and
-// sequence diagram actor icons (`properties A: {"icon": "https://..."}`)
-// make mermaid fetch the image or mount <image> on document.body while
-// laying out the diagram, before any output can be sanitized, so the
-// viewer's IP would leak to the host. Inspect the parsed diagram AST
-// (`diagram.db.getVertices()`, `getActors()`, `getCreatedActors()`,
-// `getDestroyedActors()`) before calling `mermaid.render`, with a
-// fail-closed fallback only when a test mock omits
-// `mermaidAPI.getDiagramFromText`.
 let mermaidQueue: Promise<void> = Promise.resolve();
 
 const enqueueMermaidTask = <T,>(task: () => Promise<T>): Promise<T> => {
@@ -62,25 +56,23 @@ const enqueueMermaidTask = <T,>(task: () => Promise<T>): Promise<T> => {
 	return run;
 };
 
-type DiagramVertex = {
-	img?: unknown;
-};
-
-type DiagramActor = {
-	properties?: {
-		icon?: unknown;
-	};
-};
-
 const hasVertexImage = (vertex: unknown): boolean =>
 	typeof vertex === "object" &&
 	vertex !== null &&
-	Boolean((vertex as DiagramVertex).img);
+	"img" in vertex &&
+	Boolean(vertex.img);
 
 const hasActorIcon = (actor: unknown): boolean =>
 	typeof actor === "object" &&
 	actor !== null &&
-	Boolean((actor as DiagramActor).properties?.icon);
+	"properties" in actor &&
+	typeof actor.properties === "object" &&
+	actor.properties !== null &&
+	"icon" in actor.properties &&
+	Boolean(actor.properties.icon);
+
+const isIterableObject = (value: object): value is Iterable<unknown> =>
+	Symbol.iterator in value && typeof value[Symbol.iterator] === "function";
 
 const collectionHasMatch = (
 	collection: unknown,
@@ -97,15 +89,15 @@ const collectionHasMatch = (
 		}
 		return false;
 	}
-	if (Symbol.iterator in collection) {
-		for (const item of collection as Iterable<unknown>) {
+	if (isIterableObject(collection)) {
+		for (const item of collection) {
 			if (predicate(item)) {
 				return true;
 			}
 		}
 		return false;
 	}
-	for (const item of Object.values(collection as Record<string, unknown>)) {
+	for (const item of Object.values(collection)) {
 		if (predicate(item)) {
 			return true;
 		}
@@ -113,123 +105,39 @@ const collectionHasMatch = (
 	return false;
 };
 
+// Flowchart image nodes and sequence actor icons are fetched by Mermaid
+// during layout before DOMPurify runs, so reject them before rendering.
 const diagramHasImageNodes = (db: unknown): boolean => {
 	if (typeof db !== "object" || db === null) {
 		return false;
 	}
-	const record = db as Record<string, unknown>;
-	const getVertices = record.getVertices;
 	if (
-		typeof getVertices === "function" &&
-		collectionHasMatch((getVertices as () => unknown).call(db), hasVertexImage)
+		"getVertices" in db &&
+		typeof db.getVertices === "function" &&
+		collectionHasMatch(db.getVertices(), hasVertexImage)
 	) {
 		return true;
 	}
-	for (const methodName of [
-		"getActors",
-		"getCreatedActors",
-		"getDestroyedActors",
-	]) {
-		const getter = record[methodName];
-		if (
-			typeof getter === "function" &&
-			collectionHasMatch((getter as () => unknown).call(db), hasActorIcon)
-		) {
-			return true;
-		}
+	if (
+		"getActors" in db &&
+		typeof db.getActors === "function" &&
+		collectionHasMatch(db.getActors(), hasActorIcon)
+	) {
+		return true;
 	}
-	return false;
-};
-
-const decodeMockYamlEscapes = (value: string): string =>
-	value.replace(
-		/\\(?:u\{([0-9a-fA-F]+)\}|U([0-9a-fA-F]{8})|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(.))/g,
-		(
-			_match,
-			braced: string | undefined,
-			hex8: string | undefined,
-			hex4: string | undefined,
-			hex2: string | undefined,
-			other: string | undefined,
-		) => {
-			const hex = braced ?? hex8 ?? hex4 ?? hex2;
-			if (hex !== undefined) {
-				const codePoint = Number.parseInt(hex, 16);
-				return codePoint > 0 && codePoint <= 0x10ffff
-					? String.fromCodePoint(codePoint)
-					: "";
-			}
-			return other ?? "";
-		},
-	);
-
-const hasMockedImageNodeSyntax = (source: string): boolean => {
-	const cleaned = source
-		.replace(/\r\n?/g, "\n")
-		.replace(/^\s*%%(?!\{)[^\n]*\n?/gm, "");
-	const sequencePropertiesPattern =
-		/^\s*properties\s+[^:\n]+:\s*(\{[^\n]*\})/gim;
-	let propMatch = sequencePropertiesPattern.exec(cleaned);
-	while (propMatch !== null) {
-		const decodedProps = decodeMockYamlEscapes(propMatch[1]);
-		if (/(?:^|[\s,{])["']?icon["']?\s*:/i.test(decodedProps)) {
-			return true;
-		}
-		propMatch = sequencePropertiesPattern.exec(cleaned);
+	if (
+		"getCreatedActors" in db &&
+		typeof db.getCreatedActors === "function" &&
+		collectionHasMatch(db.getCreatedActors(), hasActorIcon)
+	) {
+		return true;
 	}
-	let index = 0;
-	while (index < cleaned.length) {
-		const start = cleaned.indexOf("@{", index);
-		if (start === -1) {
-			return false;
-		}
-		index = start + 2;
-		let cursor = index;
-		let depth = 1;
-		let inDoubleQuote = false;
-		let inSingleQuote = false;
-		while (cursor < cleaned.length && depth > 0) {
-			const ch = cleaned[cursor];
-			if (inDoubleQuote) {
-				if (ch === "\\") {
-					cursor += 2;
-					continue;
-				}
-				if (ch === '"') {
-					inDoubleQuote = false;
-				}
-				cursor += 1;
-				continue;
-			}
-			if (inSingleQuote) {
-				if (ch === "'") {
-					if (cleaned[cursor + 1] === "'") {
-						cursor += 2;
-						continue;
-					}
-					inSingleQuote = false;
-				}
-				cursor += 1;
-				continue;
-			}
-			const atTokenStart =
-				cursor === index || /[\s:,[{?-]/.test(cleaned[cursor - 1]);
-			if (ch === '"' && atTokenStart) {
-				inDoubleQuote = true;
-			} else if (ch === "'" && atTokenStart) {
-				inSingleQuote = true;
-			} else if (ch === "{") {
-				depth += 1;
-			} else if (ch === "}") {
-				depth -= 1;
-			}
-			cursor += 1;
-		}
-		const candidate = cleaned.slice(index, cursor);
-		const decoded = decodeMockYamlEscapes(candidate);
-		if (/(?:^|[\s,{?])(?:["']?img["']?)\s*:/i.test(decoded)) {
-			return true;
-		}
+	if (
+		"getDestroyedActors" in db &&
+		typeof db.getDestroyedActors === "function" &&
+		collectionHasMatch(db.getDestroyedActors(), hasActorIcon)
+	) {
+		return true;
 	}
 	return false;
 };
@@ -397,19 +305,14 @@ const renderDiagram = async (
 			if (diagramHasImageNodes(diagram.db)) {
 				throw new Error("Image nodes are not supported in chat diagrams.");
 			}
-		} else if (hasMockedImageNodeSyntax(source)) {
-			throw new Error("Image nodes are not supported in chat diagrams.");
 		}
 		const { svg } = await mermaid.render(`mermaid-${generateUUID()}`, source);
-		const sanitizeElementHook = (node: Node) => {
+		const sanitizeElementHook: UponSanitizeElementHook = (node) => {
 			if (node instanceof Element && node.tagName.toLowerCase() === "style") {
 				node.textContent = stripUnsafeCssUrls(node.textContent ?? "");
 			}
 		};
-		const sanitizeAttributeHook = (
-			_node: Element,
-			data: { attrName: string; attrValue: string; keepAttr: boolean },
-		) => {
+		const sanitizeAttributeHook: UponSanitizeAttributeHook = (_node, data) => {
 			const attrName = data.attrName.toLowerCase();
 			if (attrName === "style" || cssUrlAttributes.has(attrName)) {
 				data.attrValue = stripUnsafeCssUrls(data.attrValue);

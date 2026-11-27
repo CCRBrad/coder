@@ -204,6 +204,10 @@ export const WorkspaceNotifications: React.FC<WorkspaceNotificationsProps> = ({
 			};
 		}
 
+		if (showAlertPendingInQueue) {
+			return;
+		}
+
 		const t = Math.max(
 			0,
 			5000 - dayjs().diff(dayjs(workspace.latest_build.created_at)),

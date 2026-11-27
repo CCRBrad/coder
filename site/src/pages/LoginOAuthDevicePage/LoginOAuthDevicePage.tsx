@@ -16,7 +16,7 @@ import { Welcome } from "#/components/Welcome/Welcome";
 import { sanitizeRedirect } from "#/utils/redirect";
 import LoginOAuthDevicePageView from "./LoginOAuthDevicePageView";
 
-const sanitizeDeviceRedirect = (rawRedirectUrl?: string): string => {
+const sanitizeDeviceRedirect = (rawRedirectUrl: string | undefined): string => {
 	if (!rawRedirectUrl) {
 		return "/";
 	}
