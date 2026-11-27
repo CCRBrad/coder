@@ -42,250 +42,131 @@ const forbiddenTags = [
 	"video",
 ];
 
-// Flowchart image nodes (`id@{ img: "https://..." }`) make mermaid fetch
-// the image while laying out the diagram, before any output can be
-// sanitized, so the viewer's IP would leak to the host. They are
-// rejected up front regardless of quoting, escaping, or key casing.
-const unescapeKeyToken = (raw: string): string =>
-	raw
-		.replace(/\\u\{([0-9a-fA-F]+)\}/g, (_match, hex: string) => {
-			const codePoint = Number.parseInt(hex, 16);
-			return codePoint > 0 && codePoint <= 0x10ffff
-				? String.fromCodePoint(codePoint)
-				: "";
-		})
-		.replace(/\\u([0-9a-fA-F]{4})/g, (_match, hex: string) =>
-			String.fromCharCode(Number.parseInt(hex, 16)),
-		)
-		.replace(/\\x([0-9a-fA-F]{2})/g, (_match, hex: string) =>
-			String.fromCharCode(Number.parseInt(hex, 16)),
-		)
-		.replace(/\\(.)/g, "$1");
+// Flowchart and swimlane image nodes (`id@{ img: "https://..." }`) make
+// mermaid fetch the image while laying out the diagram, before any output
+// can be sanitized, so the viewer's IP would leak to the host.
+// Inspect the parsed diagram AST (`diagram.db.getVertices()`) before
+// calling `mermaid.render`, with a fail-closed fallback only when a test
+// mock omits `mermaidAPI.getDiagramFromText`.
+let mermaidQueue: Promise<void> = Promise.resolve();
 
-const readQuotedYamlString = (
-	source: string,
-	startIndex: number,
-): { value: string; nextIndex: number } | null => {
-	const quote = source[startIndex];
-	let cursor = startIndex + 1;
-	while (cursor < source.length) {
-		const ch = source[cursor];
-		if (quote === '"' && ch === "\\") {
-			cursor += 2;
-			continue;
-		}
-		if (quote === "'" && ch === "'" && source[cursor + 1] === "'") {
-			cursor += 2;
-			continue;
-		}
-		if (ch === quote) {
-			return {
-				value: source.slice(startIndex + 1, cursor),
-				nextIndex: cursor + 1,
-			};
-		}
-		cursor += 1;
-	}
-	return null;
+const enqueueMermaidTask = <T,>(task: () => Promise<T>): Promise<T> => {
+	const run = mermaidQueue.then(task, task);
+	mermaidQueue = run.then(
+		() => undefined,
+		() => undefined,
+	);
+	return run;
 };
 
-const hasImageKeyInCandidate = (source: string, bodyStart: number): boolean => {
-	let cursor = bodyStart;
-	let depth = 1;
-	let keyState: "strict" | "maybe" | "value" = "strict";
-	let atValueStart = false;
+type DiagramVertex = {
+	img?: unknown;
+};
 
-	while (cursor < source.length && depth > 0) {
-		const ch = source[cursor];
+const hasVertexImage = (vertex: unknown): boolean =>
+	typeof vertex === "object" &&
+	vertex !== null &&
+	Boolean((vertex as DiagramVertex).img);
 
-		if (ch === "\n" || ch === "\r") {
-			if (depth === 1) {
-				keyState = atValueStart ? "maybe" : "strict";
-			}
-			cursor += 1;
-			continue;
-		}
-
-		if (/\s/.test(ch)) {
-			cursor += 1;
-			continue;
-		}
-
-		if (
-			ch === "#" &&
-			(depth === 1 && keyState !== "value"
-				? true
-				: cursor > bodyStart && /\s/.test(source[cursor - 1]))
-		) {
-			while (
-				cursor < source.length &&
-				source[cursor] !== "\n" &&
-				source[cursor] !== "\r"
-			) {
-				cursor += 1;
-			}
-			continue;
-		}
-
-		if (ch === "}") {
-			depth -= 1;
-			cursor += 1;
-			if (depth === 1) {
-				keyState = "value";
-				atValueStart = false;
-			}
-			continue;
-		}
-
-		if (depth > 1) {
-			if (ch === "{" || ch === "[") {
-				depth += 1;
-				cursor += 1;
-				continue;
-			}
-			if (ch === "]") {
-				depth -= 1;
-				cursor += 1;
-				continue;
-			}
-			if (
-				(ch === '"' || ch === "'") &&
-				(cursor === bodyStart || /[\s:,[{]/.test(source[cursor - 1]))
-			) {
-				const quoted = readQuotedYamlString(source, cursor);
-				if (!quoted) {
-					return false;
-				}
-				cursor = quoted.nextIndex;
-				continue;
-			}
-			cursor += 1;
-			continue;
-		}
-
-		if (ch === ",") {
-			keyState = "strict";
-			atValueStart = false;
-			cursor += 1;
-			continue;
-		}
-
-		if (keyState === "strict" || keyState === "maybe") {
-			if (ch === '"' || ch === "'") {
-				const quoted = readQuotedYamlString(source, cursor);
-				if (!quoted) {
-					return false;
-				}
-				let lookahead = quoted.nextIndex;
-				while (
-					lookahead < source.length &&
-					(source[lookahead] === " " || source[lookahead] === "\t")
-				) {
-					lookahead += 1;
-				}
-				if (source[lookahead] === ":") {
-					const key = unescapeKeyToken(quoted.value).trim();
-					if (key.toLowerCase() === "img") {
-						return true;
-					}
-					cursor = lookahead + 1;
-					keyState = "value";
-					atValueStart = true;
-					continue;
-				}
-				if (keyState === "strict") {
-					return false;
-				}
-				cursor = quoted.nextIndex;
-				keyState = "value";
-				atValueStart = false;
-				continue;
-			}
-
-			if (/[A-Za-z0-9_\\-]/.test(ch)) {
-				const tokenStart = cursor;
-				while (
-					cursor < source.length &&
-					/[A-Za-z0-9_\\-]/.test(source[cursor])
-				) {
-					cursor += 1;
-				}
-				let lookahead = cursor;
-				while (
-					lookahead < source.length &&
-					(source[lookahead] === " " || source[lookahead] === "\t")
-				) {
-					lookahead += 1;
-				}
-				if (source[lookahead] === ":") {
-					const key = unescapeKeyToken(source.slice(tokenStart, cursor)).trim();
-					if (key.toLowerCase() === "img") {
-						return true;
-					}
-					cursor = lookahead + 1;
-					keyState = "value";
-					atValueStart = true;
-					continue;
-				}
-				if (keyState === "strict") {
-					return false;
-				}
-				keyState = "value";
-				atValueStart = false;
-				continue;
-			}
-
-			if (keyState === "strict") {
-				return false;
-			}
-			keyState = "value";
-		}
-
-		if (atValueStart) {
-			if (ch === '"' || ch === "'") {
-				const quoted = readQuotedYamlString(source, cursor);
-				if (!quoted) {
-					return false;
-				}
-				cursor = quoted.nextIndex;
-				atValueStart = false;
-				continue;
-			}
-			if (ch === "{" || ch === "[") {
-				depth += 1;
-				atValueStart = false;
-				cursor += 1;
-				continue;
+const diagramHasImageNodes = (db: unknown): boolean => {
+	if (typeof db !== "object" || db === null) {
+		return false;
+	}
+	const getVertices = (db as { getVertices?: unknown }).getVertices;
+	if (typeof getVertices !== "function") {
+		return false;
+	}
+	const vertices = (getVertices as () => unknown).call(db);
+	if (!vertices || typeof vertices !== "object") {
+		return false;
+	}
+	if (vertices instanceof Map) {
+		for (const vertex of vertices.values()) {
+			if (hasVertexImage(vertex)) {
+				return true;
 			}
 		}
-
-		atValueStart = false;
-		while (cursor < source.length) {
-			const vch = source[cursor];
-			if (vch === "," || vch === "\n" || vch === "\r" || vch === "}") {
-				break;
+		return false;
+	}
+	if (Symbol.iterator in vertices) {
+		for (const vertex of vertices as Iterable<unknown>) {
+			if (hasVertexImage(vertex)) {
+				return true;
 			}
-			if (vch === "#" && /\s/.test(source[cursor - 1])) {
-				break;
-			}
-			cursor += 1;
+		}
+		return false;
+	}
+	for (const vertex of Object.values(vertices as Record<string, unknown>)) {
+		if (hasVertexImage(vertex)) {
+			return true;
 		}
 	}
-
 	return false;
 };
 
-const hasImageNodeSyntax = (source: string): boolean => {
+const decodeMockYamlEscapes = (value: string): string =>
+	value.replace(
+		/\\(?:u\{([0-9a-fA-F]+)\}|U([0-9a-fA-F]{8})|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(.))/g,
+		(
+			_match,
+			braced: string | undefined,
+			hex8: string | undefined,
+			hex4: string | undefined,
+			hex2: string | undefined,
+			other: string | undefined,
+		) => {
+			const hex = braced ?? hex8 ?? hex4 ?? hex2;
+			if (hex !== undefined) {
+				const codePoint = Number.parseInt(hex, 16);
+				return codePoint > 0 && codePoint <= 0x10ffff
+					? String.fromCodePoint(codePoint)
+					: "";
+			}
+			return other ?? "";
+		},
+	);
+
+const hasMockedImageNodeSyntax = (source: string): boolean => {
+	const cleaned = source
+		.replace(/\r\n?/g, "\n")
+		.replace(/^\s*%%(?!\{)[^\n]*\n?/gm, "");
 	let index = 0;
-	while (index < source.length) {
-		const start = source.indexOf("@{", index);
+	while (index < cleaned.length) {
+		const start = cleaned.indexOf("@{", index);
 		if (start === -1) {
 			return false;
 		}
-		if (hasImageKeyInCandidate(source, start + 2)) {
+		index = start + 2;
+		let cursor = index;
+		let depth = 1;
+		let inDoubleQuote = false;
+		while (cursor < cleaned.length && depth > 0) {
+			const ch = cleaned[cursor];
+			if (inDoubleQuote) {
+				if (ch === "\\") {
+					cursor += 2;
+					continue;
+				}
+				if (ch === '"') {
+					inDoubleQuote = false;
+				}
+				cursor += 1;
+				continue;
+			}
+			if (ch === '"') {
+				inDoubleQuote = true;
+			} else if (ch === "{") {
+				depth += 1;
+			} else if (ch === "}") {
+				depth -= 1;
+			}
+			cursor += 1;
+		}
+		const candidate = cleaned.slice(index, cursor);
+		const decoded = decodeMockYamlEscapes(candidate);
+		if (/(?:^|[\s,{?])(?:["']?img["']?)\s*:/i.test(decoded)) {
 			return true;
 		}
-		index = start + 2;
 	}
 	return false;
 };
@@ -412,66 +293,75 @@ const stripUnsafeCssUrls = (css: string): string => {
 const renderDiagram = async (
 	source: string,
 	isDark: boolean,
-): Promise<string> => {
-	if (hasImageNodeSyntax(source)) {
-		throw new Error("Image nodes are not supported in chat diagrams.");
-	}
-	const { default: mermaid } = await import("mermaid");
-	mermaid.initialize({
-		startOnLoad: false,
-		securityLevel: "strict",
-		suppressErrorRendering: true,
-		theme: isDark ? "dark" : "neutral",
-		// Emitted as font-family in the SVG's own stylesheet, so the
-		// diagram picks up the app font from its container.
-		fontFamily: "inherit",
-		htmlLabels: false,
-		flowchart: { htmlLabels: false },
-		// Keys that %%{init}%% directives inside the diagram source may
-		// not override, on top of mermaid's defaults (securityLevel,
-		// maxTextSize, maxEdges, ...). Directive-supplied CSS and HTML
-		// labels have been the vector for most mermaid advisories.
-		secure: [
-			"secure",
-			"securityLevel",
-			"startOnLoad",
-			"maxTextSize",
-			"suppressErrorRendering",
-			"maxEdges",
-			"htmlLabels",
-			"flowchart",
-			"themeCSS",
-			"fontFamily",
-			"altFontFamily",
-		],
-	});
-	const { svg } = await mermaid.render(`mermaid-${generateUUID()}`, source);
-	const sanitizeElementHook = (node: Node) => {
-		if (node instanceof Element && node.tagName.toLowerCase() === "style") {
-			node.textContent = stripUnsafeCssUrls(node.textContent ?? "");
-		}
-	};
-	const sanitizeAttributeHook = (
-		_node: Element,
-		data: { attrName: string; attrValue: string },
-	) => {
-		const attrName = data.attrName.toLowerCase();
-		if (attrName === "style" || cssUrlAttributes.has(attrName)) {
-			data.attrValue = stripUnsafeCssUrls(data.attrValue);
-		}
-	};
-	DOMPurify.addHook("uponSanitizeElement", sanitizeElementHook);
-	DOMPurify.addHook("uponSanitizeAttribute", sanitizeAttributeHook);
-	try {
-		return DOMPurify.sanitize(svg, {
-			USE_PROFILES: { html: true, svg: true, svgFilters: true },
-			FORBID_TAGS: forbiddenTags,
+): Promise<string> =>
+	enqueueMermaidTask(async () => {
+		const { default: mermaid } = await import("mermaid");
+		mermaid.initialize({
+			startOnLoad: false,
+			securityLevel: "strict",
+			suppressErrorRendering: true,
+			theme: isDark ? "dark" : "neutral",
+			// Emitted as font-family in the SVG's own stylesheet, so the
+			// diagram picks up the app font from its container.
+			fontFamily: "inherit",
+			htmlLabels: false,
+			flowchart: { htmlLabels: false },
+			// Keys that %%{init}%% directives inside the diagram source may
+			// not override, on top of mermaid's defaults (securityLevel,
+			// maxTextSize, maxEdges, ...). Directive-supplied CSS and HTML
+			// labels have been the vector for most mermaid advisories.
+			secure: [
+				"secure",
+				"securityLevel",
+				"startOnLoad",
+				"maxTextSize",
+				"suppressErrorRendering",
+				"maxEdges",
+				"htmlLabels",
+				"flowchart",
+				"themeCSS",
+				"fontFamily",
+				"altFontFamily",
+			],
 		});
-	} finally {
-		DOMPurify.removeHook("uponSanitizeElement", sanitizeElementHook);
-		DOMPurify.removeHook("uponSanitizeAttribute", sanitizeAttributeHook);
-	}
-};
+		if (typeof mermaid.mermaidAPI?.getDiagramFromText === "function") {
+			if (typeof mermaid.parse === "function") {
+				await mermaid.parse(source);
+			}
+			const diagram = await mermaid.mermaidAPI.getDiagramFromText(source);
+			if (diagramHasImageNodes(diagram.db)) {
+				throw new Error("Image nodes are not supported in chat diagrams.");
+			}
+		} else if (hasMockedImageNodeSyntax(source)) {
+			throw new Error("Image nodes are not supported in chat diagrams.");
+		}
+		const { svg } = await mermaid.render(`mermaid-${generateUUID()}`, source);
+		const sanitizeElementHook = (node: Node) => {
+			if (node instanceof Element && node.tagName.toLowerCase() === "style") {
+				node.textContent = stripUnsafeCssUrls(node.textContent ?? "");
+			}
+		};
+		const sanitizeAttributeHook = (
+			_node: Element,
+			data: { attrName: string; attrValue: string },
+		) => {
+			const attrName = data.attrName.toLowerCase();
+			if (attrName === "style" || cssUrlAttributes.has(attrName)) {
+				data.attrValue = stripUnsafeCssUrls(data.attrValue);
+			}
+		};
+		DOMPurify.addHook("uponSanitizeElement", sanitizeElementHook);
+		DOMPurify.addHook("uponSanitizeAttribute", sanitizeAttributeHook);
+		try {
+			return DOMPurify.sanitize(svg, {
+				USE_PROFILES: { html: true, svg: true, svgFilters: true },
+				FORBID_TAGS: forbiddenTags,
+			});
+		} finally {
+			DOMPurify.removeHook("uponSanitizeElement", sanitizeElementHook);
+			DOMPurify.removeHook("uponSanitizeAttribute", sanitizeAttributeHook);
+		}
+	});
 
 /**
  * Renders a fenced ```mermaid block from chat markdown as an SVG

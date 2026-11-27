@@ -1,31 +1,43 @@
 import { screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import type * as MermaidModule from "mermaid";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderComponent } from "#/testHelpers/renderHelpers";
 import { MermaidDiagram } from "./MermaidDiagram";
 
-const mockInitialize = vi.fn();
-const mockRender = vi.fn();
-
-vi.mock("mermaid", () => ({
-	default: {
-		initialize: mockInitialize,
-		render: mockRender,
-	},
+const { mockRender } = vi.hoisted(() => ({
+	mockRender: vi.fn(),
 }));
 
+vi.mock("mermaid", async () => {
+	const actual = await vi.importActual<typeof MermaidModule>("mermaid");
+	return {
+		...actual,
+		default: {
+			...actual.default,
+			render: mockRender,
+		},
+	};
+});
+
 describe("MermaidDiagram", () => {
+	beforeAll(async () => {
+		const { default: mermaid } = await import("mermaid");
+		await mermaid.parse("flowchart LR\n  A-->B");
+		await mermaid.parse("swimlane-beta\n  A-->B");
+	}, 30_000);
+
 	beforeEach(() => {
-		mockInitialize.mockClear();
 		mockRender.mockReset();
 	});
 
-	it("rejects flowchart image nodes across quoted, escaped, and case-insensitive img keys while allowing img text inside values", async () => {
+	it("rejects flowchart image nodes across quoted and escaped img keys while allowing img text inside values", async () => {
 		const maliciousSources = [
 			'flowchart LR\n  A@{ label: "x}y", img: "https://attacker.example/leak.png" }',
 			'flowchart LR\n  A@{ "img": "https://attacker.example/leak.png" }',
 			"flowchart LR\n  A@{ 'img': 'https://attacker.example/leak.png' }",
-			'flowchart LR\n  A@{ "IMG": "https://attacker.example/leak.png" }',
 			'flowchart LR\n  A@{ "i\\u006dg": "https://attacker.example/leak.png" }',
+			'flowchart LR\n  A@{ "\\U00000069mg": "https://attacker.example/leak.png" }',
+			'flowchart LR\n  A@{ "\\x69mg": "https://attacker.example/leak.png" }',
 		];
 
 		for (const source of maliciousSources) {
@@ -44,13 +56,23 @@ describe("MermaidDiagram", () => {
 		mockRender.mockResolvedValue({
 			svg: '<svg viewBox="0 0 10 10"><rect width="10" height="10" /></svg>',
 		});
-		const safeSource = 'flowchart LR\n  A@{ label: "img: safe text" }';
-		renderComponent(
-			<MermaidDiagram source={safeSource} fallback={<pre>{safeSource}</pre>} />,
-		);
-		await screen.findByRole("button", { name: "View diagram full size" });
-		expect(mockRender).toHaveBeenCalledTimes(1);
-	});
+		const safeSources = [
+			'flowchart LR\n  A@{ label: "img: safe text" }',
+			// FlowDB only enables imageSquare on lowercase `img`.
+			'flowchart LR\n  A@{ "IMG": "https://attacker.example/upper.png" }',
+		];
+		for (const safeSource of safeSources) {
+			const { unmount } = renderComponent(
+				<MermaidDiagram
+					source={safeSource}
+					fallback={<pre>{safeSource}</pre>}
+				/>,
+			);
+			await screen.findByRole("button", { name: "View diagram full size" });
+			unmount();
+		}
+		expect(mockRender).toHaveBeenCalledTimes(safeSources.length);
+	}, 20_000);
 
 	it("strips external url() CSS, escaped @import/url(), quoted url() delimiters, foreignObject, and feImage while keeping local fragment urls", async () => {
 		mockRender.mockResolvedValue({
@@ -80,7 +102,10 @@ describe("MermaidDiagram", () => {
 		});
 
 		renderComponent(
-			<MermaidDiagram source="flowchart LR\n A-->B" fallback={<pre>A</pre>} />,
+			<MermaidDiagram
+				source={"flowchart LR\n A-->B"}
+				fallback={<pre>A</pre>}
+			/>,
 		);
 
 		const button = await screen.findByRole("button", {
@@ -96,17 +121,17 @@ describe("MermaidDiagram", () => {
 	});
 
 	it("rejects flowchart image nodes preceded by decoy @{ tokens in labels, comments, or unmatched quotes while allowing safe @{ blocks", async () => {
-		const bypassPayloads = [
+		const imageBypassPayloads = [
 			'flowchart LR\n  A["@{"] --> B@{ img: "https://attacker.example/bypass1.png" }',
 			'%% @{ "\nflowchart LR\n  B@{ img: "https://attacker.example/bypass2.png" }',
 			'flowchart LR\n  A -->|"@{"| B@{ img: "https://attacker.example/bypass3.png" }',
-			'flowchart LR\n  A[It\'s @{] --> B@{ img: "https://attacker.example/bypass4.png" }',
-			'flowchart LR\n  A[3" @{] --> B@{ img: "https://attacker.example/bypass5.png" }',
+			'flowchart LR\n  A["It\'s @{"] --> B@{ img: "https://attacker.example/bypass4.png" }',
+			'flowchart LR\n  A["3#quot; @{"] --> B@{ img: "https://attacker.example/bypass5.png" }',
 			'flowchart LR\n  A@{ label: It\'s a test, img: "https://attacker.example/bypass6.png" }',
 			"flowchart LR\n  A@{ label: 'a\\', img: \"https://attacker.example/bypass7.png\" }",
 		];
 
-		for (const source of bypassPayloads) {
+		for (const source of imageBypassPayloads) {
 			const { unmount } = renderComponent(
 				<MermaidDiagram source={source} fallback={<pre>{source}</pre>} />,
 			);
@@ -117,13 +142,26 @@ describe("MermaidDiagram", () => {
 			);
 			unmount();
 		}
+
+		// Invalid Mermaid syntax containing decoy @{ also fails before render.
+		const invalidSyntaxPayloads = [
+			'flowchart LR\n  A[It\'s @{] --> B@{ img: "https://attacker.example/invalid1.png" }',
+			'flowchart LR\n  A[3" @{] --> B@{ img: "https://attacker.example/invalid2.png" }',
+		];
+		for (const source of invalidSyntaxPayloads) {
+			const { unmount } = renderComponent(
+				<MermaidDiagram source={source} fallback={<pre>{source}</pre>} />,
+			);
+			await screen.findByRole("alert");
+			unmount();
+		}
 		expect(mockRender).not.toHaveBeenCalled();
 
 		const safeControls = [
 			'flowchart LR\n  A["@{"] --> B@{ label: "img: safe text" }',
 			'%% @{ "\nflowchart LR\n  B@{ label: "img: safe text" }',
 			'flowchart LR\n  A -->|"@{"| B@{ label: "img: safe text" }',
-			'flowchart LR\n  A[It\'s @{] --> B@{ label: "img: safe text" }',
+			'flowchart LR\n  A["It\'s @{"] --> B@{ label: "img: safe text" }',
 		];
 
 		mockRender.mockResolvedValue({
@@ -140,6 +178,101 @@ describe("MermaidDiagram", () => {
 			unmount();
 		}
 		expect(mockRender).toHaveBeenCalledTimes(safeControls.length);
+	}, 20_000);
+
+	it("rejects YAML block/flow/alias/explicit-key/swimlane image node bypasses via Mermaid AST inspection without invoking Image or render", async () => {
+		const imageSpy = vi.spyOn(globalThis, "Image");
+		try {
+			const maliciousPayloads = [
+				'flowchart LR\n  A@{\n    label: |\n      hello\n      world\n    img: "https://attacker.example/pipe.png"\n  }',
+				'flowchart LR\n  A@{\n    label: >\n      hello\n      world\n    img: "https://attacker.example/folded.png"\n  }',
+				'flowchart LR\n  A@{\n    label: |2-\n      hello\n    img: "https://attacker.example/chomped.png"\n  }',
+				'flowchart LR\n  A@{\n    label: hello\n      world\n    img: "https://attacker.example/plain-ml.png"\n  }',
+				'flowchart LR\n  A@{\n    arr:\n      - one\n      - two\n    img: "https://attacker.example/list.png"\n  }',
+				'flowchart LR\n  A@{\n    arr:\n    - one\n    - two\n    img: "https://attacker.example/list-unindented.png"\n  }',
+				'flowchart LR\n  A@{\n    label: &x\n      "hello"\n    img: "https://attacker.example/anchor.png"\n  }',
+				'flowchart LR\n  A@{\n    foo.bar: 1\n    img: "https://attacker.example/dotkey.png"\n  }',
+				'flowchart LR\n  A@{\n    foo bar: 1\n    img: "https://attacker.example/spacekey.png"\n  }',
+				'flowchart LR\n  A@{\n    $id: 1\n    img: "https://attacker.example/dollarkey.png"\n  }',
+				'flowchart LR\n  A@{\n    a/b: 1\n    img: "https://attacker.example/slashkey.png"\n  }',
+				'flowchart LR\n  A@{ "\\U00000069mg": "https://attacker.example/u8.png" }',
+				'flowchart LR\r\n  A@{\r\n    label: hello\r\n    img: "https://attacker.example/crlf.png"\r\n  }',
+				'flowchart LR\n  A@{ ? img : "https://attacker.example/explicit.png" }',
+				'flowchart LR\n  A@{\n    ? |-\n      img\n    : "https://attacker.example/explicit-ml.png"\n  }',
+				'flowchart LR\n  A@{\n    x: &k "img"\n    *k : "https://attacker.example/alias.png"\n  }',
+				'flowchart LR\n  A@{ !!str img: "https://attacker.example/tag.png" }',
+				'flowchart LR\n  A@{ &k img: "https://attacker.example/key-anchor.png" }',
+				'swimlane-beta\n  A@{ img: "https://attacker.example/swimlane.png" }',
+				'flowchart LR\n  A@{ label: "line1\n  line2", img: "https://attacker.example/ml-comma.png" }',
+				'flowchart LR\n  A@{\n    nested:\n      text: "line1\nline2"\n    img: "https://attacker.example/col0.png"\n  }',
+			];
+
+			for (const source of maliciousPayloads) {
+				const { unmount } = renderComponent(
+					<MermaidDiagram source={source} fallback={<pre>{source}</pre>} />,
+				);
+				const alert = await screen.findByRole("alert");
+				expect(alert.textContent).toContain(
+					"Image nodes are not supported in chat diagrams.",
+				);
+				unmount();
+			}
+			expect(mockRender).not.toHaveBeenCalled();
+			expect(imageSpy).not.toHaveBeenCalled();
+
+			const safeControls = [
+				'flowchart LR\n  A["@{"] --> B@{ label: "img: safe text" }',
+				'flowchart LR\n  A@{ label: "|\n  img: safe" }',
+				"flowchart LR\n  A@{\n    label: |\n      hello\n      img: safe\n  }",
+				'flowchart LR\n  A@{\n    arr:\n      - "img: safe"\n    label: ok\n  }',
+				'flowchart LR\n  A["It\'s @{"] --> B@{ shape: rect, label: "safe" }',
+			];
+
+			mockRender.mockResolvedValue({
+				svg: '<svg viewBox="0 0 10 10"><rect width="10" height="10" /></svg>',
+			});
+			for (const safeSource of safeControls) {
+				const { unmount } = renderComponent(
+					<MermaidDiagram
+						source={safeSource}
+						fallback={<pre>{safeSource}</pre>}
+					/>,
+				);
+				await screen.findByRole("button", { name: "View diagram full size" });
+				unmount();
+			}
+			expect(mockRender).toHaveBeenCalledTimes(safeControls.length);
+			expect(imageSpy).not.toHaveBeenCalled();
+		} finally {
+			imageSpy.mockRestore();
+		}
+	}, 20_000);
+
+	it("serializes concurrent diagram renders cleanly", async () => {
+		mockRender.mockResolvedValue({
+			svg: '<svg viewBox="0 0 10 10"><rect width="10" height="10" /></svg>',
+		});
+		renderComponent(
+			<>
+				<MermaidDiagram
+					source={
+						'flowchart LR\n  A@{ img: "https://attacker.example/concurrent.png" }'
+					}
+					fallback={<pre>blocked</pre>}
+				/>
+				<MermaidDiagram
+					source={'flowchart LR\n  B@{ label: "safe" }'}
+					fallback={<pre>safe</pre>}
+				/>
+			</>,
+		);
+
+		const alert = await screen.findByRole("alert");
+		expect(alert.textContent).toContain(
+			"Image nodes are not supported in chat diagrams.",
+		);
+		await screen.findByRole("button", { name: "View diagram full size" });
+		expect(mockRender).toHaveBeenCalledTimes(1);
 	});
 
 	it("strips image-set(), -webkit-image-set(), image(), src(), and cross-fade() CSS external URLs in style tags and inline styles", async () => {
@@ -166,7 +299,10 @@ describe("MermaidDiagram", () => {
 		});
 
 		renderComponent(
-			<MermaidDiagram source="flowchart LR\n A-->B" fallback={<pre>A</pre>} />,
+			<MermaidDiagram
+				source={"flowchart LR\n A-->B"}
+				fallback={<pre>A</pre>}
+			/>,
 		);
 
 		const button = await screen.findByRole("button", {
