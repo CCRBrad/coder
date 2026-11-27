@@ -1,9 +1,10 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { API } from "#/api/api";
 import { defaultSchedule } from "#/pages/WorkspaceSettingsPage/WorkspaceSchedulePage/schedule";
 import { MockTemplate } from "#/testHelpers/entities";
 import { render } from "#/testHelpers/renderHelpers";
+import { sortedDays } from "#/utils/schedule";
 import { timeZones } from "#/utils/timeZones";
 import {
 	ttlShutdownAt,
@@ -251,15 +252,6 @@ describe("ttlShutdownAt", () => {
 });
 
 const autoStartDayLabels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const autoStartDays = [
-	"sunday",
-	"monday",
-	"tuesday",
-	"wednesday",
-	"thursday",
-	"friday",
-	"saturday",
-];
 const defaultFormProps: WorkspaceScheduleFormProps = {
 	error: "",
 	initialValues: {
@@ -278,7 +270,7 @@ const defaultFormProps: WorkspaceScheduleFormProps = {
 		allow_user_autostop: true,
 		autostart_requirement: {
 			...MockTemplate.autostart_requirement,
-			days_of_week: autoStartDays,
+			days_of_week: sortedDays,
 		},
 	},
 };
@@ -541,26 +533,66 @@ describe("BUG-019: autostart day intersection", () => {
 });
 
 describe("A11Y-005: unique form control IDs", () => {
-	it("generates distinct DOM IDs across two WorkspaceScheduleForm instances", () => {
+	it("routes label interactions and submissions independently across two WorkspaceScheduleForm instances", async () => {
+		const user = userEvent.setup();
+		const onSubmitFirst = vi.fn();
+		const onSubmitSecond = vi.fn();
+
 		render(
 			<>
-				<WorkspaceScheduleForm {...defaultFormProps} />
-				<WorkspaceScheduleForm {...defaultFormProps} />
+				<section aria-label="First schedule form">
+					<WorkspaceScheduleForm
+						{...defaultFormProps}
+						onSubmit={onSubmitFirst}
+						initialValues={{
+							...defaultFormProps.initialValues,
+							ttl: 8,
+						}}
+					/>
+				</section>
+				<section aria-label="Second schedule form">
+					<WorkspaceScheduleForm
+						{...defaultFormProps}
+						onSubmit={onSubmitSecond}
+						initialValues={{
+							...defaultFormProps.initialValues,
+							ttl: 16,
+						}}
+					/>
+				</section>
 			</>,
 		);
 
-		const controls = [
-			...screen.getAllByRole("switch", { name: /Enable Autostart/i }),
-			...screen.getAllByLabelText("Start time"),
-			...screen.getAllByLabelText("Timezone"),
-			...screen.getAllByRole("checkbox", { name: "Mon" }),
-			...screen.getAllByRole("switch", { name: /Enable Autostop/i }),
-			...screen.getAllByLabelText("Time until shutdown (hours)"),
-		];
+		const firstRegion = screen.getByRole("region", {
+			name: "First schedule form",
+		});
+		const secondRegion = screen.getByRole("region", {
+			name: "Second schedule form",
+		});
 
-		expect(controls).toHaveLength(12);
-		const ids = controls.map((el) => el.id);
-		expect(ids.every((id) => id.length > 0)).toBe(true);
-		expect(new Set(ids).size).toBe(ids.length);
+		await user.click(within(secondRegion).getByText("Mon"));
+		const secondTtl = within(secondRegion).getByLabelText(
+			"Time until shutdown (hours)",
+		);
+		await user.clear(secondTtl);
+		await user.type(secondTtl, "12");
+
+		await user.click(
+			within(firstRegion).getByRole("button", { name: /save/i }),
+		);
+		await user.click(
+			within(secondRegion).getByRole("button", { name: /save/i }),
+		);
+
+		await waitFor(() => {
+			expect(onSubmitFirst).toHaveBeenCalledWith(
+				expect.objectContaining({ monday: true, ttl: 8 }),
+				expect.anything(),
+			);
+			expect(onSubmitSecond).toHaveBeenCalledWith(
+				expect.objectContaining({ monday: false, ttl: 12 }),
+				expect.anything(),
+			);
+		});
 	});
 });

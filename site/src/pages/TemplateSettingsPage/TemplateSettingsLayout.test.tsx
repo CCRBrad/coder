@@ -1,14 +1,54 @@
-import { screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
+import { useState } from "react";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { AppProviders } from "#/App";
+import { API } from "#/api/api";
+import { templateByNameKey } from "#/api/queries/templates";
+import { RequireAuth } from "#/contexts/auth/RequireAuth";
+import { DashboardLayout } from "#/modules/dashboard/DashboardLayout";
 import { MockTemplate } from "#/testHelpers/entities";
 import {
+	createTestQueryClient,
 	renderWithTemplateSettingsLayout,
 	waitForLoaderToBeRemoved,
 } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
+import {
+	TemplateSettingsLayout,
+	useTemplateSettings,
+} from "./TemplateSettingsLayout";
+
+const DraftFormChild: React.FC<{ onSave: (value: string) => void }> = ({
+	onSave,
+}) => {
+	const { template } = useTemplateSettings();
+	const [draft, setDraft] = useState(template.display_name);
+
+	return (
+		<form
+			onSubmit={(event) => {
+				event.preventDefault();
+				onSave(draft);
+			}}
+		>
+			<label htmlFor="draft-display-name">Display name</label>
+			<input
+				id="draft-display-name"
+				value={draft}
+				onChange={(event) => setDraft(event.target.value)}
+			/>
+			<button type="submit">Save draft</button>
+		</form>
+	);
+};
 
 describe("TemplateSettingsLayout", () => {
-	it("surfaces the real server error alert instead of spinning on 403", async () => {
+	it("skips authorization check when initial template fetch fails with 403", async () => {
+		const checkAuthSpy = vi.spyOn(API, "checkAuthorization");
+		const onSave = vi.fn();
+
 		server.use(
 			http.get(
 				"/api/v2/organizations/:organizationId/templates/:templateId",
@@ -23,43 +63,90 @@ describe("TemplateSettingsLayout", () => {
 			),
 		);
 
-		renderWithTemplateSettingsLayout(<div>Settings body</div>, {
+		renderWithTemplateSettingsLayout(<DraftFormChild onSave={onSave} />, {
 			route: `/templates/${MockTemplate.name}/settings/general`,
 			path: "/templates/:template/settings/general",
 		});
 
 		await waitForLoaderToBeRemoved();
-
-		const alert = await screen.findByRole("alert");
-		expect(alert).toHaveTextContent("Forbidden");
-		expect(alert).toHaveTextContent("Missing update permission");
-		expect(alert).not.toHaveTextContent("Something went wrong.");
-		screen.getByRole("link", { name: "Go to workspaces" });
+		await screen.findByRole("alert");
+		expect(checkAuthSpy).not.toHaveBeenCalledWith(
+			expect.objectContaining({
+				checks: expect.objectContaining({
+					canUpdateTemplate: expect.anything(),
+				}),
+			}),
+		);
+		expect(screen.queryByRole("textbox", { name: "Display name" })).toBeNull();
 	});
 
-	it("surfaces the real server error alert instead of spinning on 404", async () => {
+	it("preserves child form state when a background refetch fails", async () => {
+		const user = userEvent.setup();
+		const onSave = vi.fn();
+		let failRefetch = false;
+
 		server.use(
 			http.get(
 				"/api/v2/organizations/:organizationId/templates/:templateId",
-				() =>
-					HttpResponse.json(
-						{
-							message: "Template not found.",
-						},
-						{ status: 404 },
-					),
+				() => {
+					if (failRefetch) {
+						return HttpResponse.json(
+							{ message: "Temporary server error" },
+							{ status: 500 },
+						);
+					}
+					return HttpResponse.json(MockTemplate);
+				},
 			),
 		);
 
-		renderWithTemplateSettingsLayout(<div>Settings body</div>, {
-			route: `/templates/${MockTemplate.name}/settings/general`,
-			path: "/templates/:template/settings/general",
+		const queryClient = createTestQueryClient();
+		const router = createMemoryRouter(
+			[
+				{
+					element: <RequireAuth />,
+					children: [
+						{
+							element: <DashboardLayout />,
+							children: [
+								{
+									element: <TemplateSettingsLayout />,
+									children: [
+										{
+											path: "/templates/:template/settings/general",
+											element: <DraftFormChild onSave={onSave} />,
+										},
+									],
+								},
+							],
+						},
+					],
+				},
+			],
+			{ initialEntries: [`/templates/${MockTemplate.name}/settings/general`] },
+		);
+
+		render(
+			<AppProviders queryClient={queryClient}>
+				<RouterProvider router={router} />
+			</AppProviders>,
+		);
+
+		const input = await screen.findByRole("textbox", { name: "Display name" });
+		await user.clear(input);
+		await user.type(input, "Unsaved Template Name");
+
+		failRefetch = true;
+		await queryClient.invalidateQueries({
+			queryKey: templateByNameKey("default", MockTemplate.name),
 		});
 
-		await waitForLoaderToBeRemoved();
+		await screen.findByRole("alert");
+		expect(input).toHaveValue("Unsaved Template Name");
 
-		const alert = await screen.findByRole("alert");
-		expect(alert).toHaveTextContent("Template not found.");
-		expect(alert).not.toHaveTextContent("Something went wrong.");
+		await user.click(screen.getByRole("button", { name: "Save draft" }));
+		await waitFor(() => {
+			expect(onSave).toHaveBeenCalledWith("Unsaved Template Name");
+		});
 	});
 });

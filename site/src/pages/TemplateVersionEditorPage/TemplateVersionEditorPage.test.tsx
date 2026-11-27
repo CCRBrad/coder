@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import WS from "jest-websocket-mock";
 import { HttpResponse, http } from "msw";
+import { useState } from "react";
 import { QueryClient } from "react-query";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { AppProviders } from "#/App";
@@ -679,7 +680,7 @@ describe("Find entrypoint", () => {
 test("Submits missing variables directly on initial load with job.file_id and provisionerTags", async () => {
 	const user = userEvent.setup();
 	const customTags = { scope: "organization", env: "prod" };
-	const versionWithMissingVars: TemplateVersion = {
+	const mockVersionWithMissingVars: TemplateVersion = {
 		...MockTemplateVersion,
 		job: {
 			...MockTemplateVersion.job,
@@ -699,7 +700,7 @@ test("Submits missing variables directly on initial load with job.file_id and pr
 	server.use(
 		http.get(
 			"/api/v2/organizations/:org/templates/:template/versions/:version",
-			() => HttpResponse.json(versionWithMissingVars),
+			() => HttpResponse.json(mockVersionWithMissingVars),
 		),
 		http.get("/api/v2/templateversions/:version/variables", () =>
 			HttpResponse.json([MockTemplateVersionVariable1]),
@@ -759,34 +760,55 @@ test("Prefills current filename in RenameFileDialog without clearing and uses un
 	});
 });
 
-test("Assigns distinct DOM IDs to CreateFileDialog and RenameFileDialog inputs", () => {
-	renderWithProviders(
-		<>
-			<CreateFileDialog
-				open
-				onClose={vi.fn()}
-				onConfirm={vi.fn()}
-				checkExists={() => false}
-				fileTree={{ "main.tf": "" }}
-			/>
-			<RenameFileDialog
-				open
-				onClose={vi.fn()}
-				onConfirm={vi.fn()}
-				checkExists={() => false}
-				filename="main.tf"
-				fileTree={{ "main.tf": "" }}
-			/>
-		</>,
-	);
+test("Handles File Path label interactions in CreateFileDialog and RenameFileDialog independently", async () => {
+	const user = userEvent.setup();
+	const onCreateConfirm = vi.fn();
+	const onRenameConfirm = vi.fn();
 
-	const inputs = screen.getAllByLabelText("File Path");
-	expect(inputs).toHaveLength(2);
-	expect(inputs[0].id).not.toBe("");
-	expect(inputs[0].id).not.toBe(inputs[1].id);
+	const DialogHarness = () => {
+		const [mode, setMode] = useState<"create" | "rename" | null>("create");
+		return (
+			<>
+				<CreateFileDialog
+					open={mode === "create"}
+					onClose={() => setMode("rename")}
+					onConfirm={(path) => {
+						onCreateConfirm(path);
+						setMode("rename");
+					}}
+					checkExists={() => false}
+					fileTree={{ "main.tf": "" }}
+				/>
+				<RenameFileDialog
+					open={mode === "rename"}
+					onClose={() => setMode(null)}
+					onConfirm={(path) => {
+						onRenameConfirm(path);
+						setMode(null);
+					}}
+					checkExists={() => false}
+					filename="main.tf"
+					fileTree={{ "main.tf": "" }}
+				/>
+			</>
+		);
+	};
+
+	renderWithProviders(<DialogHarness />);
+
+	await user.click(screen.getByText("File Path"));
+	await user.keyboard("new-file.tf");
+	await user.click(screen.getByRole("button", { name: "Create" }));
+
+	await user.click(await screen.findByText("File Path"));
+	await user.keyboard(".bak");
+	await user.click(screen.getByRole("button", { name: "Rename" }));
+
+	expect(onCreateConfirm).toHaveBeenCalledWith("new-file.tf");
+	expect(onRenameConfirm).toHaveBeenCalledWith("main.tf.bak");
 });
 
-test("Uses accessible Radix Tabs and labeled close button for the bottom panel", async () => {
+test("Switches tabs with ArrowRight and restores focus when closing the bottom panel", async () => {
 	const user = userEvent.setup();
 	renderWithAuth(
 		<TemplateVersionEditor
@@ -795,7 +817,15 @@ test("Uses accessible Radix Tabs and labeled close button for the bottom panel",
 			fileTree={{ "main.tf": 'resource "null_resource" "test" {}' }}
 			onFileTreeChange={vi.fn()}
 			buildLogs={MockWorkspaceBuildLogs}
-			resources={[MockWorkspaceResource]}
+			resources={[
+				MockWorkspaceResource,
+				{
+					...MockWorkspaceResource,
+					id: "hidden-resource",
+					name: "hidden-resource",
+					hide: true,
+				},
+			]}
 			isBuilding={false}
 			canPublish
 			onPreview={vi.fn()}
@@ -817,20 +847,24 @@ test("Uses accessible Radix Tabs and labeled close button for the bottom panel",
 
 	await waitForLoaderToBeRemoved();
 
-	await screen.findByRole("tablist");
 	const outputTab = screen.getByRole("tab", { name: "Output" });
 	const resourcesTab = screen.getByRole("tab", { name: "Resources" });
 
 	await user.click(outputTab);
-	expect(outputTab).toHaveAttribute("aria-selected", "true");
-	screen.getByRole("tabpanel");
+	screen.getByRole("tab", { name: "Output", selected: true });
+	await screen.findByRole("link", { name: /view raw logs/i });
 
 	outputTab.focus();
 	await user.keyboard("{ArrowRight}");
-	expect(resourcesTab).toHaveAttribute("aria-selected", "true");
-	screen.getByRole("tabpanel");
+	screen.getByRole("tab", { name: "Resources", selected: true });
+	expect(screen.queryByRole("link", { name: /view raw logs/i })).toBeNull();
+	await user.click(
+		screen.getByRole("button", { name: /show hidden resources/i }),
+	);
+	screen.getByRole("button", { name: /hide resources/i });
 
 	const closeButton = screen.getByRole("button", { name: /close panel/i });
 	await user.click(closeButton);
-	expect(screen.queryByRole("tabpanel")).toBeNull();
+	expect(document.activeElement).toBe(resourcesTab);
+	expect(screen.queryByRole("tab", { selected: true })).toBeNull();
 });

@@ -1,7 +1,7 @@
-import { ttlMsToAutostop } from "./ttl";
+import { type Autostop, ttlMsToAutostop } from "./ttl";
 
 describe("ttlMsToAutostop", () => {
-	it.each<[number | undefined, { autostopEnabled: boolean; ttl: number }]>([
+	it.each<[number | undefined, Autostop]>([
 		[undefined, { autostopEnabled: false, ttl: 0 }],
 		[0, { autostopEnabled: false, ttl: 0 }],
 		[720_000, { autostopEnabled: true, ttl: 0.2 }],

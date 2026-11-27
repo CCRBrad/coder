@@ -4,6 +4,7 @@ import {
 	activeTimePercentage,
 	appUsageKey,
 	formatTime,
+	parseStringListParameter,
 	upperBoundLabel,
 } from "./utils";
 
@@ -97,5 +98,17 @@ describe("formatTime", () => {
 		[5400, "1.5 hours"],
 	])("formats %d seconds as %s", (seconds, expected) => {
 		expect(formatTime(seconds)).toBe(expected);
+	});
+});
+
+describe("parseStringListParameter", () => {
+	it.each<[string, string[] | undefined]>([
+		['["a","b"]', ["a", "b"]],
+		["[invalid-json", undefined],
+		['{"a":1}', undefined],
+		["42", undefined],
+		["[1, 2]", undefined],
+	])("parses %s as %p", (input, expected) => {
+		expect(parseStringListParameter(input)).toEqual(expected);
 	});
 });

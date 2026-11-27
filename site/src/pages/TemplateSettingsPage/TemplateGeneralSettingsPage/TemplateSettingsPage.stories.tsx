@@ -148,6 +148,33 @@ export const DoesNotDeprecateWithoutAccessControl: Story = {
 	},
 };
 
+export const ForbiddenError: Story = {
+	parameters: {
+		queries: [],
+	},
+	beforeEach: () => {
+		spyOn(API, "getTemplateByName").mockRejectedValue(
+			mockApiError({
+				message: "Forbidden",
+				detail: "Missing update permission",
+			}),
+		);
+	},
+};
+
+export const NotFoundError: Story = {
+	parameters: {
+		queries: [],
+	},
+	beforeEach: () => {
+		spyOn(API, "getTemplateByName").mockRejectedValue(
+			mockApiError({
+				message: "Template not found.",
+			}),
+		);
+	},
+};
+
 async function fillAndSubmitForm(
 	canvas: ReturnType<typeof within>,
 	user: ReturnType<typeof userEvent.setup>,

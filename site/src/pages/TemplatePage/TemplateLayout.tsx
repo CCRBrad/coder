@@ -76,7 +76,7 @@ export const TemplateLayout: React.FC<React.PropsWithChildren> = ({
 	const { user: me } = useAuthenticated();
 	const { organization: organizationName = "default", template: templateName } =
 		useParams() as { organization?: string; template: string };
-	const { data, error, isLoading } = useQuery({
+	const { data, error } = useQuery({
 		queryKey: templateLayoutKey(organizationName, templateName),
 		queryFn: () => fetchTemplate(organizationName, templateName),
 	});
@@ -104,15 +104,16 @@ export const TemplateLayout: React.FC<React.PropsWithChildren> = ({
 	const { workspace_prebuilds: isWorkspacePrebuildsEnabled } =
 		useFeatureVisibility();
 
-	if (error || workspacePermissionsQuery.error) {
+	const combinedError = error ?? workspacePermissionsQuery.error;
+	if (combinedError && (!data || !workspacePermissionsQuery.data)) {
 		return (
 			<div className="p-4">
-				<ErrorAlert error={error ?? workspacePermissionsQuery.error} />
+				<ErrorAlert error={combinedError} />
 			</div>
 		);
 	}
 
-	if (isLoading || !data || !workspacePermissionsQuery.data) {
+	if (!data || !workspacePermissionsQuery.data) {
 		return <Loader />;
 	}
 
@@ -166,6 +167,7 @@ export const TemplateLayout: React.FC<React.PropsWithChildren> = ({
 			</LinkTabs>
 
 			<Margins>
+				{combinedError && <ErrorAlert error={combinedError} className="mb-4" />}
 				<TemplateLayoutContext.Provider value={data}>
 					<Suspense fallback={<Loader />}>{children}</Suspense>
 				</TemplateLayoutContext.Provider>

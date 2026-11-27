@@ -830,10 +830,7 @@ const WorkspaceAppStatusLinks: React.FC<WorkspaceAppStatusLinksProps> = ({
 		? findWorkspaceAppWithAgent(workspace, status.agent_id, status.app_id)
 		: undefined;
 	const isFileUri = Boolean(status?.uri?.toLowerCase().startsWith("file://"));
-	const safeStatusUri =
-		status?.uri && status.uri !== "n/a" && !isFileUri
-			? parseSafeHttpUrl(status.uri)
-			: null;
+	const safeStatusUri = parseSafeHttpUrl(status?.uri);
 
 	return (
 		<>
@@ -845,23 +842,27 @@ const WorkspaceAppStatusLinks: React.FC<WorkspaceAppStatusLinksProps> = ({
 				/>
 			)}
 
-			{status?.uri &&
-				status.uri !== "n/a" &&
-				(isFileUri ? (
-					<BaseIconLink label={status.uri} onClick={() => {}}>
-						<FileIcon />
+			{status?.uri && isFileUri ? (
+				<TooltipProvider>
+					<Tooltip>
+						<TooltipTrigger className="inline-flex size-10 shrink-0 items-center justify-center rounded-md border border-solid border-border bg-transparent px-2 text-content-secondary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-content-link [&>svg]:size-icon-lg [&>svg]:p-0.5">
+							<FileIcon aria-hidden />
+							<span className="sr-only">{status.uri}</span>
+						</TooltipTrigger>
+						<TooltipContent>{status.uri}</TooltipContent>
+					</Tooltip>
+				</TooltipProvider>
+			) : (
+				safeStatusUri && (
+					<BaseIconLink
+						label={safeStatusUri}
+						href={safeStatusUri}
+						target="_blank"
+					>
+						<ExternalLinkIcon />
 					</BaseIconLink>
-				) : (
-					safeStatusUri && (
-						<BaseIconLink
-							label={safeStatusUri}
-							href={safeStatusUri}
-							target="_blank"
-						>
-							<ExternalLinkIcon />
-						</BaseIconLink>
-					)
-				))}
+				)
+			)}
 		</>
 	);
 };
@@ -1005,6 +1006,18 @@ const BaseIconLink: React.FC<BaseIconLinkProps> = ({
 	...rest
 }) => {
 	const loadingClass = isLoading ? "animate-pulse" : "";
+	const content = (
+		<>
+			{children}
+			<span className="sr-only">{label}</span>
+		</>
+	);
+	const handleAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+		e.stopPropagation();
+		if (rest.href !== undefined) {
+			rest.onClick?.(e);
+		}
+	};
 
 	return (
 		<TooltipProvider>
@@ -1021,26 +1034,18 @@ const BaseIconLink: React.FC<BaseIconLinkProps> = ({
 								<SafeExternalLink
 									className={loadingClass}
 									href={rest.href}
-									onClick={(e) => {
-										e.stopPropagation();
-										rest.onClick?.(e);
-									}}
+									onClick={handleAnchorClick}
 								>
-									{children}
-									<span className="sr-only">{label}</span>
+									{content}
 								</SafeExternalLink>
 							) : (
 								<a
 									target={rest.target}
 									className={loadingClass}
 									href={rest.href}
-									onClick={(e) => {
-										e.stopPropagation();
-										rest.onClick?.(e);
-									}}
+									onClick={handleAnchorClick}
 								>
-									{children}
-									<span className="sr-only">{label}</span>
+									{content}
 								</a>
 							)}
 						</Button>
@@ -1055,8 +1060,7 @@ const BaseIconLink: React.FC<BaseIconLinkProps> = ({
 							}}
 							disabled={isLoading}
 						>
-							{children}
-							<span className="sr-only">{label}</span>
+							{content}
 						</Button>
 					)}
 				</TooltipTrigger>

@@ -145,6 +145,8 @@ export const TemplateVersionEditor: React.FC<TemplateVersionEditorProps> = ({
 	const [deleteFileOpen, setDeleteFileOpen] = useState<string>();
 	const [renameFileOpen, setRenameFileOpen] = useState<string>();
 	const [dirty, setDirty] = useState(false);
+	const logsTabRef = useRef<HTMLButtonElement>(null);
+	const resourcesTabRef = useRef<HTMLButtonElement>(null);
 	const matchingProvisioners = templateVersion.matched_provisioners?.count;
 	const availableProvisioners = templateVersion.matched_provisioners?.available;
 
@@ -472,19 +474,19 @@ export const TemplateVersionEditor: React.FC<TemplateVersionEditorProps> = ({
 									selectedTab && "border-0 border-b border-solid border-border",
 								)}
 							>
-								<TabsList className="border-0 gap-0">
+								<TabsList variant="insideBox" className="border-0">
 									<TabsTrigger
+										ref={logsTabRef}
 										value="logs"
 										disabled={!buildLogs}
-										className={tabTriggerClassName}
 									>
 										Output
 									</TabsTrigger>
 
 									<TabsTrigger
+										ref={resourcesTabRef}
 										value="resources"
 										disabled={!canPublish}
-										className={tabTriggerClassName}
 									>
 										Resources
 									</TabsTrigger>
@@ -508,13 +510,18 @@ export const TemplateVersionEditor: React.FC<TemplateVersionEditorProps> = ({
 										variant="subtle"
 										aria-label="Close panel"
 										onClick={() => {
+											if (selectedTab === "logs") {
+												logsTabRef.current?.focus();
+											} else if (selectedTab === "resources") {
+												resourcesTabRef.current?.focus();
+											}
 											setSelectedTab(undefined);
 										}}
 										className={cn(
 											(selectedTab !== "logs" || !gotBuildLogs) && "ml-auto",
 										)}
 									>
-										<XIcon aria-hidden="true" />
+										<XIcon aria-hidden />
 									</Button>
 								)}
 							</div>
@@ -638,15 +645,3 @@ const useLeaveSiteWarning = (enabled: boolean) => {
 		},
 	});
 };
-
-const tabTriggerClassName = cn(
-	"p-3 text-[10px] uppercase tracking-[0.5px] font-medium bg-transparent font-[inherit] border-0 mb-0",
-	"text-content-secondary transition-all duration-150",
-	"flex gap-2 items-center justify-center relative",
-	"[&_svg]:max-w-3 [&_svg]:max-h-3",
-	"enabled:cursor-pointer",
-	"hover:enabled:text-content-primary",
-	"disabled:text-content-disabled",
-	"data-[state=active]:text-content-primary",
-	"data-[state=active]:after:content-[''] data-[state=active]:after:block data-[state=active]:after:w-full data-[state=active]:after:h-px data-[state=active]:after:bg-surface-invert-primary data-[state=active]:after:absolute data-[state=active]:after:-bottom-px",
-);

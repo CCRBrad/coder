@@ -59,6 +59,7 @@ import {
 	appUsageKey,
 	formatTime,
 	lastWeeks,
+	parseStringListParameter,
 	upperBoundLabel,
 } from "./utils";
 import { numberOfWeeksOptions, WeekPicker } from "./WeekPicker";
@@ -647,31 +648,25 @@ const ParameterUsageLabel: React.FC<ParameterUsageLabelProps> = ({
 	}
 
 	if (parameter.type === "list(string)") {
-		let parsedValues: string[] | undefined;
-		try {
-			const parsed: unknown = JSON.parse(usage.value);
-			if (
-				Array.isArray(parsed) &&
-				parsed.every((v): v is string => typeof v === "string")
-			) {
-				parsedValues = parsed;
-			}
-		} catch {
-			parsedValues = undefined;
-		}
+		const parsedValues = parseStringListParameter(usage.value);
 		if (!parsedValues) {
 			return <TextValue>{usage.value}</TextValue>;
 		}
+		const seenCounts = new Map<string, number>();
 		return (
 			<div className="flex gap-2 flex-wrap">
-				{parsedValues.map((v, i) => (
-					<div
-						key={i}
-						className="rounded-full whitespace-nowrap bg-surface-quaternary py-0.5 px-3"
-					>
-						{v}
-					</div>
-				))}
+				{parsedValues.map((v) => {
+					const count = (seenCounts.get(v) ?? 0) + 1;
+					seenCounts.set(v, count);
+					return (
+						<div
+							key={`${v}-${count}`}
+							className="rounded-full whitespace-nowrap bg-surface-quaternary py-0.5 px-3"
+						>
+							{v}
+						</div>
+					);
+				})}
 			</div>
 		);
 	}

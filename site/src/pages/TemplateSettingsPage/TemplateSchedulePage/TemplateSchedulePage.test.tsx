@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { API } from "#/api/api";
@@ -496,9 +496,9 @@ describe("TemplateSchedulePage", () => {
 		await user.click(saveButton);
 
 		expect(updateSpy).not.toHaveBeenCalled();
-		screen.getByRole("dialog");
+		const dialog = await screen.findByRole("dialog");
 
-		await user.click(screen.getByTestId("confirm-button"));
+		await user.click(within(dialog).getByRole("button", { name: "Submit" }));
 		await waitFor(() => {
 			expect(updateSpy).toHaveBeenCalledTimes(1);
 		});
@@ -517,10 +517,11 @@ describe("TemplateSchedulePage", () => {
 			/>,
 		);
 
-		const monButton = screen.getByRole("button", { name: "Mon" });
-		const tueButton = screen.getByRole("button", { name: "Tue" });
-		expect(monButton).toHaveAttribute("aria-pressed", "true");
-		expect(tueButton).toHaveAttribute("aria-pressed", "false");
+		screen.getByRole("button", { name: "Mon", pressed: true });
+		const tueButton = screen.getByRole("button", {
+			name: "Tue",
+			pressed: false,
+		});
 
 		await user.click(tueButton);
 		expect(onChange).toHaveBeenCalledWith(["monday", "tuesday"]);

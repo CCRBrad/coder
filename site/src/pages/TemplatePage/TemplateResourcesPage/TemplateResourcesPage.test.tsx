@@ -3,6 +3,7 @@ import { HttpResponse, http } from "msw";
 import { QueryClient } from "react-query";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { AppProviders } from "#/App";
+import { templateLayoutKey } from "#/api/queries/templates";
 import { RequireAuth } from "#/contexts/auth/RequireAuth";
 import {
 	MockTemplate,
@@ -99,7 +100,10 @@ describe("TemplateResourcesPage", () => {
 
 		currentVersion = "v2";
 		await sharedQueryClient.invalidateQueries({
-			predicate: (query) => query.queryKey.includes(MockTemplate.name),
+			queryKey: templateLayoutKey(
+				MockTemplate.organization_name,
+				MockTemplate.name,
+			),
 		});
 		renderResources();
 		await screen.findByText("resource-v2");

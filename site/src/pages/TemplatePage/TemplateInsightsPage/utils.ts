@@ -55,6 +55,7 @@ export const accountingRowDescription = (
 export const upperBoundLabel = (usage: TemplateAppUsage, value: string) =>
 	usage.seconds_is_upper_bound ? `Up to ${value}` : value;
 
+/** Formats a duration in seconds as seconds, minutes, or hours. */
 export function formatTime(seconds: number): string {
 	let value: {
 		amount: number;
@@ -83,4 +84,20 @@ export function formatTime(seconds: number): string {
 	const unit = formattedAmount === "1" ? value.unit.slice(0, -1) : value.unit;
 
 	return `${formattedAmount} ${unit}`;
+}
+
+/** Parses a JSON-encoded `list(string)` parameter value, or returns undefined if invalid. */
+export function parseStringListParameter(value: string): string[] | undefined {
+	try {
+		const parsed: unknown = JSON.parse(value);
+		if (
+			Array.isArray(parsed) &&
+			parsed.every((v): v is string => typeof v === "string")
+		) {
+			return parsed;
+		}
+	} catch {
+		return undefined;
+	}
+	return undefined;
 }

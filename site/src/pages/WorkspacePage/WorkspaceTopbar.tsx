@@ -38,7 +38,7 @@ import { WorkspaceScheduleControls } from "./WorkspaceScheduleControls";
 
 const BREADCRUMB_SEGMENT_CLASS = cn(
 	"flex items-center flex-row flex-nowrap gap-2",
-	"max-w-40 whitespace-nowrap border-0 bg-transparent p-0 font-[inherit] text-[length:inherit] leading-[inherit] text-inherit cursor-pointer",
+	"max-w-40 whitespace-nowrap border-0 bg-transparent p-0 cursor-pointer",
 	"rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-content-link",
 );
 const BREADCRUMB_TEXT_CLASS = "overflow-x-hidden text-ellipsis";

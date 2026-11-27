@@ -29,7 +29,6 @@ export function useBatchActions(
 ): UseBatchActionsResult {
 	const { onSuccess } = options;
 	const { permissions } = useAuthenticated();
-	const canChangeVersions = permissions.updateTemplates;
 
 	const startAllMutation = useMutation({
 		mutationFn: (workspaces: readonly Workspace[]) => {
@@ -38,7 +37,7 @@ export function useBatchActions(
 					.filter(
 						(w) =>
 							w.latest_build.status === "stopped" &&
-							!mustUpdateWorkspace(w, canChangeVersions),
+							!mustUpdateWorkspace(w, permissions.updateTemplates),
 					)
 					.map((w) =>
 						API.startWorkspace(w.id, w.latest_build.template_version_id),

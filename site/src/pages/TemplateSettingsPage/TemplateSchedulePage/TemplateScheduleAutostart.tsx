@@ -34,7 +34,6 @@ export const TemplateScheduleAutostart: React.FC<
 					<Button
 						variant="outline"
 						aria-pressed={value.includes(day.value)}
-						// TODO: Adding a background color would also help
 						className={`flex-1 rounded-none ${value.includes(day.value) ? "text-content-primary bg-surface-tertiary" : "text-content-secondary"}`}
 						key={day.key}
 						disabled={isSubmitting || !enabled}
