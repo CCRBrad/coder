@@ -62,59 +62,146 @@ const unescapeKeyToken = (raw: string): string =>
 		)
 		.replace(/\\(.)/g, "$1");
 
-const hasImageNodeSyntax = (source: string): boolean => {
-	let index = 0;
-	while (index < source.length) {
-		const start = source.indexOf("@{", index);
-		if (start === -1) {
-			return false;
+const readQuotedYamlString = (
+	source: string,
+	startIndex: number,
+): { value: string; nextIndex: number } | null => {
+	const quote = source[startIndex];
+	let cursor = startIndex + 1;
+	while (cursor < source.length) {
+		const ch = source[cursor];
+		if (quote === '"' && ch === "\\") {
+			cursor += 2;
+			continue;
 		}
-		let cursor = start + 2;
-		let depth = 1;
-		while (cursor < source.length && depth > 0) {
-			const ch = source[cursor];
-			if (ch === '"' || ch === "'") {
-				const quote = ch;
-				const contentStart = cursor + 1;
-				cursor += 1;
-				while (cursor < source.length) {
-					if (source[cursor] === "\\") {
-						cursor += 2;
-						continue;
-					}
-					if (source[cursor] === quote) {
-						break;
-					}
-					cursor += 1;
-				}
-				const contentEnd = cursor;
-				if (cursor < source.length && source[cursor] === quote) {
-					cursor += 1;
-				}
-				let lookahead = cursor;
-				while (lookahead < source.length && /\s/.test(source[lookahead])) {
-					lookahead += 1;
-				}
-				if (source[lookahead] === ":") {
-					const key = unescapeKeyToken(
-						source.slice(contentStart, contentEnd),
-					).trim();
-					if (key.toLowerCase() === "img") {
-						return true;
-					}
-				}
-				continue;
+		if (quote === "'" && ch === "'" && source[cursor + 1] === "'") {
+			cursor += 2;
+			continue;
+		}
+		if (ch === quote) {
+			return {
+				value: source.slice(startIndex + 1, cursor),
+				nextIndex: cursor + 1,
+			};
+		}
+		cursor += 1;
+	}
+	return null;
+};
+
+const hasImageKeyInCandidate = (source: string, bodyStart: number): boolean => {
+	let cursor = bodyStart;
+	let depth = 1;
+	let keyState: "strict" | "maybe" | "value" = "strict";
+	let atValueStart = false;
+
+	while (cursor < source.length && depth > 0) {
+		const ch = source[cursor];
+
+		if (ch === "\n" || ch === "\r") {
+			if (depth === 1) {
+				keyState = atValueStart ? "maybe" : "strict";
 			}
-			if (ch === "{") {
+			cursor += 1;
+			continue;
+		}
+
+		if (/\s/.test(ch)) {
+			cursor += 1;
+			continue;
+		}
+
+		if (
+			ch === "#" &&
+			(depth === 1 && keyState !== "value"
+				? true
+				: cursor > bodyStart && /\s/.test(source[cursor - 1]))
+		) {
+			while (
+				cursor < source.length &&
+				source[cursor] !== "\n" &&
+				source[cursor] !== "\r"
+			) {
+				cursor += 1;
+			}
+			continue;
+		}
+
+		if (ch === "}") {
+			depth -= 1;
+			cursor += 1;
+			if (depth === 1) {
+				keyState = "value";
+				atValueStart = false;
+			}
+			continue;
+		}
+
+		if (depth > 1) {
+			if (ch === "{" || ch === "[") {
 				depth += 1;
 				cursor += 1;
 				continue;
 			}
-			if (ch === "}") {
+			if (ch === "]") {
 				depth -= 1;
 				cursor += 1;
 				continue;
 			}
+			if (
+				(ch === '"' || ch === "'") &&
+				(cursor === bodyStart || /[\s:,[{]/.test(source[cursor - 1]))
+			) {
+				const quoted = readQuotedYamlString(source, cursor);
+				if (!quoted) {
+					return false;
+				}
+				cursor = quoted.nextIndex;
+				continue;
+			}
+			cursor += 1;
+			continue;
+		}
+
+		if (ch === ",") {
+			keyState = "strict";
+			atValueStart = false;
+			cursor += 1;
+			continue;
+		}
+
+		if (keyState === "strict" || keyState === "maybe") {
+			if (ch === '"' || ch === "'") {
+				const quoted = readQuotedYamlString(source, cursor);
+				if (!quoted) {
+					return false;
+				}
+				let lookahead = quoted.nextIndex;
+				while (
+					lookahead < source.length &&
+					(source[lookahead] === " " || source[lookahead] === "\t")
+				) {
+					lookahead += 1;
+				}
+				if (source[lookahead] === ":") {
+					const key = unescapeKeyToken(quoted.value).trim();
+					if (key.toLowerCase() === "img") {
+						return true;
+					}
+					cursor = lookahead + 1;
+					keyState = "value";
+					atValueStart = true;
+					continue;
+				}
+				if (keyState === "strict") {
+					return false;
+				}
+				cursor = quoted.nextIndex;
+				keyState = "value";
+				atValueStart = false;
+				continue;
+			}
+
 			if (/[A-Za-z0-9_\\-]/.test(ch)) {
 				const tokenStart = cursor;
 				while (
@@ -124,20 +211,81 @@ const hasImageNodeSyntax = (source: string): boolean => {
 					cursor += 1;
 				}
 				let lookahead = cursor;
-				while (lookahead < source.length && /\s/.test(source[lookahead])) {
+				while (
+					lookahead < source.length &&
+					(source[lookahead] === " " || source[lookahead] === "\t")
+				) {
 					lookahead += 1;
 				}
 				if (source[lookahead] === ":") {
-					const key = unescapeKeyToken(source.slice(tokenStart, cursor));
+					const key = unescapeKeyToken(source.slice(tokenStart, cursor)).trim();
 					if (key.toLowerCase() === "img") {
 						return true;
 					}
+					cursor = lookahead + 1;
+					keyState = "value";
+					atValueStart = true;
+					continue;
 				}
+				if (keyState === "strict") {
+					return false;
+				}
+				keyState = "value";
+				atValueStart = false;
 				continue;
+			}
+
+			if (keyState === "strict") {
+				return false;
+			}
+			keyState = "value";
+		}
+
+		if (atValueStart) {
+			if (ch === '"' || ch === "'") {
+				const quoted = readQuotedYamlString(source, cursor);
+				if (!quoted) {
+					return false;
+				}
+				cursor = quoted.nextIndex;
+				atValueStart = false;
+				continue;
+			}
+			if (ch === "{" || ch === "[") {
+				depth += 1;
+				atValueStart = false;
+				cursor += 1;
+				continue;
+			}
+		}
+
+		atValueStart = false;
+		while (cursor < source.length) {
+			const vch = source[cursor];
+			if (vch === "," || vch === "\n" || vch === "\r" || vch === "}") {
+				break;
+			}
+			if (vch === "#" && /\s/.test(source[cursor - 1])) {
+				break;
 			}
 			cursor += 1;
 		}
-		index = cursor;
+	}
+
+	return false;
+};
+
+const hasImageNodeSyntax = (source: string): boolean => {
+	let index = 0;
+	while (index < source.length) {
+		const start = source.indexOf("@{", index);
+		if (start === -1) {
+			return false;
+		}
+		if (hasImageKeyInCandidate(source, start + 2)) {
+			return true;
+		}
+		index = start + 2;
 	}
 	return false;
 };
@@ -185,6 +333,57 @@ const decodeCssEscapesAndComments = (css: string): string => {
 	return current;
 };
 
+const unsafeCssImageFunctionPattern =
+	/((?:-webkit-)?(?:image-set|image|cross-fade)|src)\s*\(/gi;
+
+const stripUnsafeCssImageFunctions = (css: string): string => {
+	let result = "";
+	let lastIndex = 0;
+	unsafeCssImageFunctionPattern.lastIndex = 0;
+
+	let match = unsafeCssImageFunctionPattern.exec(css);
+	while (match !== null) {
+		if (match.index > 0 && /[A-Za-z0-9_-]/.test(css[match.index - 1])) {
+			match = unsafeCssImageFunctionPattern.exec(css);
+			continue;
+		}
+		const openParenIndex = match.index + match[0].length - 1;
+		let cursor = openParenIndex + 1;
+		let depth = 1;
+		while (cursor < css.length && depth > 0) {
+			const ch = css[cursor];
+			if (ch === '"' || ch === "'") {
+				const quote = ch;
+				cursor += 1;
+				while (cursor < css.length) {
+					if (css[cursor] === "\\") {
+						cursor += 2;
+						continue;
+					}
+					if (css[cursor] === quote) {
+						cursor += 1;
+						break;
+					}
+					cursor += 1;
+				}
+				continue;
+			}
+			if (ch === "(") {
+				depth += 1;
+			} else if (ch === ")") {
+				depth -= 1;
+			}
+			cursor += 1;
+		}
+		result += `${css.slice(lastIndex, match.index)}none`;
+		lastIndex = cursor;
+		unsafeCssImageFunctionPattern.lastIndex = cursor;
+		match = unsafeCssImageFunctionPattern.exec(css);
+	}
+
+	return result + css.slice(lastIndex);
+};
+
 const stripUnsafeCssUrls = (css: string): string => {
 	const normalized = decodeCssEscapesAndComments(css);
 	const withoutImports = normalized.replace(/@import\b[^;]*(?:;|$)/gi, "");
@@ -203,10 +402,11 @@ const stripUnsafeCssUrls = (css: string): string => {
 			return "none";
 		},
 	);
-	return replaced.replace(
+	const withoutUnclosedOrComplexUrls = replaced.replace(
 		/url\(\s*(?!(['"]?)#[A-Za-z0-9_.:-]+\1\s*\))[^)]*(?:\)|$)/gi,
 		"none",
 	);
+	return stripUnsafeCssImageFunctions(withoutUnclosedOrComplexUrls);
 };
 
 const renderDiagram = async (
