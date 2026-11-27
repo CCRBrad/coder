@@ -92,6 +92,8 @@ describe("formatTime", () => {
 		[60, "1 minute"],
 		[3599, "59 minutes"],
 		[3600, "1 hour"],
+		[3744, "1 hour"],
+		[3780, "1.1 hours"],
 		[5400, "1.5 hours"],
 	])("formats %d seconds as %s", (seconds, expected) => {
 		expect(formatTime(seconds)).toBe(expected);

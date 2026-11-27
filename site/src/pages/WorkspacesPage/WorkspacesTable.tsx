@@ -16,6 +16,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "react-query";
 import { Link, useNavigate } from "react-router";
 import { API } from "#/api/api";
+import { getErrorDetail, getErrorMessage } from "#/api/errors";
 import { templateVersion } from "#/api/queries/templates";
 import {
 	cancelBuild,
@@ -25,7 +26,6 @@ import {
 	stopWorkspace,
 } from "#/api/queries/workspaces";
 import type {
-	GenerateAPIKeyResponse,
 	Template,
 	Workspace,
 	WorkspaceAgent,
@@ -54,6 +54,7 @@ import {
 	TableLoaderSkeleton,
 	TableRowSkeleton,
 } from "#/components/TableLoader/TableLoader";
+import { toast } from "#/components/Toaster/toast";
 import {
 	Tooltip,
 	TooltipContent,
@@ -828,7 +829,7 @@ const WorkspaceAppStatusLinks: React.FC<WorkspaceAppStatusLinksProps> = ({
 	const appWithAgent = status
 		? findWorkspaceAppWithAgent(workspace, status.agent_id, status.app_id)
 		: undefined;
-	const isFileUri = Boolean(status?.uri?.startsWith("file://"));
+	const isFileUri = Boolean(status?.uri?.toLowerCase().startsWith("file://"));
 	const safeStatusUri =
 		status?.uri && status.uri !== "n/a" && !isFileUri
 			? parseSafeHttpUrl(status.uri)
@@ -935,20 +936,27 @@ const VSCodeIconLink: React.FC<VSCodeIconLinkProps> = ({
 	agent,
 	folder,
 }) => {
-	const generateKeyMutation = useMutation<GenerateAPIKeyResponse>({
-		mutationFn: () => API.getApiKey(),
-		onSuccess: ({ key }) => {
+	const generateKeyMutation = useMutation({
+		gcTime: 0,
+		mutationFn: async (): Promise<void> => {
+			const { key } = await API.getApiKey();
 			// We use a `location.href` here instead of a `navigate` because
 			// these are protocol-specific links.
-			const href = getVSCodeHref(variant, {
+			location.href = getVSCodeHref(variant, {
 				owner,
 				workspace,
 				token: key,
 				agent,
 				folder,
 			});
+		},
+		onError: (error) => {
+			toast.error(getErrorMessage(error, `Failed to open "${label}".`), {
+				description: getErrorDetail(error),
+			});
+		},
+		onSettled: () => {
 			generateKeyMutation.reset();
-			location.href = href;
 		},
 	});
 

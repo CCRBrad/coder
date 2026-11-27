@@ -76,13 +76,11 @@ export function formatTime(seconds: number): string {
 		};
 	}
 
-	if (value.amount === 1) {
-		const singularUnit = value.unit.slice(0, -1);
-		return `${value.amount} ${singularUnit}`;
-	}
-
-	return `${value.amount.toLocaleString("en-US", {
+	const formattedAmount = value.amount.toLocaleString("en-US", {
 		maximumFractionDigits: 1,
 		minimumFractionDigits: 0,
-	})} ${value.unit}`;
+	});
+	const unit = formattedAmount === "1" ? value.unit.slice(0, -1) : value.unit;
+
+	return `${formattedAmount} ${unit}`;
 }
