@@ -62,8 +62,7 @@ const getSourcePillDisplay = (
 	let label = source.title;
 	if (!label && safeHref) {
 		const url = new URL(safeHref);
-		const path = url.pathname !== "/" ? url.pathname : "";
-		label = `${url.hostname}${path}`;
+		label = `${url.hostname}${url.pathname !== "/" ? url.pathname : ""}`;
 	}
 	return {
 		label: label || source.url,

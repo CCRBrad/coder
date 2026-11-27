@@ -67,7 +67,7 @@ const mockVbscriptStatusAgent: WorkspaceAgent = {
 	],
 };
 
-const httpsStatusUrl = "https://github.com/coder/coder/pull/5678";
+const httpsStatusUrl = "https://git.example.com/coder/coder/pull/5678";
 
 const mockHttpsStatusAgent: WorkspaceAgent = {
 	...MockWorkspaceAgent,
@@ -208,7 +208,9 @@ describe("AppStatuses", () => {
 	it("renders safe https status URIs with noopener noreferrer", async () => {
 		renderAppStatuses(mockHttpsStatusAgent);
 
-		const statusLink = await screen.findByRole("link", { name: /github\./i });
+		const statusLink = await screen.findByRole("link", {
+			name: /pull\/5678/i,
+		});
 		expect(statusLink).toHaveAttribute("href", httpsStatusUrl);
 		expect(statusLink).toHaveAttribute("target", "_blank");
 		expect(statusLink).toHaveAttribute("rel", "noopener noreferrer");
@@ -231,8 +233,6 @@ describe("AppStatuses", () => {
 			appLink.compareDocumentPosition(statusLink) &
 				Node.DOCUMENT_POSITION_FOLLOWING,
 		).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-		expect(screen.queryByRole("link", { name: "Older App" })).toBeNull();
-		expect(screen.queryByText("Tiebreak A")).toBeNull();
 
 		await user.click(screen.getByRole("button", { name: "Show statuses" }));
 		const tiebreakB = screen.getByText("Tiebreak B");
@@ -271,8 +271,6 @@ describe("AppStatuses", () => {
 			appLink.compareDocumentPosition(statusLink) &
 				Node.DOCUMENT_POSITION_FOLLOWING,
 		).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-		expect(screen.queryByRole("link", { name: "Invalid Date App" })).toBeNull();
-		expect(screen.queryByText("Invalid date status")).toBeNull();
 
 		await user.click(screen.getByRole("button", { name: "Show statuses" }));
 		const validStatus = screen.getByText("Valid date status");

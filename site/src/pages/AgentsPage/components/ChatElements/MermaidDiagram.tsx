@@ -201,8 +201,7 @@ const stripUnsafeCssImageFunctions = (css: string): string => {
 			match = unsafeCssImageFunctionPattern.exec(css);
 			continue;
 		}
-		const openParenIndex = match.index + match[0].length - 1;
-		let cursor = openParenIndex + 1;
+		let cursor = match.index + match[0].length;
 		let depth = 1;
 		while (cursor < css.length && depth > 0) {
 			const ch = css[cursor];
@@ -297,6 +296,7 @@ const renderDiagram = async (
 				"altFontFamily",
 			],
 		});
+
 		if (typeof mermaid.mermaidAPI?.getDiagramFromText === "function") {
 			if (typeof mermaid.parse === "function") {
 				await mermaid.parse(source);
@@ -306,7 +306,9 @@ const renderDiagram = async (
 				throw new Error("Image nodes are not supported in chat diagrams.");
 			}
 		}
+
 		const { svg } = await mermaid.render(`mermaid-${generateUUID()}`, source);
+
 		const sanitizeElementHook: UponSanitizeElementHook = (node) => {
 			if (node instanceof Element && node.tagName.toLowerCase() === "style") {
 				node.textContent = stripUnsafeCssUrls(node.textContent ?? "");
@@ -327,6 +329,7 @@ const renderDiagram = async (
 		};
 		DOMPurify.addHook("uponSanitizeElement", sanitizeElementHook);
 		DOMPurify.addHook("uponSanitizeAttribute", sanitizeAttributeHook);
+
 		try {
 			return DOMPurify.sanitize(svg, {
 				USE_PROFILES: { html: true, svg: true, svgFilters: true },

@@ -43,9 +43,7 @@ describe("PasswordField", () => {
 			</QueryClientProvider>,
 		);
 
-		const input = screen.getByLabelText("Password");
-
-		await user.type(input, secret);
+		await user.type(screen.getByLabelText("Password"), secret);
 
 		await waitFor(() => expect(validateSpy).toHaveBeenCalledWith(secret));
 

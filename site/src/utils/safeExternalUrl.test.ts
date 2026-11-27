@@ -6,8 +6,8 @@ describe("parseSafeHttpUrl", () => {
 		expect(parseSafeHttpUrl("http://localhost:3000/a?b=1#c")).toBe(
 			"http://localhost:3000/a?b=1#c",
 		);
-		expect(parseSafeHttpUrl("https://github.com/coder/coder/pull/1")).toBe(
-			"https://github.com/coder/coder/pull/1",
+		expect(parseSafeHttpUrl("https://git.example.com/coder/coder/pull/1")).toBe(
+			"https://git.example.com/coder/coder/pull/1",
 		);
 		expect(parseSafeHttpUrl("  https://example.com/path  ")).toBe(
 			"https://example.com/path",
