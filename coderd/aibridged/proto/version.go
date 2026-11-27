@@ -12,16 +12,25 @@ import "github.com/coder/coder/v2/apiversion"
 //   - Adds the ProviderConfigurator service with the GetAIProviders unary RPC,
 //     letting embedded and standalone gateways fetch provider configuration
 //     over DRPC instead of reading the database directly.
+//   - Adds external_id to AIProviderKindBedrock.
+//   - Adds the Authorizer.IsBudgetExceeded unary RPC with IsBudgetExceededRequest
+//     and IsBudgetExceededResponse.
+//   - Adds item_id to RecordToolUsageRequest.
 //
 // API v1.2:
 //   - Adds the ProviderConfigurator.WatchAIProviders streaming RPC, pushing a
 //     change signal to gateways so a running standalone gateway refetches its
 //     provider set when the provider configuration changes.
+//   - Adds error_type and error_message to RecordInterceptionEndedRequest.
+//   - Adds protocol, resolved_model, and resolved_small_fast_model to
+//     AIProviderKindBedrock.
 //
 // API v1.3:
 //   - Adds workspace_id to RecordInterceptionRequest and IsAuthorizedResponse.
 //   - Adds provider_model to RecordTokenUsageRequest.
 //   - Adds the authenticated user's email to IsAuthorizedResponse.
+//   - Adds claude_platform_aws to AIProvider and AIProviderKindClaudePlatformAWS
+//     (region, workspace_id, with tag 1 reserved).
 //
 // API v1.4:
 //   - Adds organization_id to IsAuthorizedResponse.

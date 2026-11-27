@@ -252,6 +252,7 @@ message AIProvider {
 // AIProviderKindClaudePlatformAWS configures Anthropic's AWS-hosted Messages
 // API. Requests use a supplied API key, otherwise ambient AWS credentials.
 message AIProviderKindClaudePlatformAWS {
+  reserved 1;
   string region = 2;
   string workspace_id = 3;
 }
