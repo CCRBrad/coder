@@ -39,12 +39,13 @@ export const redirectToOIDCAuth = (
 	stateString: string,
 	redirectTo: string,
 ) => {
+	const encodedState = encodeURIComponent(stateString);
 	switch (toType) {
 		case "github":
-			location.href = `/api/v2/users/oauth2/github/callback?oidc_merge_state=${stateString}&redirect=${redirectTo}`;
+			location.href = `/api/v2/users/oauth2/github/callback?oidc_merge_state=${encodedState}&redirect=${redirectTo}`;
 			break;
 		case "oidc":
-			location.href = `/api/v2/users/oidc/callback?oidc_merge_state=${stateString}&redirect=${redirectTo}`;
+			location.href = `/api/v2/users/oidc/callback?oidc_merge_state=${encodedState}&redirect=${redirectTo}`;
 			break;
 		default:
 			throw new Error(`Unknown login type ${toType}`);
@@ -113,7 +114,7 @@ const SSOEmptyState: React.FC = () => {
 				<Link
 					href={docs("/admin/users/oidc-auth")}
 					target="_blank"
-					rel="noreferrer"
+					rel="noopener noreferrer"
 				>
 					Learn how to add a provider
 				</Link>
@@ -248,6 +249,13 @@ const ConfirmLoginTypeChangeModal: React.FC<
 	ConfirmLoginTypeChangeModalProps
 > = ({ open, loading, error, onClose, onConfirm }) => {
 	const [password, setPassword] = useState("");
+	const [prevOpen, setPrevOpen] = useState(open);
+	if (open !== prevOpen) {
+		setPrevOpen(open);
+		if (!open) {
+			setPassword("");
+		}
+	}
 	const passwordId = useId();
 	const errorId = useId();
 	const hasError = Boolean(error);
@@ -259,12 +267,15 @@ const ConfirmLoginTypeChangeModal: React.FC<
 		onConfirm(password);
 	};
 
+	const handleClose = () => {
+		setPassword("");
+		onClose();
+	};
+
 	return (
 		<ConfirmDialog
 			open={open}
-			onClose={() => {
-				onClose();
-			}}
+			onClose={handleClose}
 			onConfirm={handleConfirm}
 			hideCancel={false}
 			cancelText="Cancel"
