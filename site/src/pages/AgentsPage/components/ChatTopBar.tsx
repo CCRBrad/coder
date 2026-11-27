@@ -392,14 +392,14 @@ type PrLinkProps = {
 
 const PrLink: React.FC<PrLinkProps> = ({ status, className }) => {
 	const number = prNumber(status);
-	const isLinkable = parseSafeHttpUrl(status.url) !== null;
 
 	return (
 		<SafeExternalLink
 			href={status.url}
 			className={cn(
 				"inline-flex shrink-0 items-center gap-1.5 rounded-md border border-solid border-border px-2 py-0.5 text-xs font-medium text-content-secondary no-underline transition-colors",
-				isLinkable && "hover:bg-surface-secondary hover:text-content-primary",
+				parseSafeHttpUrl(status.url) !== null &&
+					"hover:bg-surface-secondary hover:text-content-primary",
 				className,
 			)}
 		>

@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseSafeHttpUrl } from "./safeExternalUrl";
 
-const JAVASCRIPT_URL = `${"javascript"}:alert(1)`;
-const JAVASCRIPT_UPPER_URL = `${"JAVASCRIPT"}:alert(1)`;
-
 describe("parseSafeHttpUrl", () => {
 	it("accepts valid http and https URLs", () => {
 		expect(parseSafeHttpUrl("http://localhost:3000/a?b=1#c")).toBe(
@@ -18,8 +15,8 @@ describe("parseSafeHttpUrl", () => {
 	});
 
 	it.each([
-		["javascript scheme", JAVASCRIPT_URL],
-		["uppercase javascript scheme", JAVASCRIPT_UPPER_URL],
+		["javascript scheme", `${"javascript"}:alert(1)`],
+		["uppercase javascript scheme", `${"JAVASCRIPT"}:alert(1)`],
 		["data scheme", "data:text/html,<script>alert(1)</script>"],
 		["vbscript scheme", "vbscript:msgbox('xss')"],
 		["file scheme", "file:///etc/passwd"],

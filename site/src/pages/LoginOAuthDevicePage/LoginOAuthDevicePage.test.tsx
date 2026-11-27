@@ -5,8 +5,6 @@ import { API } from "#/api/api";
 import { renderWithRouter } from "#/testHelpers/renderHelpers";
 import LoginOAuthDevicePage from "./LoginOAuthDevicePage";
 
-const MALICIOUS_JAVASCRIPT_URL = `${"javascript"}:alert(1)`;
-
 describe("LoginOAuthDevicePage", () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
@@ -56,7 +54,7 @@ describe("LoginOAuthDevicePage", () => {
 		"https://evil.example//evil.example",
 		"//evil.example",
 		"/.//evil.example",
-		MALICIOUS_JAVASCRIPT_URL,
+		`${"javascript"}:alert(1)`,
 		"/\\evil.example",
 	])("sanitizes malicious redirect_url %s to /", async (maliciousUrl) => {
 		const hrefSetter = setupLocationStub();

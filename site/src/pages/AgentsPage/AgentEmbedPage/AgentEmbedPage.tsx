@@ -185,11 +185,12 @@ const AgentEmbedPage: React.FC = () => {
 		if (nextLocation.pathname.startsWith(`/agents/${agentId}/embed`)) {
 			return false;
 		}
-		const candidateUrl = new URL(
-			nextLocation.pathname + nextLocation.search + nextLocation.hash,
-			location.origin,
-		).toString();
-		const safeUrl = parseSafeHttpUrl(candidateUrl);
+		const safeUrl = parseSafeHttpUrl(
+			new URL(
+				nextLocation.pathname + nextLocation.search + nextLocation.hash,
+				location.origin,
+			).toString(),
+		);
 		if (safeUrl) {
 			window.parent.postMessage(
 				{
