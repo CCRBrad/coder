@@ -3,6 +3,7 @@ import { useQuery } from "react-query";
 import { Outlet, useLocation, useNavigate, useParams } from "react-router";
 import { API } from "#/api/api";
 import { checkAuthorization } from "#/api/queries/authCheck";
+import { templateLayoutKey } from "#/api/queries/templates";
 import type { AuthorizationRequest } from "#/api/typesGenerated";
 import { ErrorAlert } from "#/components/Alert/ErrorAlert";
 import { Loader } from "#/components/Loader/Loader";
@@ -76,7 +77,7 @@ export const TemplateLayout: React.FC<React.PropsWithChildren> = ({
 	const { organization: organizationName = "default", template: templateName } =
 		useParams() as { organization?: string; template: string };
 	const { data, error, isLoading } = useQuery({
-		queryKey: ["template", templateName],
+		queryKey: templateLayoutKey(organizationName, templateName),
 		queryFn: () => fetchTemplate(organizationName, templateName),
 	});
 	const workspacePermissionsQuery = useQuery({
@@ -106,7 +107,7 @@ export const TemplateLayout: React.FC<React.PropsWithChildren> = ({
 	if (error || workspacePermissionsQuery.error) {
 		return (
 			<div className="p-4">
-				<ErrorAlert error={error} />
+				<ErrorAlert error={error ?? workspacePermissionsQuery.error} />
 			</div>
 		);
 	}

@@ -16,6 +16,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "react-query";
 import { Link, useNavigate } from "react-router";
 import { API } from "#/api/api";
+import { getErrorDetail, getErrorMessage } from "#/api/errors";
 import { templateVersion } from "#/api/queries/templates";
 import {
 	cancelBuild,
@@ -38,6 +39,7 @@ import { Button } from "#/components/Button/Button";
 import { Checkbox } from "#/components/Checkbox/Checkbox";
 import { ConfirmDialog } from "#/components/Dialog/ConfirmDialog/ConfirmDialog";
 import { ExternalImage } from "#/components/ExternalImage/ExternalImage";
+import { SafeExternalLink } from "#/components/SafeExternalLink/SafeExternalLink";
 import { Skeleton } from "#/components/Skeleton/Skeleton";
 import { Spinner } from "#/components/Spinner/Spinner";
 import {
@@ -52,6 +54,7 @@ import {
 	TableLoaderSkeleton,
 	TableRowSkeleton,
 } from "#/components/TableLoader/TableLoader";
+import { toast } from "#/components/Toaster/toast";
 import {
 	Tooltip,
 	TooltipContent,
@@ -78,6 +81,7 @@ import {
 	useWorkspaceUpdate,
 	WorkspaceUpdateDialogs,
 } from "#/modules/workspaces/WorkspaceUpdateDialogs";
+import { parseSafeHttpUrl } from "#/utils/safeExternalUrl";
 import { getDisplayWorkspaceTemplateName } from "#/utils/workspace";
 import { WorkspaceSharingIndicator } from "./WorkspaceSharingIndicator";
 import { WorkspacesEmpty } from "./WorkspacesEmpty";
@@ -825,6 +829,11 @@ const WorkspaceAppStatusLinks: React.FC<WorkspaceAppStatusLinksProps> = ({
 	const appWithAgent = status
 		? findWorkspaceAppWithAgent(workspace, status.agent_id, status.app_id)
 		: undefined;
+	const isFileUri = Boolean(status?.uri?.toLowerCase().startsWith("file://"));
+	const safeStatusUri =
+		status?.uri && status.uri !== "n/a" && !isFileUri
+			? parseSafeHttpUrl(status.uri)
+			: null;
 
 	return (
 		<>
@@ -836,15 +845,23 @@ const WorkspaceAppStatusLinks: React.FC<WorkspaceAppStatusLinksProps> = ({
 				/>
 			)}
 
-			{status?.uri && status?.uri !== "n/a" && (
-				<BaseIconLink label={status.uri} href={status.uri} target="_blank">
-					{status.uri.startsWith("file://") ? (
+			{status?.uri &&
+				status.uri !== "n/a" &&
+				(isFileUri ? (
+					<BaseIconLink label={status.uri} onClick={() => {}}>
 						<FileIcon />
-					) : (
-						<ExternalLinkIcon />
-					)}
-				</BaseIconLink>
-			)}
+					</BaseIconLink>
+				) : (
+					safeStatusUri && (
+						<BaseIconLink
+							label={safeStatusUri}
+							href={safeStatusUri}
+							target="_blank"
+						>
+							<ExternalLinkIcon />
+						</BaseIconLink>
+					)
+				))}
 		</>
 	);
 };
@@ -920,8 +937,9 @@ const VSCodeIconLink: React.FC<VSCodeIconLinkProps> = ({
 	folder,
 }) => {
 	const generateKeyMutation = useMutation({
-		mutationFn: () => API.getApiKey(),
-		onSuccess: ({ key }) => {
+		gcTime: 0,
+		mutationFn: async (): Promise<void> => {
+			const { key } = await API.getApiKey();
 			// We use a `location.href` here instead of a `navigate` because
 			// these are protocol-specific links.
 			location.href = getVSCodeHref(variant, {
@@ -931,6 +949,14 @@ const VSCodeIconLink: React.FC<VSCodeIconLinkProps> = ({
 				agent,
 				folder,
 			});
+		},
+		onError: (error) => {
+			toast.error(getErrorMessage(error, `Failed to open "${label}".`), {
+				description: getErrorDetail(error),
+			});
+		},
+		onSettled: () => {
+			generateKeyMutation.reset();
 		},
 	});
 
@@ -991,18 +1017,32 @@ const BaseIconLink: React.FC<BaseIconLinkProps> = ({
 							asChild
 							disabled={isLoading}
 						>
-							<a
-								target={rest.target}
-								className={loadingClass}
-								href={rest.href}
-								onClick={(e) => {
-									e.stopPropagation();
-									rest.onClick?.(e);
-								}}
-							>
-								{children}
-								<span className="sr-only">{label}</span>
-							</a>
+							{rest.target === "_blank" ? (
+								<SafeExternalLink
+									className={loadingClass}
+									href={rest.href}
+									onClick={(e) => {
+										e.stopPropagation();
+										rest.onClick?.(e);
+									}}
+								>
+									{children}
+									<span className="sr-only">{label}</span>
+								</SafeExternalLink>
+							) : (
+								<a
+									target={rest.target}
+									className={loadingClass}
+									href={rest.href}
+									onClick={(e) => {
+										e.stopPropagation();
+										rest.onClick?.(e);
+									}}
+								>
+									{children}
+									<span className="sr-only">{label}</span>
+								</a>
+							)}
 						</Button>
 					) : (
 						<Button

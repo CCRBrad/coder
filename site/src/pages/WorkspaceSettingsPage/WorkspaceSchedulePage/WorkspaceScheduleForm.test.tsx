@@ -1,4 +1,5 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { API } from "#/api/api";
 import { defaultSchedule } from "#/pages/WorkspaceSettingsPage/WorkspaceSchedulePage/schedule";
 import { MockTemplate } from "#/testHelpers/entities";
@@ -250,6 +251,15 @@ describe("ttlShutdownAt", () => {
 });
 
 const autoStartDayLabels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const autoStartDays = [
+	"sunday",
+	"monday",
+	"tuesday",
+	"wednesday",
+	"thursday",
+	"friday",
+	"saturday",
+];
 const defaultFormProps: WorkspaceScheduleFormProps = {
 	error: "",
 	initialValues: {
@@ -268,7 +278,7 @@ const defaultFormProps: WorkspaceScheduleFormProps = {
 		allow_user_autostop: true,
 		autostart_requirement: {
 			...MockTemplate.autostart_requirement,
-			days_of_week: autoStartDayLabels,
+			days_of_week: autoStartDays,
 		},
 	},
 };
@@ -439,4 +449,118 @@ test("form should be disabled when both auto stop and auto start features are di
 		name: /save/i,
 	});
 	expect(submitButton).toBeDisabled();
+});
+
+describe("BUG-019: autostart day intersection", () => {
+	it("leaves disabled Mon-Fri checkboxes unchecked when toggling autostart on a weekend-only template", async () => {
+		const user = userEvent.setup();
+		render(
+			<WorkspaceScheduleForm
+				{...defaultFormProps}
+				initialValues={{
+					...defaultFormProps.initialValues,
+					autostartEnabled: false,
+					sunday: false,
+					monday: false,
+					tuesday: false,
+					wednesday: false,
+					thursday: false,
+					friday: false,
+					saturday: false,
+					startTime: "",
+					timezone: "",
+				}}
+				template={{
+					...defaultFormProps.template,
+					autostart_requirement: {
+						days_of_week: ["saturday", "sunday"],
+					},
+				}}
+			/>,
+		);
+
+		await user.click(screen.getByRole("switch", { name: /Enable Autostart/i }));
+
+		for (const label of ["Mon", "Tue", "Wed", "Thu", "Fri"]) {
+			const checkbox = screen.getByRole("checkbox", { name: label });
+			expect(checkbox).toBeDisabled();
+			expect(checkbox).not.toBeChecked();
+		}
+		expect(screen.getByRole("checkbox", { name: "Sat" })).toBeEnabled();
+		expect(screen.getByRole("checkbox", { name: "Sun" })).toBeEnabled();
+	});
+
+	it("checks only allowed weekdays when toggling autostart on a partial-weekday template", async () => {
+		const user = userEvent.setup();
+		const onSubmit = vi.fn();
+		render(
+			<WorkspaceScheduleForm
+				{...defaultFormProps}
+				onSubmit={onSubmit}
+				initialValues={{
+					...defaultFormProps.initialValues,
+					autostartEnabled: false,
+					sunday: false,
+					monday: false,
+					tuesday: false,
+					wednesday: false,
+					thursday: false,
+					friday: false,
+					saturday: false,
+					startTime: "",
+					timezone: "",
+				}}
+				template={{
+					...defaultFormProps.template,
+					autostart_requirement: {
+						days_of_week: ["monday", "wednesday", "saturday"],
+					},
+				}}
+			/>,
+		);
+
+		await user.click(screen.getByRole("switch", { name: /Enable Autostart/i }));
+		await user.click(screen.getByRole("button", { name: /save/i }));
+
+		await waitFor(() => {
+			expect(onSubmit).toHaveBeenCalledWith(
+				expect.objectContaining({
+					autostartEnabled: true,
+					monday: true,
+					tuesday: false,
+					wednesday: true,
+					thursday: false,
+					friday: false,
+					saturday: false,
+					sunday: false,
+				}),
+				expect.anything(),
+			);
+		});
+	});
+});
+
+describe("A11Y-005: unique form control IDs", () => {
+	it("generates distinct DOM IDs across two WorkspaceScheduleForm instances", () => {
+		render(
+			<>
+				<WorkspaceScheduleForm {...defaultFormProps} />
+				<WorkspaceScheduleForm {...defaultFormProps} />
+			</>,
+		);
+
+		const controls = [
+			...screen.getAllByRole("switch", { name: /Enable Autostart/i }),
+			...screen.getAllByLabelText("Start time"),
+			...screen.getAllByLabelText("Timezone"),
+			...screen.getAllByRole("checkbox", { name: "Mon" }),
+			...screen.getAllByRole("switch", { name: /Enable Autostop/i }),
+			...screen.getAllByLabelText("Time until shutdown (hours)"),
+		];
+
+		expect(controls).toHaveLength(12);
+		const ids = controls.map((el) => el.id);
+		expect(ids.every((id) => id.length > 0)).toBe(true);
+		expect(new Set(ids).size).toBe(ids.length);
+	});
 });

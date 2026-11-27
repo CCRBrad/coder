@@ -55,11 +55,23 @@ export const TemplateSettingsLayout: React.FC = () => {
 		enabled: templateQuery.isSuccess,
 	});
 
-	if (!templateQuery.data || !permissionsQuery.data) {
-		return <Loader />;
+	const error = templateQuery.error ?? permissionsQuery.error;
+	if (error && (!templateQuery.data || !permissionsQuery.data)) {
+		return (
+			<div className="p-4">
+				<ErrorAlert error={error} />
+			</div>
+		);
 	}
 
-	const error = templateQuery.isError || permissionsQuery.isError;
+	if (
+		templateQuery.isLoading ||
+		permissionsQuery.isLoading ||
+		!templateQuery.data ||
+		!permissionsQuery.data
+	) {
+		return <Loader />;
+	}
 	// We override `organization_name` here because we may have fallen back to
 	// `"default"` while fetching if the deployment does not have the
 	// organizations feature enabled, and so we need to make sure consumers do the

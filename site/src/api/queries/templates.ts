@@ -39,6 +39,11 @@ export const templateByNameKey = (organization: string, name: string) => [
 	name,
 ];
 
+export const templateLayoutKey = (organization: string, name: string) => [
+	...templateByNameKey(organization, name),
+	"layout",
+];
+
 export const templateByName = (organization: string, name: string) => {
 	return {
 		queryKey: templateByNameKey(organization, name),
