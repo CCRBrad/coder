@@ -34,7 +34,7 @@ type StatusWithAppInfo = APIWorkspaceAppStatus & {
 	app?: WorkspaceApp;
 };
 
-export const sortAppStatusesByRecency = (
+const sortAppStatusesByRecency = (
 	apps: readonly WorkspaceApp[],
 ): StatusWithAppInfo[] =>
 	apps

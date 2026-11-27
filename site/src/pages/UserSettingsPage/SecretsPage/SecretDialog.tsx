@@ -244,6 +244,7 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 					{secret ? (
 						<>
 							<SecretFields
+								open={open}
 								getFieldHelpers={getFieldHelpers}
 								filePathEnabled={filePathEnabled}
 								disableName
@@ -341,7 +342,7 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 };
 
 type SecretFieldsProps = {
-	open?: boolean;
+	open: boolean;
 	getFieldHelpers: ReturnType<typeof getFormHelpers<SecretFormValues>>;
 	filePathEnabled: boolean;
 	disableName?: boolean;
@@ -350,7 +351,7 @@ type SecretFieldsProps = {
 };
 
 const SecretFields: React.FC<SecretFieldsProps> = ({
-	open = true,
+	open,
 	getFieldHelpers,
 	filePathEnabled,
 	disableName,

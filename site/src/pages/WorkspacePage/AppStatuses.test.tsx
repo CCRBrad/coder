@@ -9,7 +9,7 @@ import {
 	MockWorkspaceAppStatus,
 } from "#/testHelpers/entities";
 import { renderWithAuth } from "#/testHelpers/renderHelpers";
-import { AppStatuses, sortAppStatusesByRecency } from "./AppStatuses";
+import { AppStatuses } from "./AppStatuses";
 
 const JAVASCRIPT_URI = `${"javascript"}:alert(1)`;
 
@@ -100,7 +100,7 @@ const mockMultiAppAgent: WorkspaceAgent = {
 					...MockWorkspaceAppStatus,
 					id: "status-older",
 					app_id: "app-older",
-					uri: "",
+					uri: "https://example.com/older",
 					message: "Older app status",
 					created_at: "2024-03-26T15:00:00Z",
 				},
@@ -108,7 +108,7 @@ const mockMultiAppAgent: WorkspaceAgent = {
 					...MockWorkspaceAppStatus,
 					id: "status-invalid-date",
 					app_id: "app-older",
-					uri: "",
+					uri: "https://example.com/invalid",
 					message: "Invalid date status",
 					created_at: "not-a-date",
 				},
@@ -124,7 +124,7 @@ const mockMultiAppAgent: WorkspaceAgent = {
 					...MockWorkspaceAppStatus,
 					id: "status-newer-a",
 					app_id: "app-newer",
-					uri: "",
+					uri: "https://example.com/tie-a",
 					message: "Tiebreak A",
 					created_at: "2024-03-26T15:12:00Z",
 				},
@@ -132,9 +132,47 @@ const mockMultiAppAgent: WorkspaceAgent = {
 					...MockWorkspaceAppStatus,
 					id: "status-newer-b",
 					app_id: "app-newer",
-					uri: "",
+					uri: "https://example.com/tie-b",
 					message: "Tiebreak B",
 					created_at: "2024-03-26T15:12:00Z",
+				},
+			],
+		},
+	],
+};
+
+const mockValidVsInvalidDateAgent: WorkspaceAgent = {
+	...MockWorkspaceAgent,
+	apps: [
+		{
+			...MockWorkspaceApp,
+			id: "app-invalid",
+			slug: "app-invalid",
+			display_name: "Invalid Date App",
+			statuses: [
+				{
+					...MockWorkspaceAppStatus,
+					id: "status-z-invalid",
+					app_id: "app-invalid",
+					uri: "https://example.com/bad",
+					message: "Invalid date status",
+					created_at: "not-a-date",
+				},
+			],
+		},
+		{
+			...MockWorkspaceApp,
+			id: "app-valid",
+			slug: "app-valid",
+			display_name: "Valid Date App",
+			statuses: [
+				{
+					...MockWorkspaceAppStatus,
+					id: "status-a-valid",
+					app_id: "app-valid",
+					uri: "https://example.com/ok",
+					message: "Valid date status",
+					created_at: "2024-03-26T15:00:00Z",
 				},
 			],
 		},
@@ -176,14 +214,22 @@ describe("AppStatuses", () => {
 		expect(statusLink).toHaveAttribute("rel", "noopener noreferrer");
 	});
 
-	it("sorts statuses across multiple apps by created_at DESC with valid-date and id tie-breaking", () => {
-		const sorted = sortAppStatusesByRecency(mockMultiAppAgent.apps);
-		expect(sorted.map((status) => status.id)).toEqual([
-			"status-newer-b",
-			"status-newer-a",
-			"status-older",
-			"status-invalid-date",
-		]);
+	it("selects the most recent status across multiple apps with id tie-breaking", async () => {
+		renderAppStatuses(mockMultiAppAgent);
+
+		const links = await screen.findAllByRole("link");
+		expect(links).toHaveLength(2);
+		expect(links[0]).toHaveAccessibleName("Newer App");
+		expect(links[1]).toHaveAccessibleName("https://example.com/tie-b");
+	});
+
+	it("prefers statuses with valid created_at timestamps over invalid dates", async () => {
+		renderAppStatuses(mockValidVsInvalidDateAgent);
+
+		const links = await screen.findAllByRole("link");
+		expect(links).toHaveLength(2);
+		expect(links[0]).toHaveAccessibleName("Valid Date App");
+		expect(links[1]).toHaveAccessibleName("https://example.com/ok");
 	});
 
 	it("toggles status history button between Show statuses and Hide statuses", async () => {
