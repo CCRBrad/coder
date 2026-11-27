@@ -336,8 +336,14 @@ func (api *API) apiKeyByName(rw http.ResponseWriter, r *http.Request) {
 // @Produce json
 // @Tags Users
 // @Param user path string true "User ID, name, or me"
-// @Success 200 {array} codersdk.APIKey
+// @Param include_all query bool false "Include tokens for all users"
 // @Param include_expired query bool false "Include expired tokens in the list"
+// @Success 200 {array} codersdk.APIKeyWithOwner
+// @Failure 400 {object} codersdk.Response
+// @Failure 401 {object} codersdk.Response
+// @Failure 403 {object} codersdk.Response
+// @Failure 404 {object} codersdk.Response
+// @Failure 500 {object} codersdk.Response
 // @Router /api/v2/users/{user}/keys/tokens [get]
 func (api *API) tokens(rw http.ResponseWriter, r *http.Request) {
 	var (
