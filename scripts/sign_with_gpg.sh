@@ -29,6 +29,7 @@ fi
 # Import the GPG key.
 old_gnupg_home="${GNUPGHOME:-}"
 gnupg_home_temp="$(mktemp -d)"
+trap 'rm -rf "$gnupg_home_temp"' EXIT
 export GNUPGHOME="$gnupg_home_temp"
 
 # Ensure GPG uses the temporary directory
