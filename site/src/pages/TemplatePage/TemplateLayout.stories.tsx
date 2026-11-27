@@ -19,7 +19,7 @@ import {
 } from "#/testHelpers/storybook";
 import { TemplateLayout } from "./TemplateLayout";
 
-const defaultLayoutData = {
+const mockLayoutData = {
 	template: MockTemplate,
 	activeVersion: MockTemplateVersion,
 	permissions: {
@@ -58,7 +58,7 @@ const meta = {
 		queries: [
 			{
 				key: templateLayoutKey("default", MockTemplate.name),
-				data: defaultLayoutData,
+				data: mockLayoutData,
 			},
 			{
 				key: workspacePermissionsKey,
@@ -76,6 +76,8 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+
+export const Loaded: Story = {};
 
 export const InitialTemplateError: Story = {
 	parameters: {
@@ -96,7 +98,7 @@ export const WorkspacePermissionsError: Story = {
 		queries: [
 			{
 				key: templateLayoutKey("default", MockTemplate.name),
-				data: defaultLayoutData,
+				data: mockLayoutData,
 			},
 		],
 	},

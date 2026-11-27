@@ -149,30 +149,38 @@ export const DoesNotDeprecateWithoutAccessControl: Story = {
 	},
 };
 
+const forbiddenError = mockApiError({
+	message: "Forbidden",
+	detail: "Missing update permission",
+});
+
 export const ForbiddenError: Story = {
 	parameters: {
 		queries: [],
 	},
 	beforeEach: () => {
-		spyOn(API, "getTemplateByName").mockRejectedValue(
-			mockApiError({
-				message: "Forbidden",
-				detail: "Missing update permission",
-			}),
-		);
+		spyOn(API, "getTemplateByName").mockRejectedValue({
+			...forbiddenError,
+			status: 403,
+			response: { ...forbiddenError.response, status: 403 },
+		});
 	},
 };
+
+const notFoundError = mockApiError({
+	message: "Template not found.",
+});
 
 export const NotFoundError: Story = {
 	parameters: {
 		queries: [],
 	},
 	beforeEach: () => {
-		spyOn(API, "getTemplateByName").mockRejectedValue(
-			mockApiError({
-				message: "Template not found.",
-			}),
-		);
+		spyOn(API, "getTemplateByName").mockRejectedValue({
+			...notFoundError,
+			status: 404,
+			response: { ...notFoundError.response, status: 404 },
+		});
 	},
 };
 

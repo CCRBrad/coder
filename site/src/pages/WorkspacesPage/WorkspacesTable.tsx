@@ -852,7 +852,7 @@ const WorkspaceAppStatusLinks: React.FC<WorkspaceAppStatusLinksProps> = ({
 						href={safeStatusUri}
 						target="_blank"
 					>
-						<ExternalLinkIcon />
+						<ExternalLinkIcon aria-hidden />
 					</BaseIconLink>
 				)
 			)}
@@ -1011,58 +1011,58 @@ const BaseIconLink: React.FC<BaseIconLinkProps> = ({
 			<span className="sr-only">{label}</span>
 		</>
 	);
-	const handleAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
-		e.stopPropagation();
-		if (rest.href !== undefined) {
-			rest.onClick?.(e);
-		}
-	};
+
+	let trigger: React.ReactNode;
+	if (rest.href !== undefined) {
+		const { href, target, onClick } = rest;
+		const handleAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+			e.stopPropagation();
+			onClick?.(e);
+		};
+		trigger = (
+			<Button variant="outline" size="icon-lg" asChild disabled={isLoading}>
+				{target === "_blank" ? (
+					<SafeExternalLink
+						className={loadingClass}
+						href={href}
+						onClick={handleAnchorClick}
+					>
+						{content}
+					</SafeExternalLink>
+				) : (
+					<a
+						target={target}
+						className={loadingClass}
+						href={href}
+						onClick={handleAnchorClick}
+					>
+						{content}
+					</a>
+				)}
+			</Button>
+		);
+	} else {
+		const { onClick } = rest;
+		trigger = (
+			<Button
+				variant="outline"
+				size="icon-lg"
+				className={loadingClass}
+				onClick={(e) => {
+					e.stopPropagation();
+					onClick?.(e);
+				}}
+				disabled={isLoading}
+			>
+				{content}
+			</Button>
+		);
+	}
 
 	return (
 		<TooltipProvider>
 			<Tooltip>
-				<TooltipTrigger asChild>
-					{rest.href !== undefined ? (
-						<Button
-							variant="outline"
-							size="icon-lg"
-							asChild
-							disabled={isLoading}
-						>
-							{rest.target === "_blank" ? (
-								<SafeExternalLink
-									className={loadingClass}
-									href={rest.href}
-									onClick={handleAnchorClick}
-								>
-									{content}
-								</SafeExternalLink>
-							) : (
-								<a
-									target={rest.target}
-									className={loadingClass}
-									href={rest.href}
-									onClick={handleAnchorClick}
-								>
-									{content}
-								</a>
-							)}
-						</Button>
-					) : (
-						<Button
-							variant="outline"
-							size="icon-lg"
-							className={loadingClass}
-							onClick={(e) => {
-								e.stopPropagation();
-								rest.onClick?.(e);
-							}}
-							disabled={isLoading}
-						>
-							{content}
-						</Button>
-					)}
-				</TooltipTrigger>
+				<TooltipTrigger asChild>{trigger}</TooltipTrigger>
 				<TooltipContent>{label}</TooltipContent>
 			</Tooltip>
 		</TooltipProvider>
