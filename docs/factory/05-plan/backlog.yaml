@@ -684,7 +684,7 @@ tasks:
     exemplar: false
     follows: [T-0008]
     verify: ["pnpm --dir site test TemplateVersionEditorPage WorkspaceScheduleForm WorkspacePage", "pnpm --dir site run lint"]
-    status: todo
+    status: done
   - id: T-0029
     title: "Synchronize Swagger annotations, protobuf version docs, OpenAPI schemas, and TypeScript generated types"
     spec: 05-plan/tasks/T-0029.md
