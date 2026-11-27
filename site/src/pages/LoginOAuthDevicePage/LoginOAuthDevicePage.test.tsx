@@ -60,7 +60,7 @@ describe("LoginOAuthDevicePage", () => {
 		const hrefSetter = setupLocationStub();
 		vi.spyOn(API, "getOAuth2GitHubDevice").mockResolvedValue({
 			user_code: "ABCD-1234",
-			verification_uri: "https://github.com/login/device",
+			verification_uri: "https://github.example.com/login/device",
 			device_code: "dev-code-1",
 			interval: 1,
 			expires_in: 600,
@@ -82,7 +82,7 @@ describe("LoginOAuthDevicePage", () => {
 		const hrefSetter = setupLocationStub();
 		vi.spyOn(API, "getOAuth2GitHubDevice").mockResolvedValue({
 			user_code: "ABCD-1234",
-			verification_uri: "https://github.com/login/device",
+			verification_uri: "https://github.example.com/login/device",
 			device_code: "dev-code-1",
 			interval: 1,
 			expires_in: 600,

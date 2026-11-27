@@ -237,30 +237,35 @@ const stripUnsafeCssImageFunctions = (css: string): string => {
 	return result + css.slice(lastIndex);
 };
 
-const stripUnsafeCssUrls = (css: string): string => {
-	const normalized = decodeCssEscapesAndComments(css);
-	const withoutImports = normalized.replace(/@import\b[^;]*(?:;|$)/gi, "");
-	const replaced = withoutImports.replace(
-		/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s'"]+))\s*\)/gi,
-		(
-			fullMatch,
-			doubleQuoted: string | undefined,
-			singleQuoted: string | undefined,
-			unquoted: string | undefined,
-		) => {
-			const target = (doubleQuoted ?? singleQuoted ?? unquoted ?? "").trim();
-			if (localFragmentUrlPattern.test(target)) {
-				return fullMatch;
-			}
-			return "none";
-		},
+const stripUnsafeCssUrls = (css: string): string =>
+	stripUnsafeCssImageFunctions(
+		decodeCssEscapesAndComments(css)
+			.replace(/@import\b[^;]*(?:;|$)/gi, "")
+			.replace(
+				/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s'"]+))\s*\)/gi,
+				(
+					fullMatch,
+					doubleQuoted: string | undefined,
+					singleQuoted: string | undefined,
+					unquoted: string | undefined,
+				) => {
+					const target = (
+						doubleQuoted ??
+						singleQuoted ??
+						unquoted ??
+						""
+					).trim();
+					if (localFragmentUrlPattern.test(target)) {
+						return fullMatch;
+					}
+					return "none";
+				},
+			)
+			.replace(
+				/url\(\s*(?!(['"]?)#[A-Za-z0-9_.:-]+\1\s*\))[^)]*(?:\)|$)/gi,
+				"none",
+			),
 	);
-	const withoutUnclosedOrComplexUrls = replaced.replace(
-		/url\(\s*(?!(['"]?)#[A-Za-z0-9_.:-]+\1\s*\))[^)]*(?:\)|$)/gi,
-		"none",
-	);
-	return stripUnsafeCssImageFunctions(withoutUnclosedOrComplexUrls);
-};
 
 const renderDiagram = async (
 	source: string,

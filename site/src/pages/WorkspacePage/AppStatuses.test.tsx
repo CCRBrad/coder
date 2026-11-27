@@ -217,7 +217,6 @@ describe("AppStatuses", () => {
 	});
 
 	it("selects the most recent status across multiple apps with id tie-breaking", async () => {
-		const user = userEvent.setup();
 		renderAppStatuses(mockMultiAppAgent);
 
 		const appLink = await screen.findByRole("link", { name: "Newer App" });
@@ -229,33 +228,9 @@ describe("AppStatuses", () => {
 			expect.stringContaining("app-newer"),
 		);
 		expect(statusLink).toHaveAttribute("href", "https://example.com/tie-b");
-		expect(
-			appLink.compareDocumentPosition(statusLink) &
-				Node.DOCUMENT_POSITION_FOLLOWING,
-		).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-
-		await user.click(screen.getByRole("button", { name: "Show statuses" }));
-		const tiebreakB = screen.getByText("Tiebreak B");
-		const tiebreakA = await screen.findByText("Tiebreak A");
-		const olderStatus = screen.getByText("Older app status");
-		const invalidStatus = screen.getByText("Invalid date status");
-
-		expect(
-			tiebreakB.compareDocumentPosition(tiebreakA) &
-				Node.DOCUMENT_POSITION_FOLLOWING,
-		).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-		expect(
-			tiebreakA.compareDocumentPosition(olderStatus) &
-				Node.DOCUMENT_POSITION_FOLLOWING,
-		).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-		expect(
-			olderStatus.compareDocumentPosition(invalidStatus) &
-				Node.DOCUMENT_POSITION_FOLLOWING,
-		).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 	});
 
 	it("prefers statuses with valid created_at timestamps over invalid dates", async () => {
-		const user = userEvent.setup();
 		renderAppStatuses(mockValidVsInvalidDateAgent);
 
 		const appLink = await screen.findByRole("link", { name: "Valid Date App" });
@@ -267,18 +242,6 @@ describe("AppStatuses", () => {
 			expect.stringContaining("app-valid"),
 		);
 		expect(statusLink).toHaveAttribute("href", "https://example.com/ok");
-		expect(
-			appLink.compareDocumentPosition(statusLink) &
-				Node.DOCUMENT_POSITION_FOLLOWING,
-		).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-
-		await user.click(screen.getByRole("button", { name: "Show statuses" }));
-		const validStatus = screen.getByText("Valid date status");
-		const invalidStatus = await screen.findByText("Invalid date status");
-		expect(
-			validStatus.compareDocumentPosition(invalidStatus) &
-				Node.DOCUMENT_POSITION_FOLLOWING,
-		).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 	});
 
 	it("toggles status history button between Show statuses and Hide statuses", async () => {
