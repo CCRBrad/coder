@@ -51,6 +51,7 @@ func (r *RootCmd) templateEdit() *serpent.Command {
 				return err
 			}
 			unsetAutostopRequirementDaysOfWeek := len(autostopRequirementDaysOfWeek) == 1 && autostopRequirementDaysOfWeek[0] == "none"
+			unsetAutostartRequirementDaysOfWeek := len(autostartRequirementDaysOfWeek) == 1 && autostartRequirementDaysOfWeek[0] == "all"
 			requiresScheduling := (len(autostopRequirementDaysOfWeek) > 0 && !unsetAutostopRequirementDaysOfWeek) ||
 				autostopRequirementWeeks > 0 ||
 				!allowUserAutostart ||
@@ -58,7 +59,7 @@ func (r *RootCmd) templateEdit() *serpent.Command {
 				failureTTL != 0 ||
 				dormancyThreshold != 0 ||
 				dormancyAutoDeletion != 0 ||
-				len(autostartRequirementDaysOfWeek) > 0
+				(len(autostartRequirementDaysOfWeek) > 0 && !unsetAutostartRequirementDaysOfWeek)
 
 			requiresEntitlement := requiresScheduling || requireActiveVersion
 			if requiresEntitlement {
@@ -177,9 +178,9 @@ func (r *RootCmd) templateEdit() *serpent.Command {
 				deprecated = &deprecationMessage
 			}
 
-			var disableEveryoneGroup bool
+			var disableEveryoneGroup *bool
 			if userSetOption(inv, "private") {
-				disableEveryoneGroup = disableEveryone
+				disableEveryoneGroup = &disableEveryone
 			}
 
 			req := codersdk.UpdateTemplateMeta{
@@ -206,7 +207,7 @@ func (r *RootCmd) templateEdit() *serpent.Command {
 				AgentsAllowed:                  &agentsAllowed,
 				RequireActiveVersion:           &requireActiveVersion,
 				DeprecationMessage:             deprecated,
-				DisableEveryoneGroupAccess:     &disableEveryoneGroup,
+				DisableEveryoneGroupAccess:     disableEveryoneGroup,
 				// TODO(Emyrk): now that the API accepts partial updates,
 				// rewrite this CLI to only set pointers for flags the user
 				// explicitly provided via userSetOption. The current

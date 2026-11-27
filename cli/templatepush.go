@@ -56,12 +56,12 @@ func (r *RootCmd) templatePush() *serpent.Command {
 			}
 			uploadFlags.setWorkdir(workdir)
 
-			organization, err := orgContext.Selected(inv, client)
+			name, err := uploadFlags.templateName(inv)
 			if err != nil {
 				return err
 			}
 
-			name, err := uploadFlags.templateName(inv)
+			organization, err := resolveTemplatePushOrganization(inv, client, orgContext, name)
 			if err != nil {
 				return err
 			}
@@ -782,4 +782,101 @@ func parseREADMEFrontMatter(inv *serpent.Invocation, dir string) (templateFrontM
 	}
 
 	return tmplMeta, nil
+}
+
+// resolveTemplatePushOrganization resolves the target organization via
+// orgContext.Selected and falls back to endpoints that do not require
+// user:read scope when /users/me/organizations fails for a scoped token.
+func resolveTemplatePushOrganization(inv *serpent.Invocation, client *codersdk.Client, orgContext *OrganizationContext, templateName string) (codersdk.Organization, error) {
+	org, err := orgContext.Selected(inv, client)
+	if err == nil {
+		return org, nil
+	}
+
+	var sdkErr *codersdk.Error
+	isAuthOrMissing := errors.As(err, &sdkErr) && (sdkErr.StatusCode() == http.StatusNotFound || sdkErr.StatusCode() == http.StatusForbidden)
+	if !isAuthOrMissing && !strings.HasSuffix(err.Error(), "Choose from: ") {
+		return codersdk.Organization{}, err
+	}
+
+	ctx := inv.Context()
+	if orgContext.FlagSelect != "" {
+		selectedOrg, orgErr := client.OrganizationByName(ctx, orgContext.FlagSelect)
+		if orgErr == nil {
+			return selectedOrg, nil
+		}
+		if templates, tplErr := client.Templates(ctx, codersdk.TemplateFilter{}); tplErr == nil {
+			for _, tpl := range templates {
+				if tpl.OrganizationName == orgContext.FlagSelect || tpl.OrganizationID.String() == orgContext.FlagSelect {
+					return codersdk.Organization{
+						MinimalOrganization: codersdk.MinimalOrganization{
+							ID:          tpl.OrganizationID,
+							Name:        tpl.OrganizationName,
+							DisplayName: tpl.OrganizationDisplayName,
+							Icon:        tpl.OrganizationIcon,
+						},
+					}, nil
+				}
+			}
+		}
+		if orgID, parseErr := uuid.Parse(orgContext.FlagSelect); parseErr == nil {
+			return codersdk.Organization{
+				MinimalOrganization: codersdk.MinimalOrganization{
+					ID: orgID,
+				},
+			}, nil
+		}
+		return codersdk.Organization{}, orgErr
+	}
+
+	if orgs, orgsErr := client.Organizations(ctx); orgsErr == nil {
+		if len(orgs) == 1 {
+			return orgs[0], nil
+		}
+		if len(orgs) > 1 {
+			names := make([]string, 0, len(orgs))
+			for _, o := range orgs {
+				names = append(names, o.Name)
+			}
+			return codersdk.Organization{}, xerrors.Errorf("Must select an organization with --org=<org_name>. Choose from: %s", strings.Join(names, ", "))
+		}
+	}
+
+	if templates, tplErr := client.Templates(ctx, codersdk.TemplateFilter{}); tplErr == nil {
+		var nameMatch *codersdk.Organization
+		uniqueOrgs := make(map[uuid.UUID]codersdk.Organization)
+		for _, tpl := range templates {
+			tplOrg := codersdk.Organization{
+				MinimalOrganization: codersdk.MinimalOrganization{
+					ID:          tpl.OrganizationID,
+					Name:        tpl.OrganizationName,
+					DisplayName: tpl.OrganizationDisplayName,
+					Icon:        tpl.OrganizationIcon,
+				},
+			}
+			uniqueOrgs[tpl.OrganizationID] = tplOrg
+			if templateName != "" && tpl.Name == templateName {
+				if nameMatch == nil {
+					copied := tplOrg
+					nameMatch = &copied
+				} else if nameMatch.ID != tplOrg.ID {
+					nameMatch = nil
+					break
+				}
+			}
+		}
+		if nameMatch != nil {
+			return *nameMatch, nil
+		}
+		if len(uniqueOrgs) == 1 {
+			for _, onlyOrg := range uniqueOrgs {
+				return onlyOrg, nil
+			}
+		}
+	}
+
+	if defaultOrg, defErr := client.OrganizationByName(ctx, codersdk.DefaultOrganization); defErr == nil {
+		return defaultOrg, nil
+	}
+	return codersdk.Organization{}, err
 }

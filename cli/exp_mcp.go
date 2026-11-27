@@ -475,6 +475,9 @@ func configureClaude(fs afero.Fs, cfg ClaudeConfig) error {
 	if cfg.ConfigPath == "" {
 		cfg.ConfigPath = filepath.Join(os.Getenv("HOME"), ".claude.json")
 	}
+	if err := fs.MkdirAll(filepath.Dir(cfg.ConfigPath), 0o700); err != nil {
+		return xerrors.Errorf("failed to create claude config directory: %w", err)
+	}
 	var config map[string]any
 	_, err := fs.Stat(cfg.ConfigPath)
 	if err != nil {
@@ -539,9 +542,12 @@ func configureClaude(fs afero.Fs, cfg ClaudeConfig) error {
 	if err != nil {
 		return xerrors.Errorf("failed to marshal claude config: %w", err)
 	}
-	err = afero.WriteFile(fs, cfg.ConfigPath, newConfigBytes, 0o644)
+	err = afero.WriteFile(fs, cfg.ConfigPath, newConfigBytes, 0o600)
 	if err != nil {
 		return xerrors.Errorf("failed to write claude config: %w", err)
+	}
+	if err := fs.Chmod(cfg.ConfigPath, 0o600); err != nil {
+		return xerrors.Errorf("failed to set claude config permissions: %w", err)
 	}
 	return nil
 }
