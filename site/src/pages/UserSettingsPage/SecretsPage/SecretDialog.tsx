@@ -269,7 +269,6 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 							<SecretValueField
 								key={secret.name}
 								open={open}
-								secretName={secret.name}
 								field={getFieldHelpers("value", {
 									helperText: "Leave blank to keep the existing value.",
 								})}
@@ -490,7 +489,6 @@ const RequiredFieldLabel: React.FC<RequiredFieldLabelProps> = ({
 
 type SecretValueFieldProps = {
 	open: boolean;
-	secretName?: string;
 	field: ReturnType<ReturnType<typeof getFormHelpers<SecretFormValues>>>;
 	placeholder: string;
 	required?: boolean;
@@ -502,7 +500,6 @@ type SecretValueFieldProps = {
 
 const SecretValueField: React.FC<SecretValueFieldProps> = ({
 	open,
-	secretName,
 	field,
 	placeholder,
 	required,
@@ -514,13 +511,11 @@ const SecretValueField: React.FC<SecretValueFieldProps> = ({
 	const [hasHiddenSavedValue, setHasHiddenSavedValue] = useState(false);
 	const [showSecretValue, setShowSecretValue] = useState(false);
 	const [prevOpen, setPrevOpen] = useState(open);
-	const [prevSecretName, setPrevSecretName] = useState(secretName);
 	const [prevClearValueRequested, setPrevClearValueRequested] =
 		useState(clearValueRequested);
-	if (open !== prevOpen || secretName !== prevSecretName) {
+	if (open !== prevOpen) {
 		setPrevOpen(open);
-		setPrevSecretName(secretName);
-		if (!open || secretName !== prevSecretName) {
+		if (!open) {
 			setHasHiddenSavedValue(false);
 			setShowSecretValue(false);
 		}
@@ -562,6 +557,15 @@ const SecretValueField: React.FC<SecretValueFieldProps> = ({
 			<div
 				ref={valueGroupRef}
 				className="flex flex-col gap-2 sm:flex-row sm:items-start"
+				onBlur={(event) => {
+					const relatedTarget = event.relatedTarget;
+					const staysInValueGroup =
+						relatedTarget instanceof Node &&
+						valueGroupRef.current?.contains(relatedTarget);
+					if (showSavedValue && field.value === "" && !staysInValueGroup) {
+						setHasHiddenSavedValue(false);
+					}
+				}}
 			>
 				<Input
 					id={field.id}
@@ -596,41 +600,19 @@ const SecretValueField: React.FC<SecretValueFieldProps> = ({
 						}
 						field.onChange(event);
 					}}
-					onBlur={(event) => {
-						field.onBlur(event);
-						const relatedTarget = event.relatedTarget;
-						const staysInValueGroup =
-							relatedTarget instanceof Node &&
-							valueGroupRef.current?.contains(relatedTarget);
-						if (
-							showSavedValue &&
-							event.currentTarget.value === "" &&
-							!staysInValueGroup
-						) {
-							setHasHiddenSavedValue(false);
-						}
-					}}
+					onBlur={field.onBlur}
 				/>
 				{!isShowingSavedValue && !clearValueRequested && (
 					<Button
 						type="button"
 						variant="outline"
-						size="icon"
-						className="size-10 shrink-0"
+						size="icon-lg"
+						className="shrink-0 [&>svg]:size-icon-sm"
 						aria-label={
 							showSecretValue ? "Hide secret value" : "Show secret value"
 						}
 						aria-pressed={showSecretValue}
 						onClick={() => setShowSecretValue((visible) => !visible)}
-						onBlur={(event) => {
-							const relatedTarget = event.relatedTarget;
-							const staysInValueGroup =
-								relatedTarget instanceof Node &&
-								valueGroupRef.current?.contains(relatedTarget);
-							if (showSavedValue && field.value === "" && !staysInValueGroup) {
-								setHasHiddenSavedValue(false);
-							}
-						}}
 					>
 						{showSecretValue ? <EyeOffIcon /> : <EyeIcon />}
 					</Button>

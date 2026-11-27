@@ -34,13 +34,10 @@ type StatusWithAppInfo = APIWorkspaceAppStatus & {
 	app?: WorkspaceApp;
 };
 
-export const AppStatuses: React.FC<AppStatusesProps> = ({
-	workspace,
-	agent,
-	referenceDate,
-}) => {
-	const [displayStatuses, setDisplayStatuses] = useState(false);
-	const allStatuses: StatusWithAppInfo[] = agent.apps
+export const sortAppStatusesByRecency = (
+	apps: readonly WorkspaceApp[],
+): StatusWithAppInfo[] =>
+	apps
 		.flatMap((app) =>
 			app.statuses.map((status) => ({
 				...status,
@@ -60,6 +57,14 @@ export const AppStatuses: React.FC<AppStatusesProps> = ({
 			}
 			return b.id.localeCompare(a.id);
 		});
+
+export const AppStatuses: React.FC<AppStatusesProps> = ({
+	workspace,
+	agent,
+	referenceDate,
+}) => {
+	const [displayStatuses, setDisplayStatuses] = useState(false);
+	const allStatuses = sortAppStatusesByRecency(agent.apps);
 
 	if (allStatuses.length === 0) {
 		return null;

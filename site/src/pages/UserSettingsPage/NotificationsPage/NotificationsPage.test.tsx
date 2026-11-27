@@ -6,7 +6,7 @@ import type {
 	NotificationPreference,
 	NotificationTemplate,
 } from "#/api/typesGenerated";
-import { Toaster } from "#/components/Toaster/Toaster";
+import { toast } from "#/components/Toaster/toast";
 import {
 	MockCustomNotificationTemplates,
 	MockNotificationMethodsResponse,
@@ -193,6 +193,7 @@ describe("NotificationsPage", () => {
 
 	it("surfaces mutation errors via toast without an unhandled promise rejection", async () => {
 		const user = userEvent.setup();
+		const toastErrorSpy = vi.spyOn(toast, "error");
 		const unhandledRejections: unknown[] = [];
 		const onUnhandledRejection = (reason: unknown) => {
 			unhandledRejections.push(reason);
@@ -204,22 +205,22 @@ describe("NotificationsPage", () => {
 				putErrorStatus: 500,
 			});
 
-			renderWithAuth(
-				<>
-					<Toaster />
-					<NotificationsPage />
-				</>,
-			);
+			renderWithAuth(<NotificationsPage />);
 
 			const itemSwitch = await screen.findByRole("switch", {
 				name: "Workspace Autobuild Failed",
 			});
 			await user.click(itemSwitch);
 
-			await screen.findByText("Error updating notification preferences.");
 			await waitFor(() => {
-				expect(unhandledRejections).toHaveLength(0);
+				expect(toastErrorSpy).toHaveBeenCalledWith(
+					"Error updating notification preferences.",
+					{
+						description: "Please check the developer console for more details.",
+					},
+				);
 			});
+			expect(unhandledRejections).toHaveLength(0);
 		} finally {
 			process.off("unhandledRejection", onUnhandledRejection);
 		}
@@ -227,31 +228,32 @@ describe("NotificationsPage", () => {
 
 	it("disables the template from the disabled query param and clears it from router search params", async () => {
 		const capturedRequests: unknown[] = [];
+		const toastSuccessSpy = vi.spyOn(toast, "success");
 		setupNotificationHandlers({
 			onPut: (body) => {
 				capturedRequests.push(body);
 			},
 		});
 
-		const { router } = renderWithAuth(
-			<>
-				<Toaster />
-				<NotificationsPage />
-			</>,
-			{
-				route: `/settings/notifications?disabled=${mockSystemTemplates[0].id}`,
-				path: "/settings/notifications",
-			},
-		);
+		const { router } = renderWithAuth(<NotificationsPage />, {
+			route: `/settings/notifications?disabled=${mockSystemTemplates[0].id}`,
+			path: "/settings/notifications",
+		});
 
-		await screen.findByText("Notification has been disabled.");
-		expect(capturedRequests).toEqual([
-			{
-				template_disabled_map: {
-					[mockSystemTemplates[0].id]: true,
+		await waitFor(() => {
+			expect(capturedRequests).toEqual([
+				{
+					template_disabled_map: {
+						[mockSystemTemplates[0].id]: true,
+					},
 				},
-			},
-		]);
+			]);
+		});
+		await waitFor(() => {
+			expect(toastSuccessSpy).toHaveBeenCalledWith(
+				"Notification has been disabled.",
+			);
+		});
 		await waitFor(() => {
 			expect(router.state.location.search).toBe("");
 		});

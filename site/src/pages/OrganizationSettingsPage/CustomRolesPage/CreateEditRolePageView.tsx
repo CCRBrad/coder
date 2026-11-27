@@ -14,10 +14,12 @@ import {
 	type RBACResource,
 } from "#/api/typesGenerated";
 import { ErrorAlert } from "#/components/Alert/ErrorAlert";
+import { Badge } from "#/components/Badge/Badge";
 import { Button } from "#/components/Button/Button";
 import { Checkbox } from "#/components/Checkbox/Checkbox";
 import { FormFooter } from "#/components/Form/Form";
 import { FormField } from "#/components/FormField/FormField";
+import { InfoTooltip } from "#/components/InfoTooltip/InfoTooltip";
 import { Label } from "#/components/Label/Label";
 import {
 	SettingsHeader,
@@ -430,6 +432,8 @@ const PermissionCheckboxGroup: React.FC<PermissionCheckboxGroupProps> = ({
 		checkedSelectableCount > 0 &&
 		checkedSelectableCount < selectableActionCount;
 	const allActionsNegated = selectableActionCount === 0;
+	const deniedIdPrefix = useId();
+	const resourceDeniedId = `${deniedIdPrefix}-${resourceKey}-denied`;
 
 	return (
 		<TableRow>
@@ -442,13 +446,11 @@ const PermissionCheckboxGroup: React.FC<PermissionCheckboxGroupProps> = ({
 								isResourceIndeterminate ? "indeterminate" : isResourceChecked
 							}
 							disabled={allActionsNegated}
-							title={
-								allActionsNegated
-									? "All actions on this resource are explicitly denied by this role."
-									: undefined
-							}
 							data-testid={resourceKey}
 							aria-label={resourceKey}
+							aria-describedby={
+								allActionsNegated ? resourceDeniedId : undefined
+							}
 							onCheckedChange={(checked) =>
 								handleResourceCheckChange(
 									resourceKey,
@@ -458,10 +460,25 @@ const PermissionCheckboxGroup: React.FC<PermissionCheckboxGroupProps> = ({
 							}
 						/>
 						<span>{resourceKey}</span>
+						{allActionsNegated && (
+							<>
+								<Badge id={resourceDeniedId} variant="destructive" size="sm">
+									Denied
+								</Badge>
+								<InfoTooltip
+									size="small"
+									ariaLabel={`Why ${resourceKey} is disabled`}
+								>
+									All actions on this resource are explicitly denied by this
+									role.
+								</InfoTooltip>
+							</>
+						)}
 					</div>
 					<ul className="m-0 list-none py-2 flex flex-col gap-2 pl-8">
 						{Object.entries(value).map(([actionKey, description]) => {
 							const actionName = `${resourceKey}:${actionKey}`;
+							const actionDeniedId = `${deniedIdPrefix}-${actionName}-denied`;
 							const isNegated = isActionNegated(
 								negatedPermissions,
 								resourceKey,
@@ -480,17 +497,30 @@ const PermissionCheckboxGroup: React.FC<PermissionCheckboxGroupProps> = ({
 											name={actionName}
 											checked={isActionChecked}
 											disabled={isNegated}
-											title={
-												isNegated
-													? "This action is explicitly denied by this role."
-													: undefined
-											}
 											aria-label={actionName}
+											aria-describedby={isNegated ? actionDeniedId : undefined}
 											onCheckedChange={(checked) =>
 												handleActionCheckChange(actionName, checked === true)
 											}
 										/>
 										{actionKey}
+										{isNegated && (
+											<>
+												<Badge
+													id={actionDeniedId}
+													variant="destructive"
+													size="sm"
+												>
+													Denied
+												</Badge>
+												<InfoTooltip
+													size="small"
+													ariaLabel={`Why ${actionName} is disabled`}
+												>
+													This action is explicitly denied by this role.
+												</InfoTooltip>
+											</>
+										)}
 									</span>
 									<span className="pt-1.5 text-content-secondary">
 										{description}

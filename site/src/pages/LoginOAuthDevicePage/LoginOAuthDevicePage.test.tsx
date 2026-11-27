@@ -15,13 +15,13 @@ describe("LoginOAuthDevicePage", () => {
 
 	const setupLocationStub = () => {
 		const hrefSetter = vi.fn<(value: string) => void>();
-		const origin = window.location.origin;
+		const origin = location.origin;
 		vi.stubGlobal("location", {
 			origin,
-			protocol: window.location.protocol,
-			host: window.location.host,
-			hostname: window.location.hostname,
-			port: window.location.port,
+			protocol: location.protocol,
+			host: location.host,
+			hostname: location.hostname,
+			port: location.port,
 			pathname: "/login/device",
 			search: "?state=test-state",
 			hash: "",

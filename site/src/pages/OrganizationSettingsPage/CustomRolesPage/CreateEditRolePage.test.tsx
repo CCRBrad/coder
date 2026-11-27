@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { AssignableRoles, RBACAction } from "#/api/typesGenerated";
@@ -52,6 +52,16 @@ describe("CreateEditRolePageView", () => {
 
 		expect(negatedCheckbox).toBeDisabled();
 		expect(negatedCheckbox).not.toBeChecked();
+		expect(negatedCheckbox).toHaveAccessibleDescription("Denied");
+		const negatedReasonTrigger = screen.getByRole("button", {
+			name: "Why workspace:delete is disabled",
+		});
+		await user.click(negatedReasonTrigger);
+		await waitFor(() =>
+			expect(negatedReasonTrigger).toHaveAccessibleDescription(
+				"This action is explicitly denied by this role.",
+			),
+		);
 		expect(grantedCheckbox).toBeEnabled();
 		expect(grantedCheckbox).toBeChecked();
 
@@ -248,6 +258,17 @@ describe("CreateEditRolePageView", () => {
 
 		expect(auditParentCheckbox).toBeDisabled();
 		expect(auditReadCheckbox).toBeDisabled();
+		expect(auditParentCheckbox).toHaveAccessibleDescription("Denied");
+		expect(auditReadCheckbox).toHaveAccessibleDescription("Denied");
+		const auditReasonTrigger = screen.getByRole("button", {
+			name: "Why audit_log is disabled",
+		});
+		await user.click(auditReasonTrigger);
+		await waitFor(() =>
+			expect(auditReasonTrigger).toHaveAccessibleDescription(
+				"All actions on this resource are explicitly denied by this role.",
+			),
+		);
 		expect(auditParentCheckbox).not.toBeChecked();
 		expect(auditReadCheckbox).not.toBeChecked();
 

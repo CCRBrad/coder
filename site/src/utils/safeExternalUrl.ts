@@ -9,9 +9,6 @@ export const parseSafeHttpUrl = (
 		return null;
 	}
 	const trimmed = raw.trim();
-	if (trimmed.length === 0) {
-		return null;
-	}
 	if (!/^https?:\/\//i.test(trimmed)) {
 		return null;
 	}

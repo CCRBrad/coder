@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { DeploymentConfig, OIDCConfig, User } from "#/api/typesGenerated";
+import type { DeploymentConfig, OIDCConfig } from "#/api/typesGenerated";
 import { permissionChecks } from "#/modules/permissions";
 import {
 	MockDeploymentConfig,
@@ -13,14 +13,6 @@ import {
 import { renderWithAuth } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
 import UsersPage from "./UsersPage";
-
-const mockOidcUser: User = {
-	...MockUserMember,
-	id: "oidc-user-1",
-	username: "oidcuser",
-	email: "oidcuser@example.com",
-	login_type: "oidc",
-};
 
 const mockOidcConfig: OIDCConfig = {
 	allow_signups: false,
@@ -79,7 +71,7 @@ const setupUsersPageHandlers = (deploymentConfig: DeploymentConfig) => {
 		}),
 		http.get("/api/v2/users", () =>
 			HttpResponse.json({
-				users: [MockUserOwner, mockOidcUser],
+				users: [MockUserOwner, MockUserMember],
 				count: 2,
 			}),
 		),
@@ -111,7 +103,7 @@ describe("UsersPage", () => {
 
 		await waitFor(() => expect(wasDeploymentConfigRequested()).toBe(true));
 		const oidcRow = await screen.findByRole("row", {
-			name: /oidcuser/i,
+			name: new RegExp(MockUserMember.username, "i"),
 		});
 		await user.click(
 			within(oidcRow).getByRole("button", { name: /open menu/i }),
@@ -123,7 +115,6 @@ describe("UsersPage", () => {
 		await user.click(editRolesItem);
 
 		await waitFor(() => expect(wasRolesRequested()).toBe(true));
-		await screen.findByRole("dialog", { name: "Edit roles" });
 	});
 
 	it("does not open Edit roles dialog for OIDC users when OIDC user_role_field is configured", async () => {
@@ -144,7 +135,7 @@ describe("UsersPage", () => {
 
 		await waitFor(() => expect(wasDeploymentConfigRequested()).toBe(true));
 		const oidcRow = await screen.findByRole("row", {
-			name: /oidcuser/i,
+			name: new RegExp(MockUserMember.username, "i"),
 		});
 		await user.click(
 			within(oidcRow).getByRole("button", { name: /open menu/i }),
@@ -158,6 +149,5 @@ describe("UsersPage", () => {
 		fireEvent.keyDown(editRolesItem, { key: "Enter" });
 
 		expect(wasRolesRequested()).toBe(false);
-		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 });

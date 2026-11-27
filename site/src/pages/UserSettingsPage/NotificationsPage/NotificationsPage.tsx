@@ -76,10 +76,9 @@ const NotificationsPage: React.FC = () => {
 	// Notification emails contain a link to disable a specific notification
 	// template. This functionality is achieved using the query string parameter
 	// "disabled".
-	const disableMutation = useMutation(
+	const { mutate: disableNotificationById } = useMutation(
 		disableNotification(user.id, queryClient),
 	);
-	const { mutate: disableNotificationById } = disableMutation;
 	const [searchParams, setSearchParams] = useSearchParams();
 	const disabledId = searchParams.get("disabled");
 	useEffect(() => {
