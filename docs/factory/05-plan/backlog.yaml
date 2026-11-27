@@ -642,7 +642,7 @@ tasks:
     exemplar: false
     follows: [T-0008]
     verify: ["pnpm --dir site test safeExternalUrl LoginOAuthDevicePage AgentEmbedPage MermaidDiagram AppStatuses PasswordField", "pnpm --dir site run lint:check && pnpm --dir site run lint:oxlint && pnpm --dir site run lint:types && pnpm --dir site run lint:compiler"]
-    status: todo
+    status: done
   - id: T-0027
     title: "Fix AgentsPage ACP transcript OOM, Shiki fallback, and Lexical remount plus Users, Notifications, Roles, and Filter bugs"
     spec: 05-plan/tasks/T-0027.md
@@ -663,7 +663,7 @@ tasks:
     exemplar: false
     follows: [T-0008]
     verify: ["pnpm --dir site test acpTranscript UsersPage NotificationsPage CreateEditRolePage", "pnpm --dir site run lint:check && pnpm --dir site run lint:oxlint && pnpm --dir site run lint:types && pnpm --dir site run lint:compiler"]
-    status: todo
+    status: done
   - id: T-0028
     title: "Remediate Templates and Workspaces schedule, editor, batch-delete, query-key, polling, and WCAG 2.2 AA defects"
     spec: 05-plan/tasks/T-0028.md
