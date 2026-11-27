@@ -796,6 +796,10 @@ curl -X GET http://coder-server:8080/api/v2/users/{user}/keys/tokens \
 | Status | Meaning                                                                    | Description           | Schema                                                                  |
 |--------|----------------------------------------------------------------------------|-----------------------|-------------------------------------------------------------------------|
 | 200    | [OK](https://tools.ietf.org/html/rfc7231#section-6.3.1)                    | OK                    | array of [codersdk.APIKeyWithOwner](schemas.md#codersdkapikeywithowner) |
+| 400    | [Bad Request](https://tools.ietf.org/html/rfc7231#section-6.5.1)           | Bad Request           | [codersdk.Response](schemas.md#codersdkresponse)                        |
+| 401    | [Unauthorized](https://tools.ietf.org/html/rfc7235#section-3.1)            | Unauthorized          | [codersdk.Response](schemas.md#codersdkresponse)                        |
+| 403    | [Forbidden](https://tools.ietf.org/html/rfc7231#section-6.5.3)             | Forbidden             | [codersdk.Response](schemas.md#codersdkresponse)                        |
+| 404    | [Not Found](https://tools.ietf.org/html/rfc7231#section-6.5.4)             | Not Found             | [codersdk.Response](schemas.md#codersdkresponse)                        |
 | 500    | [Internal Server Error](https://tools.ietf.org/html/rfc7231#section-6.6.1) | Internal Server Error | [codersdk.Response](schemas.md#codersdkresponse)                        |
 
 <h3 id="get-user-tokens-responseschema">Response Schema</h3>
