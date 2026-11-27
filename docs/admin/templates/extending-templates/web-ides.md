@@ -136,7 +136,7 @@ To add VS Code web as a web IDE, you have two options.
    ```tf
    # VS Code Web
    resource "coder_app" "vscode-web" {
-     agent_id     = coder_agent.coder.id
+     agent_id     = coder_agent.main.id
      slug         = "vscode-web"
      display_name = "VS Code Web"
      icon         = "/icon/code.svg"
@@ -154,7 +154,7 @@ To use Jupyter Notebook in your workspace, you can install it by using the [Jupy
 module "jupyter-notebook" {
   source   = "registry.coder.com/modules/jupyter-notebook/coder"
   version  = "1.0.19"
-  agent_id = coder_agent.example.id
+  agent_id = coder_agent.main.id
 }
 ```
 

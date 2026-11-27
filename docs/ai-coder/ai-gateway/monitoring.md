@@ -92,12 +92,12 @@ Refer to the [Prometheus reference](../../admin/integrations/prometheus.md) for 
 
 > [!IMPORTANT]
 > The embedded gateway metric prefix changed from `coder_aibridged_*` to `coder_ai_gateway_*`, and the proxy prefix changed from `coder_aibridgeproxyd_*` to `coder_ai_gateway_proxy_*`.
-> The embedded gateway and AI Gateway Proxy emit the legacy names with identical values during the v2.35 and v2.36 deprecation window, and the legacy names are planned for removal in v2.37.
+> The embedded gateway and AI Gateway Proxy emit the legacy names with identical values as deprecated aliases that remain retained through v2.39, with no removal before v2.40.
 > The cost control metrics were added after the rename and have no legacy alias.
 > The standalone gateway emits only the current `coder_ai_gateway_*` names.
 > Migrate dashboards and alerts to the new names.
 > Do not relabel new names back to old names while both are emitted because this creates duplicate legacy series in the same scrape.
-> After the legacy names are removed, use `metric_relabel_configs` only if you need a temporary compatibility bridge:
+> Once the legacy names are removed (no earlier than v2.40), use `metric_relabel_configs` only if you need a temporary compatibility bridge:
 >
 > ```yaml
 > metric_relabel_configs:

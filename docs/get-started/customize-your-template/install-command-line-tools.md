@@ -11,8 +11,8 @@ In this guide, you install both Homebrew and mise, install a tool with each, and
 You then change the template so the Homebrew tools persist too, and finish by making your tools install in every new workspace automatically.
 
 > [!NOTE]
-> This guide works inside a running workspace from the Quickstart template.
-> Most of it runs in the workspace, but the last two steps edit the template so Homebrew persists and every new workspace ships with your tools.
+> This guide works inside a running workspace from either the **Coder Quickstart** (`quickstart`) template or `my-docker-template`.
+> Most of it runs in the workspace, while the last two steps edit `main.tf` in your template (`~/coder-quickstart` for `quickstart`, or `coder templates pull my-docker-template` for `my-docker-template`).
 
 ## What you'll do
 
@@ -182,9 +182,9 @@ To make Homebrew survive a restart, you'll edit the template and add a persisten
 The volume backs `/home/linuxbrew`, the prefix where Homebrew installs, so Homebrew and its formulae stay between restarts.
 
 > [!NOTE]
-> This step assumes your Quickstart template is open for editing.
+> This step assumes your template (`quickstart` or `my-docker-template`) is open for editing.
 > If it's not, you can edit the template from the web by finding the template, selecting the three dots menu, and selecting **Edit files**.
-> Refer to [Customize workspace startup](./index.md#open-the-template-for-editing) for more information.
+> Refer to [Customize your template](./index.md#open-the-template-for-editing) for more information.
 
 In `main.tf`, add a volume for Homebrew's directory next to the existing `home_volume`:
 
@@ -257,12 +257,12 @@ Homebrew now persists because `/home/linuxbrew` lives on its own volume, the sam
 Steps 1 through 4 set up your tools in this workspace.
 To give everyone who uses the template the same tools, install them from the template so every new workspace starts with them.
 
-The template already installs languages on every start with the `install_languages` script.
-You'll add a second script that installs your command-line tools the same way.
+The `quickstart` template already installs languages on every start with the `install_languages` script.
+You'll add a second script to `main.tf` (next to `install_languages` in `quickstart`, or after `coder_agent.main` in `my-docker-template`) to install your command-line tools the same way.
 
 > [!NOTE]
 > This step edits the template.
-> If it isn't open for editing, refer to [Customize workspace startup](./index.md#open-the-template-for-editing).
+> If it isn't open for editing, refer to [Customize your template](./index.md#open-the-template-for-editing).
 
 mise is the lighter choice here.
 It installs prebuilt binaries into `/home/coder`, which already persists, so the first start stays quick and later starts reuse the tools.
