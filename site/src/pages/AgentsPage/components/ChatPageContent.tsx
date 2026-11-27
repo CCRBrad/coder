@@ -856,16 +856,14 @@ export const ChatPageInput: React.FC<ChatPageInputProps> = ({
 		/>
 	);
 
-	if (!modelSelectorHelp) {
-		return inputElement;
-	}
-
 	return (
 		<div>
 			{inputElement}
-			<div className="px-3 pt-1 text-2xs text-content-secondary">
-				{modelSelectorHelp}
-			</div>
+			{modelSelectorHelp ? (
+				<div className="px-3 pt-1 text-2xs text-content-secondary">
+					{modelSelectorHelp}
+				</div>
+			) : null}
 		</div>
 	);
 };

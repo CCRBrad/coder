@@ -162,8 +162,80 @@ const ResourceActionComparator = (
 	resource: string,
 	action: string,
 ) =>
+	!p.negate &&
 	p.resource_type === resource &&
 	(p.action.toString() === "*" || p.action === action);
+
+const isActionNegated = (
+	negatedPermissions: readonly Permission[],
+	resource: RBACResource,
+	action: string,
+): boolean =>
+	negatedPermissions.some(
+		(p) =>
+			p.resource_type === resource &&
+			(p.action === action || p.action.toString() === "*"),
+	);
+
+function expandInitialPositivePermissions(
+	permissions: readonly Permission[],
+	negatedPermissions: readonly Permission[],
+): Permission[] {
+	const expanded: Permission[] = [];
+	const seen = new Set<string>();
+
+	const addPermission = (permission: Permission) => {
+		const key = `${permission.resource_type}:${permission.action}`;
+		if (seen.has(key)) {
+			return;
+		}
+		seen.add(key);
+		expanded.push(permission);
+	};
+
+	for (const permission of permissions) {
+		if (permission.negate) {
+			continue;
+		}
+		if (permission.action.toString() === "*") {
+			const actionsForResource = RBACResourceActions[permission.resource_type];
+			if (!actionsForResource) {
+				addPermission(permission);
+				continue;
+			}
+			for (const actionKey of Object.keys(actionsForResource)) {
+				if (
+					!isRBACAction(actionKey) ||
+					isActionNegated(
+						negatedPermissions,
+						permission.resource_type,
+						actionKey,
+					)
+				) {
+					continue;
+				}
+				addPermission({
+					negate: false,
+					resource_type: permission.resource_type,
+					action: actionKey,
+				});
+			}
+			continue;
+		}
+		if (
+			isActionNegated(
+				negatedPermissions,
+				permission.resource_type,
+				permission.action,
+			)
+		) {
+			continue;
+		}
+		addPermission(permission);
+	}
+
+	return expanded;
+}
 
 const DEFAULT_RESOURCES = [
 	"audit_log",
@@ -202,7 +274,11 @@ const ActionCheckboxes: React.FC<ActionCheckboxesProps> = ({
 	form,
 	allResources,
 }) => {
-	const [checkedActions, setCheckActions] = useState(permissions);
+	// Keep explicit deny rules intact when positive permission checkboxes change.
+	const negatedPermissions = permissions.filter((p) => p.negate);
+	const [checkedActions, setCheckActions] = useState(() =>
+		expandInitialPositivePermissions(permissions, negatedPermissions),
+	);
 	const [showAllResources, setShowAllResources] = useState(allResources);
 
 	const resourceActions = showAllResources
@@ -211,25 +287,33 @@ const ActionCheckboxes: React.FC<ActionCheckboxesProps> = ({
 
 	const handleActionCheckChange = async (name: string, checked: boolean) => {
 		const [resourceType, action] = name.split(":");
-		if (!isRBACResource(resourceType) || !isRBACAction(action)) {
+		if (
+			!isRBACResource(resourceType) ||
+			!isRBACAction(action) ||
+			isActionNegated(negatedPermissions, resourceType, action)
+		) {
 			return;
 		}
 
-		const newPermissions = checked
+		const remainingCheckedActions = checkedActions.filter(
+			(p) => p.resource_type !== resourceType || p.action !== action,
+		);
+		const newCheckedActions = checked
 			? [
-					...checkedActions,
+					...remainingCheckedActions,
 					{
 						negate: false,
 						resource_type: resourceType,
 						action,
 					},
 				]
-			: checkedActions.filter(
-					(p) => p.resource_type !== resourceType || p.action !== action,
-				);
+			: remainingCheckedActions;
 
-		setCheckActions(newPermissions);
-		await form.setFieldValue("organization_permissions", newPermissions);
+		setCheckActions(newCheckedActions);
+		await form.setFieldValue("organization_permissions", [
+			...negatedPermissions,
+			...newCheckedActions,
+		]);
 	};
 
 	const handleResourceCheckChange = async (
@@ -239,7 +323,7 @@ const ActionCheckboxes: React.FC<ActionCheckboxesProps> = ({
 	) => {
 		const resourceActionsForResource = resourceActions[resource] || {};
 
-		const newCheckedActions =
+		const baseCheckedActions =
 			!checked || indeterminate
 				? checkedActions.filter((p) => p.resource_type !== resource)
 				: checkedActions;
@@ -247,7 +331,10 @@ const ActionCheckboxes: React.FC<ActionCheckboxesProps> = ({
 		const resourcePermissions: Permission[] = [];
 		if (checked || indeterminate) {
 			for (const resourceKey of Object.keys(resourceActionsForResource)) {
-				if (!isRBACAction(resourceKey)) {
+				if (
+					!isRBACAction(resourceKey) ||
+					isActionNegated(negatedPermissions, resource, resourceKey)
+				) {
 					continue;
 				}
 				resourcePermissions.push({
@@ -258,10 +345,13 @@ const ActionCheckboxes: React.FC<ActionCheckboxesProps> = ({
 			}
 		}
 
-		const newPermissions = [...newCheckedActions, ...resourcePermissions];
+		const newCheckedActions = [...baseCheckedActions, ...resourcePermissions];
 
-		setCheckActions(newPermissions);
-		await form.setFieldValue("organization_permissions", newPermissions);
+		setCheckActions(newCheckedActions);
+		await form.setFieldValue("organization_permissions", [
+			...negatedPermissions,
+			...newCheckedActions,
+		]);
 	};
 
 	return (
@@ -288,6 +378,9 @@ const ActionCheckboxes: React.FC<ActionCheckboxesProps> = ({
 							checkedActions={checkedActions.filter(
 								(a) => a.resource_type === resourceKey,
 							)}
+							negatedPermissions={negatedPermissions.filter(
+								(a) => a.resource_type === resourceKey,
+							)}
 							resourceKey={resourceKey}
 							value={value}
 							handleActionCheckChange={handleActionCheckChange}
@@ -302,6 +395,7 @@ const ActionCheckboxes: React.FC<ActionCheckboxesProps> = ({
 
 type PermissionCheckboxGroupProps = {
 	checkedActions: readonly Permission[];
+	negatedPermissions: readonly Permission[];
 	resourceKey: RBACResource;
 	value: Partial<Record<RBACAction, string>>;
 	handleActionCheckChange: (name: string, checked: boolean) => Promise<void>;
@@ -314,15 +408,27 @@ type PermissionCheckboxGroupProps = {
 
 const PermissionCheckboxGroup: React.FC<PermissionCheckboxGroupProps> = ({
 	checkedActions,
+	negatedPermissions,
 	resourceKey,
 	value,
 	handleActionCheckChange,
 	handleResourceCheckChange,
 }) => {
-	const actionCount = Object.keys(value).length;
-	const isResourceChecked = checkedActions.length === actionCount;
+	const selectableActions = Object.keys(value).filter(
+		(actionKey) => !isActionNegated(negatedPermissions, resourceKey, actionKey),
+	);
+	const selectableActionCount = selectableActions.length;
+	const checkedSelectableCount = selectableActions.filter((actionKey) =>
+		checkedActions.some((p) =>
+			ResourceActionComparator(p, resourceKey, actionKey),
+		),
+	).length;
+	const isResourceChecked =
+		selectableActionCount > 0 &&
+		checkedSelectableCount === selectableActionCount;
 	const isResourceIndeterminate =
-		checkedActions.length > 0 && checkedActions.length < actionCount;
+		checkedSelectableCount > 0 &&
+		checkedSelectableCount < selectableActionCount;
 
 	return (
 		<TableRow>
@@ -349,9 +455,16 @@ const PermissionCheckboxGroup: React.FC<PermissionCheckboxGroupProps> = ({
 					<ul className="m-0 list-none py-2 flex flex-col gap-2 pl-8">
 						{Object.entries(value).map(([actionKey, description]) => {
 							const actionName = `${resourceKey}:${actionKey}`;
-							const isActionChecked = checkedActions.some((p) =>
-								ResourceActionComparator(p, resourceKey, actionKey),
+							const isNegated = isActionNegated(
+								negatedPermissions,
+								resourceKey,
+								actionKey,
 							);
+							const isActionChecked =
+								!isNegated &&
+								checkedActions.some((p) =>
+									ResourceActionComparator(p, resourceKey, actionKey),
+								);
 
 							return (
 								<li key={actionKey} className="grid grid-cols-[270px_1fr]">
