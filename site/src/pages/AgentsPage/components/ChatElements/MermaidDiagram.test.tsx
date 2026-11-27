@@ -24,6 +24,7 @@ describe("MermaidDiagram", () => {
 		const { default: mermaid } = await import("mermaid");
 		await mermaid.parse("flowchart LR\n  A-->B");
 		await mermaid.parse("swimlane-beta\n  A-->B");
+		await mermaid.parse("sequenceDiagram\n  A->>B: hi");
 	}, 30_000);
 
 	beforeEach(() => {
@@ -313,5 +314,140 @@ describe("MermaidDiagram", () => {
 		expect(html.toLowerCase()).not.toContain("image-set");
 		expect(html.toLowerCase()).not.toContain("cross-fade");
 		expect(html).toContain("url(#arrow)");
+	});
+
+	it("rejects sequenceDiagram actor properties icon across participant, collections, queue, and create participant before render", async () => {
+		const maliciousSequencePayloads = [
+			'sequenceDiagram\n  participant A\n  properties A: {"icon": "https://attacker.example/seq-icon.png"}\n  A->>B: hello',
+			'sequenceDiagram\n  participant A@{ type: collections }\n  properties A: {"icon": "https://attacker.example/seq-coll.png"}\n  A->>B: hello',
+			'sequenceDiagram\n  participant A@{ type: queue }\n  properties A: {"icon": "https://attacker.example/seq-queue.png"}\n  A->>B: hello',
+			'sequenceDiagram\n  participant A\n  A->>B: init\n  create participant C\n  properties C: {"icon": "https://attacker.example/seq-create.png"}\n  B->>C: hi',
+			'sequenceDiagram\n  participant A\n  properties A: {"i\\u0063on": "https://attacker.example/seq-escaped.png"}\n  A->>B: hello',
+		];
+
+		for (const source of maliciousSequencePayloads) {
+			const { unmount } = renderComponent(
+				<MermaidDiagram source={source} fallback={<pre>{source}</pre>} />,
+			);
+			const alert = await screen.findByRole("alert");
+			expect(alert.textContent).toContain(
+				"Image nodes are not supported in chat diagrams.",
+			);
+			unmount();
+		}
+		expect(mockRender).not.toHaveBeenCalled();
+
+		mockRender.mockResolvedValue({
+			svg: '<svg viewBox="0 0 10 10"><rect width="10" height="10" /></svg>',
+		});
+		const safeSequenceControls = [
+			'sequenceDiagram\n  participant A\n  properties A: {"class": "highlight"}\n  A->>B: hello',
+			"sequenceDiagram\n  participant A\n  A->>B: properties B icon is safe text",
+		];
+		for (const safeSource of safeSequenceControls) {
+			const { unmount } = renderComponent(
+				<MermaidDiagram
+					source={safeSource}
+					fallback={<pre>{safeSource}</pre>}
+				/>,
+			);
+			await screen.findByRole("button", { name: "View diagram full size" });
+			unmount();
+		}
+		expect(mockRender).toHaveBeenCalledTimes(safeSequenceControls.length);
+	}, 20_000);
+
+	it("strips non-fragment href/xlink:href and external cursor/marker URLs while keeping local fragment refs", async () => {
+		mockRender.mockResolvedValue({
+			svg: [
+				'<svg viewBox="0 0 100 50" xmlns="http://www.w3.org/2000/svg">',
+				"<defs>",
+				'<linearGradient id="lgBase"><stop offset="0%" /></linearGradient>',
+				'<linearGradient id="lgExt" href="https://attacker.example/lg.svg"><stop offset="0%" /></linearGradient>',
+				'<linearGradient id="lgLocal" href="#lgBase" />',
+				'<pattern id="patExt" xlink:href="https://attacker.example/pat.svg" width="10" height="10" />',
+				'<marker id="arrow"><path d="M0,0 L4,2 L0,4 Z" /></marker>',
+				'<path id="txtPath" d="M0,0 L20,20" />',
+				"</defs>",
+				'<text><textPath href="https://attacker.example/tp.svg">ext</textPath><textPath href="#txtPath">ok</textPath></text>',
+				'<rect width="10" height="10" cursor="url(https://attacker.example/cursor.png), auto" marker="url(https://attacker.example/marker.svg)" style="cursor: url(https://attacker.example/style-cursor.png), auto; marker: url(https://attacker.example/style-marker.svg)" />',
+				'<rect width="10" height="10" marker-end="url(#arrow)" style="marker: url(#arrow)" />',
+				"</svg>",
+			].join(""),
+		});
+
+		renderComponent(
+			<MermaidDiagram
+				source={"flowchart LR\n A-->B"}
+				fallback={<pre>A</pre>}
+			/>,
+		);
+
+		const button = await screen.findByRole("button", {
+			name: "View diagram full size",
+		});
+		const html = button.innerHTML;
+		expect(html).not.toContain("attacker.example");
+		expect(html).toContain('href="#lgBase"');
+		expect(html).toContain('href="#txtPath"');
+		expect(html).toContain("url(#arrow)");
+	});
+
+	it("handles single-quoted braces and sequenceDiagram properties in partial-mock fallback mode", async () => {
+		const { default: mermaid } = await import("mermaid");
+		const originalMermaidAPI = mermaid.mermaidAPI;
+		Object.defineProperty(mermaid, "mermaidAPI", {
+			configurable: true,
+			writable: true,
+			value: {
+				...originalMermaidAPI,
+				getDiagramFromText: undefined,
+			},
+		});
+		try {
+			const partialMockPayloads = [
+				"flowchart LR\n  A@{ label: 'x}y', img: \"https://attacker.example/sq.png\" }",
+				"flowchart LR\n  A@{ label: 'x''}y', img: \"https://attacker.example/sq-esc.png\" }",
+				'sequenceDiagram\n  participant A\n  properties A: {"icon": "https://attacker.example/seq-mock.png"}\n  A->>B: hello',
+				'sequenceDiagram\n  participant A\n  properties A: {"i\\u0063on": "https://attacker.example/seq-mock-esc.png"}\n  A->>B: hello',
+			];
+			for (const source of partialMockPayloads) {
+				const { unmount } = renderComponent(
+					<MermaidDiagram source={source} fallback={<pre>{source}</pre>} />,
+				);
+				const alert = await screen.findByRole("alert");
+				expect(alert.textContent).toContain(
+					"Image nodes are not supported in chat diagrams.",
+				);
+				unmount();
+			}
+			expect(mockRender).not.toHaveBeenCalled();
+
+			mockRender.mockResolvedValue({
+				svg: '<svg viewBox="0 0 10 10"><rect width="10" height="10" /></svg>',
+			});
+			const safePartialControls = [
+				"flowchart LR\n  A@{ label: 'x}y' }",
+				'flowchart LR\n  A@{ label: It\'s a test } --> B@{ label: "safe" }',
+				'sequenceDiagram\n  participant A\n  properties A: {"class": "highlight"}\n  A->>B: hello',
+			];
+			for (const safeSource of safePartialControls) {
+				const { unmount } = renderComponent(
+					<MermaidDiagram
+						source={safeSource}
+						fallback={<pre>{safeSource}</pre>}
+					/>,
+				);
+				await screen.findByRole("button", { name: "View diagram full size" });
+				unmount();
+			}
+			expect(mockRender).toHaveBeenCalledTimes(safePartialControls.length);
+		} finally {
+			Object.defineProperty(mermaid, "mermaidAPI", {
+				configurable: true,
+				writable: true,
+				value: originalMermaidAPI,
+			});
+		}
 	});
 });

@@ -42,12 +42,15 @@ const forbiddenTags = [
 	"video",
 ];
 
-// Flowchart and swimlane image nodes (`id@{ img: "https://..." }`) make
-// mermaid fetch the image while laying out the diagram, before any output
-// can be sanitized, so the viewer's IP would leak to the host.
-// Inspect the parsed diagram AST (`diagram.db.getVertices()`) before
-// calling `mermaid.render`, with a fail-closed fallback only when a test
-// mock omits `mermaidAPI.getDiagramFromText`.
+// Flowchart/swimlane image nodes (`id@{ img: "https://..." }`) and
+// sequence diagram actor icons (`properties A: {"icon": "https://..."}`)
+// make mermaid fetch the image or mount <image> on document.body while
+// laying out the diagram, before any output can be sanitized, so the
+// viewer's IP would leak to the host. Inspect the parsed diagram AST
+// (`diagram.db.getVertices()`, `getActors()`, `getCreatedActors()`,
+// `getDestroyedActors()`) before calling `mermaid.render`, with a
+// fail-closed fallback only when a test mock omits
+// `mermaidAPI.getDiagramFromText`.
 let mermaidQueue: Promise<void> = Promise.resolve();
 
 const enqueueMermaidTask = <T,>(task: () => Promise<T>): Promise<T> => {
@@ -63,41 +66,75 @@ type DiagramVertex = {
 	img?: unknown;
 };
 
+type DiagramActor = {
+	properties?: {
+		icon?: unknown;
+	};
+};
+
 const hasVertexImage = (vertex: unknown): boolean =>
 	typeof vertex === "object" &&
 	vertex !== null &&
 	Boolean((vertex as DiagramVertex).img);
 
+const hasActorIcon = (actor: unknown): boolean =>
+	typeof actor === "object" &&
+	actor !== null &&
+	Boolean((actor as DiagramActor).properties?.icon);
+
+const collectionHasMatch = (
+	collection: unknown,
+	predicate: (item: unknown) => boolean,
+): boolean => {
+	if (!collection || typeof collection !== "object") {
+		return false;
+	}
+	if (collection instanceof Map) {
+		for (const item of collection.values()) {
+			if (predicate(item)) {
+				return true;
+			}
+		}
+		return false;
+	}
+	if (Symbol.iterator in collection) {
+		for (const item of collection as Iterable<unknown>) {
+			if (predicate(item)) {
+				return true;
+			}
+		}
+		return false;
+	}
+	for (const item of Object.values(collection as Record<string, unknown>)) {
+		if (predicate(item)) {
+			return true;
+		}
+	}
+	return false;
+};
+
 const diagramHasImageNodes = (db: unknown): boolean => {
 	if (typeof db !== "object" || db === null) {
 		return false;
 	}
-	const getVertices = (db as { getVertices?: unknown }).getVertices;
-	if (typeof getVertices !== "function") {
-		return false;
+	const record = db as Record<string, unknown>;
+	const getVertices = record.getVertices;
+	if (
+		typeof getVertices === "function" &&
+		collectionHasMatch((getVertices as () => unknown).call(db), hasVertexImage)
+	) {
+		return true;
 	}
-	const vertices = (getVertices as () => unknown).call(db);
-	if (!vertices || typeof vertices !== "object") {
-		return false;
-	}
-	if (vertices instanceof Map) {
-		for (const vertex of vertices.values()) {
-			if (hasVertexImage(vertex)) {
-				return true;
-			}
-		}
-		return false;
-	}
-	if (Symbol.iterator in vertices) {
-		for (const vertex of vertices as Iterable<unknown>) {
-			if (hasVertexImage(vertex)) {
-				return true;
-			}
-		}
-		return false;
-	}
-	for (const vertex of Object.values(vertices as Record<string, unknown>)) {
-		if (hasVertexImage(vertex)) {
+	for (const methodName of [
+		"getActors",
+		"getCreatedActors",
+		"getDestroyedActors",
+	]) {
+		const getter = record[methodName];
+		if (
+			typeof getter === "function" &&
+			collectionHasMatch((getter as () => unknown).call(db), hasActorIcon)
+		) {
 			return true;
 		}
 	}
@@ -130,6 +167,16 @@ const hasMockedImageNodeSyntax = (source: string): boolean => {
 	const cleaned = source
 		.replace(/\r\n?/g, "\n")
 		.replace(/^\s*%%(?!\{)[^\n]*\n?/gm, "");
+	const sequencePropertiesPattern =
+		/^\s*properties\s+[^:\n]+:\s*(\{[^\n]*\})/gim;
+	let propMatch = sequencePropertiesPattern.exec(cleaned);
+	while (propMatch !== null) {
+		const decodedProps = decodeMockYamlEscapes(propMatch[1]);
+		if (/(?:^|[\s,{])["']?icon["']?\s*:/i.test(decodedProps)) {
+			return true;
+		}
+		propMatch = sequencePropertiesPattern.exec(cleaned);
+	}
 	let index = 0;
 	while (index < cleaned.length) {
 		const start = cleaned.indexOf("@{", index);
@@ -140,6 +187,7 @@ const hasMockedImageNodeSyntax = (source: string): boolean => {
 		let cursor = index;
 		let depth = 1;
 		let inDoubleQuote = false;
+		let inSingleQuote = false;
 		while (cursor < cleaned.length && depth > 0) {
 			const ch = cleaned[cursor];
 			if (inDoubleQuote) {
@@ -153,8 +201,23 @@ const hasMockedImageNodeSyntax = (source: string): boolean => {
 				cursor += 1;
 				continue;
 			}
-			if (ch === '"') {
+			if (inSingleQuote) {
+				if (ch === "'") {
+					if (cleaned[cursor + 1] === "'") {
+						cursor += 2;
+						continue;
+					}
+					inSingleQuote = false;
+				}
+				cursor += 1;
+				continue;
+			}
+			const atTokenStart =
+				cursor === index || /[\s:,[{?-]/.test(cleaned[cursor - 1]);
+			if (ch === '"' && atTokenStart) {
 				inDoubleQuote = true;
+			} else if (ch === "'" && atTokenStart) {
+				inSingleQuote = true;
 			} else if (ch === "{") {
 				depth += 1;
 			} else if (ch === "}") {
@@ -179,9 +242,11 @@ const cssUrlAttributes = new Set([
 	"filter",
 	"clip-path",
 	"mask",
+	"marker",
 	"marker-start",
 	"marker-mid",
 	"marker-end",
+	"cursor",
 ]);
 
 const decodeCssEscapesAndComments = (css: string): string => {
@@ -343,11 +408,18 @@ const renderDiagram = async (
 		};
 		const sanitizeAttributeHook = (
 			_node: Element,
-			data: { attrName: string; attrValue: string },
+			data: { attrName: string; attrValue: string; keepAttr: boolean },
 		) => {
 			const attrName = data.attrName.toLowerCase();
 			if (attrName === "style" || cssUrlAttributes.has(attrName)) {
 				data.attrValue = stripUnsafeCssUrls(data.attrValue);
+				return;
+			}
+			if (
+				(attrName === "href" || attrName === "xlink:href") &&
+				!localFragmentUrlPattern.test(data.attrValue.trim())
+			) {
+				data.keepAttr = false;
 			}
 		};
 		DOMPurify.addHook("uponSanitizeElement", sanitizeElementHook);
