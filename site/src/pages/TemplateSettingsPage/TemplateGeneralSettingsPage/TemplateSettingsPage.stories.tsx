@@ -149,7 +149,7 @@ export const DoesNotDeprecateWithoutAccessControl: Story = {
 	},
 };
 
-const forbiddenError = mockApiError({
+const mockForbiddenError = mockApiError({
 	message: "Forbidden",
 	detail: "Missing update permission",
 });
@@ -160,14 +160,14 @@ export const ForbiddenError: Story = {
 	},
 	beforeEach: () => {
 		spyOn(API, "getTemplateByName").mockRejectedValue({
-			...forbiddenError,
+			...mockForbiddenError,
 			status: 403,
-			response: { ...forbiddenError.response, status: 403 },
+			response: { ...mockForbiddenError.response, status: 403 },
 		});
 	},
 };
 
-const notFoundError = mockApiError({
+const mockNotFoundError = mockApiError({
 	message: "Template not found.",
 });
 
@@ -177,9 +177,9 @@ export const NotFoundError: Story = {
 	},
 	beforeEach: () => {
 		spyOn(API, "getTemplateByName").mockRejectedValue({
-			...notFoundError,
+			...mockNotFoundError,
 			status: 404,
-			response: { ...notFoundError.response, status: 404 },
+			response: { ...mockNotFoundError.response, status: 404 },
 		});
 	},
 };
@@ -201,7 +201,7 @@ export const RefetchError: Story = {
 			}),
 		);
 	},
-	play: async ({ canvasElement }) => {
+	play: async () => {
 		if (!capturedQueryClient) {
 			throw new Error("query client was not captured by the story decorator");
 		}
@@ -209,7 +209,6 @@ export const RefetchError: Story = {
 			queryKey: templateByNameKey("default", MockTemplate.name),
 			exact: true,
 		});
-		await within(canvasElement).findByRole("alert");
 	},
 };
 

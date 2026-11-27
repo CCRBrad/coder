@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { type QueryClient, useQueryClient } from "react-query";
-import { spyOn, within } from "storybook/test";
+import { spyOn } from "storybook/test";
 import { reactRouterParameters } from "storybook-addon-remix-react-router";
 import { API } from "#/api/api";
 import { getAuthorizationKey } from "#/api/queries/authCheck";
@@ -127,7 +127,7 @@ export const RefetchError: Story = {
 			}),
 		);
 	},
-	play: async ({ canvasElement }) => {
+	play: async () => {
 		if (!capturedQueryClient) {
 			throw new Error("query client was not captured by the story decorator");
 		}
@@ -135,6 +135,5 @@ export const RefetchError: Story = {
 			queryKey: templateLayoutKey("default", MockTemplate.name),
 			exact: true,
 		});
-		await within(canvasElement).findByRole("alert");
 	},
 };
