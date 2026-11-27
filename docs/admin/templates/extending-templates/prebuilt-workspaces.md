@@ -95,7 +95,7 @@ Prebuilt workspaces follow a specific lifecycle from creation through eligibilit
 
       This may affect the [`coder_workspace`](https://registry.terraform.io/providers/coder/coder/latest/docs/data-sources/workspace) and [`coder_workspace_owner`](https://registry.terraform.io/providers/coder/coder/latest/docs/data-sources/workspace_owner) datasources (see [Prevent resource replacement](#prevent-resource-replacement) for further considerations).
 
-   The claiming process is transparent to the developer — the workspace will just be ready faster than usual.
+   The claiming process is transparent to the developer, and the workspace will just be ready faster than usual.
 
 You can view available prebuilt workspaces in the **Workspaces** view in the Coder dashboard:
 
@@ -203,7 +203,7 @@ schedule {
   instances = 10
 }
 schedule {
-  cron = "* 19-23,0-7 * * 1,5"  # Evenings and nights (7PM-11:59PM, 12AM-7:59AM, Mon-Fri)
+  cron = "* 19-23,0-7 * * 1-5"  # Evenings and nights (7PM-11:59PM, 12AM-7:59AM, Mon-Fri)
   instances = 2
 }
 schedule {

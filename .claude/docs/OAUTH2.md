@@ -41,9 +41,10 @@ When implementing standard protocols (OAuth2, OpenID Connect, etc.):
 
 ### PKCE Implementation
 
-- Support both with and without PKCE for backward compatibility
-- Use S256 method for code challenge
-- Properly validate code_verifier against stored code_challenge
+- Enforce mandatory PKCE (OAuth 2.1) for all authorization code flows, for both public and confidential clients
+- Require `code_challenge` (43 to 128 characters from `[A-Za-z0-9-._~]`) at `/oauth2/authorize` and reject missing or malformed values there
+- Support only the `S256` `code_challenge_method` (defaulting omitted method to `S256`, and rejecting `plain`)
+- Require `code_verifier` at `POST /oauth2/tokens` for `authorization_code` grants, validate it against the stored `code_challenge` with constant-time SHA-256 comparison (`VerifyPKCE`), and revoke the code on failure
 
 ### UI Authorization Flow
 

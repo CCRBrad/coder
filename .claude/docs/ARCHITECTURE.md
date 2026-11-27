@@ -8,7 +8,7 @@ Coder is a platform for creating, managing, and using remote development environ
 
 ## Core Architecture
 
-The heart of Coder is a control plane that orchestrates the creation and management of workspaces. This control plane interacts with separate Provisioner processes over gRPC to handle workspace builds. The Provisioners consume workspace definitions and use Terraform to create the actual infrastructure.
+The heart of Coder is a control plane that orchestrates the creation and management of workspaces. This control plane interacts with separate Provisioner processes over Storj dRPC (multiplexed over WebSocket and yamux) to handle workspace builds. The Provisioners consume workspace definitions and use Terraform to create the actual infrastructure.
 
 The CLI package serves dual purposes - it can be used to launch the control plane itself and also provides client functionality for users to interact with an existing control plane instance. All user-facing frontend code is developed in TypeScript using React and lives in the `site/` directory.
 
@@ -16,9 +16,9 @@ The database layer uses PostgreSQL with SQLC for generating type-safe database c
 
 ## API Design
 
-Coder's API architecture combines REST and gRPC approaches. The REST API is defined in `coderd/coderd.go` and uses Chi for HTTP routing. This provides the primary interface for the frontend and external integrations.
+Coder's API architecture combines REST and Storj dRPC approaches. The REST API is defined in `coderd/coderd.go` and uses Chi for HTTP routing. This provides the primary interface for the frontend and external integrations.
 
-Internal communication with Provisioners occurs over gRPC, with service definitions maintained in `.proto` files. This separation allows for efficient binary communication with the components responsible for infrastructure management while providing a standard REST interface for human-facing applications.
+Internal communication with Provisioners (as well as workspace agents and AI Gateway) occurs over Storj dRPC multiplexed over WebSocket and yamux, with service definitions maintained in `.proto` files. This separation allows for efficient binary communication with the components responsible for infrastructure management while providing a standard REST interface for human-facing applications.
 
 ## Network Architecture
 

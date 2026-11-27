@@ -214,9 +214,13 @@ If you have an existing Kubernetes or Kubernetes with `envbox` template that you
      ...
      spec {
        ...
-       env {
-         name = "CODER_AGENT_SUBSYSTEM"
-         value = "exectrace"
+       container {
+         ...
+         env {
+           name = "CODER_AGENT_SUBSYSTEM"
+           value = "exectrace"
+         }
+         ...
        }
        ...
      }

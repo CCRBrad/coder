@@ -204,7 +204,7 @@ Refer to [Concurrent agents](./platform-controls/index.md#concurrent-agents) for
 
 ### Pilot with a small group
 
-Identify 3–5 developers and a few concrete use cases for the initial rollout.
+Identify 3 to 5 developers and a few concrete use cases for the initial rollout.
 Good starting points:
 
 - **Low-risk, high-visibility tasks**:
@@ -230,13 +230,14 @@ This is useful for building automations such as:
 - Building internal tools or dashboards on top of the API.
 - Scripting batch operations across repositories.
 
-**Quick example — create a Coder Agent via the API:**
+**Quick example: create a Coder Agent via the API:**
 
 ```sh
 curl -X POST https://coder.example.com/api/v2/chats \
   -H "Coder-Session-Token: $CODER_SESSION_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
+    "organization_id": "<your-org-id>",
     "content": [
       {"type": "text", "text": "Fix the failing tests in the auth service"}
     ]
@@ -310,7 +311,7 @@ Good reports include:
 ## Next steps
 
 - [Architecture](./architecture.md): how the control plane, LLM providers, and workspaces interact.
-- [Models](./models.md) — configure additional providers and models.
+- [Models](./models.md): configure additional providers and models.
 - [Platform Controls](./platform-controls/index.md): system prompts, template routing, and admin-level configuration.
 - [Template Optimization](./platform-controls/template-optimization.md): create agent-friendly templates with network boundaries and scoped credentials.
 - [Chats API](../../reference/api/chats.md): build programmatic integrations.

@@ -492,6 +492,7 @@ curl -s -X POST https://coder.example.com/api/v2/chats \
   -H "Coder-Session-Token: $CODER_SESSION_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
+    "organization_id": "<your-org-id>",
     "content": [{"type": "text", "text": "What is 2 + 2?"}]
   }' | jq '{id, status, title}'
 ```
