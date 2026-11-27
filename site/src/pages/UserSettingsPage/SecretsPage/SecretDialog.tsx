@@ -589,9 +589,8 @@ const SecretValueField: React.FC<SecretValueFieldProps> = ({
 						"placeholder:text-content-disabled sm:flex-1 font-mono",
 						displayField.error && "border-border-destructive",
 					)}
-					onFocus={(event) => {
+					onFocus={() => {
 						if (isShowingSavedValue) {
-							event.currentTarget.value = "";
 							setHasHiddenSavedValue(true);
 						}
 					}}
@@ -608,11 +607,10 @@ const SecretValueField: React.FC<SecretValueFieldProps> = ({
 						type="button"
 						variant="outline"
 						size="icon-lg"
-						className="shrink-0 [&>svg]:size-icon-sm"
+						className="[&>svg]:size-icon-sm"
 						aria-label={
 							showSecretValue ? "Hide secret value" : "Show secret value"
 						}
-						aria-pressed={showSecretValue}
 						onClick={() => setShowSecretValue((visible) => !visible)}
 					>
 						{showSecretValue ? <EyeOffIcon /> : <EyeIcon />}

@@ -16,14 +16,6 @@ import { Welcome } from "#/components/Welcome/Welcome";
 import { sanitizeRedirect } from "#/utils/redirect";
 import LoginOAuthDevicePageView from "./LoginOAuthDevicePageView";
 
-const sanitizeDeviceRedirect = (rawRedirectUrl: string | undefined): string => {
-	if (!rawRedirectUrl) {
-		return "/";
-	}
-	const sanitized = sanitizeRedirect(rawRedirectUrl);
-	return sanitized.startsWith("/") ? sanitized : "/";
-};
-
 // The page is hardcoded to only use GitHub,
 // as that's the only OAuth2 login provider in our backend
 // that currently supports the device flow.
@@ -68,9 +60,14 @@ const LoginOauthDevicePageWithState: React.FC<{ state: string }> = ({
 		refetchOnWindowFocus: false,
 	});
 
-	const safeRedirectUrl = sanitizeDeviceRedirect(
-		exchangeExternalAuthDeviceQuery.data?.redirect_url,
-	);
+	const rawRedirectUrl = exchangeExternalAuthDeviceQuery.data?.redirect_url;
+	// Guard against non-leading-slash paths returned by sanitizeRedirect for schemes like javascript:.
+	const candidateRedirect = rawRedirectUrl
+		? sanitizeRedirect(rawRedirectUrl)
+		: "/";
+	const safeRedirectUrl = candidateRedirect.startsWith("/")
+		? candidateRedirect
+		: "/";
 
 	useEffect(() => {
 		if (!exchangeExternalAuthDeviceQuery.isSuccess) {

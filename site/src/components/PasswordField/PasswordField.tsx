@@ -8,6 +8,9 @@ import { generateConnectionSessionId } from "#/utils/random";
 type PasswordFieldProps = React.ComponentProps<typeof FormField>;
 
 const hashPasswordCacheKey = (salt: string, password: string): string => {
+	if (password === "") {
+		return `${salt}-empty`;
+	}
 	const input = `${salt}:${password}`;
 	let hash = 0x811c9dc5;
 	for (let i = 0; i < input.length; i++) {
@@ -29,12 +32,11 @@ export const PasswordField: React.FC<PasswordFieldProps> = ({
 	const [cacheSalt] = useState(() => generateConnectionSessionId());
 	const value = field.value === undefined ? "" : String(field.value);
 	const debouncedValue = useDebouncedValue(value, 500);
-	const queryDigest =
-		debouncedValue.length > 0
-			? hashPasswordCacheKey(cacheSalt, debouncedValue)
-			: `${cacheSalt}-empty`;
 	const validatePasswordQuery = useQuery({
-		queryKey: ["validatePassword", queryDigest],
+		queryKey: [
+			"validatePassword",
+			hashPasswordCacheKey(cacheSalt, debouncedValue),
+		],
 		queryFn: () => API.validateUserPassword(debouncedValue),
 		placeholderData: keepPreviousData,
 		enabled: debouncedValue.length > 0,

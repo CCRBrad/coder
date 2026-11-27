@@ -215,21 +215,72 @@ describe("AppStatuses", () => {
 	});
 
 	it("selects the most recent status across multiple apps with id tie-breaking", async () => {
+		const user = userEvent.setup();
 		renderAppStatuses(mockMultiAppAgent);
 
-		const links = await screen.findAllByRole("link");
-		expect(links).toHaveLength(2);
-		expect(links[0]).toHaveAccessibleName("Newer App");
-		expect(links[1]).toHaveAccessibleName("https://example.com/tie-b");
+		const appLink = await screen.findByRole("link", { name: "Newer App" });
+		const statusLink = screen.getByRole("link", {
+			name: "https://example.com/tie-b",
+		});
+		expect(appLink).toHaveAttribute(
+			"href",
+			expect.stringContaining("app-newer"),
+		);
+		expect(statusLink).toHaveAttribute("href", "https://example.com/tie-b");
+		expect(
+			appLink.compareDocumentPosition(statusLink) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+		expect(screen.queryByRole("link", { name: "Older App" })).toBeNull();
+		expect(screen.queryByText("Tiebreak A")).toBeNull();
+
+		await user.click(screen.getByRole("button", { name: "Show statuses" }));
+		const tiebreakB = screen.getByText("Tiebreak B");
+		const tiebreakA = await screen.findByText("Tiebreak A");
+		const olderStatus = screen.getByText("Older app status");
+		const invalidStatus = screen.getByText("Invalid date status");
+
+		expect(
+			tiebreakB.compareDocumentPosition(tiebreakA) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+		expect(
+			tiebreakA.compareDocumentPosition(olderStatus) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+		expect(
+			olderStatus.compareDocumentPosition(invalidStatus) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 	});
 
 	it("prefers statuses with valid created_at timestamps over invalid dates", async () => {
+		const user = userEvent.setup();
 		renderAppStatuses(mockValidVsInvalidDateAgent);
 
-		const links = await screen.findAllByRole("link");
-		expect(links).toHaveLength(2);
-		expect(links[0]).toHaveAccessibleName("Valid Date App");
-		expect(links[1]).toHaveAccessibleName("https://example.com/ok");
+		const appLink = await screen.findByRole("link", { name: "Valid Date App" });
+		const statusLink = screen.getByRole("link", {
+			name: "https://example.com/ok",
+		});
+		expect(appLink).toHaveAttribute(
+			"href",
+			expect.stringContaining("app-valid"),
+		);
+		expect(statusLink).toHaveAttribute("href", "https://example.com/ok");
+		expect(
+			appLink.compareDocumentPosition(statusLink) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+		expect(screen.queryByRole("link", { name: "Invalid Date App" })).toBeNull();
+		expect(screen.queryByText("Invalid date status")).toBeNull();
+
+		await user.click(screen.getByRole("button", { name: "Show statuses" }));
+		const validStatus = screen.getByText("Valid date status");
+		const invalidStatus = await screen.findByText("Invalid date status");
+		expect(
+			validStatus.compareDocumentPosition(invalidStatus) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 	});
 
 	it("toggles status history button between Show statuses and Hide statuses", async () => {
