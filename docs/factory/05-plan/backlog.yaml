@@ -699,13 +699,13 @@ tasks:
     risk: Medium
     autonomy: A2
     depends_on: [T-0015, T-0016, T-0018, T-0024, T-0028]
-    owns: ["coderd/apikey.go", "coderd/ai_providers.go", "coderd/aibridged/proto/version.go", "coderd/aibridged/proto/aibridged.proto", "coderd/apidoc/docs.go", "coderd/apidoc/swagger.json", "site/src/api/typesGenerated.ts", "docs/reference/api/schemas.md"]
+    owns: ["coderd/apikey.go", "coderd/ai_providers.go", "coderd/aibridged/proto/version.go", "coderd/aibridged/proto/aibridged.proto", "coderd/apidoc/docs.go", "coderd/apidoc/swagger.json", "site/src/api/typesGenerated.ts", "docs/reference/api/schemas.md", "docs/reference/api/users.md", "docs/reference/api/aiproviders.md", "coderd/aibridged/proto/aibridged.pb.go", "cli/aibridged_internal_test.go"]
     hot_files: ["coderd/apidoc/docs.go", "coderd/apidoc/swagger.json", "site/src/api/typesGenerated.ts", "docs/reference/api/schemas.md"]
     traces_to: [FR-029, NFR-009, CLM-075, DRF-014, DRF-015, DRF-018, RISK-005]
     exemplar: false
     follows: []
     verify: ["make gen && git diff --exit-code coderd/apidoc site/src/api/typesGenerated.ts docs/reference/api/schemas.md", "pnpm --dir site run lint:types && go vet ./coderd/..."]
-    status: todo
+    status: done
   - id: T-0030
     title: "Resolve published documentation contradictions, remove temporary Vale demo canaries, and fix broken runbook snippets"
     spec: 05-plan/tasks/T-0030.md
