@@ -842,9 +842,23 @@ const WorkspaceAppStatusLinks: React.FC<WorkspaceAppStatusLinksProps> = ({
 			)}
 
 			{status?.uri?.toLowerCase().startsWith("file://") ? (
-				<BaseIconLink label={status.uri}>
-					<FileIcon aria-hidden />
-				</BaseIconLink>
+				<TooltipProvider>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Badge
+								variant="outline"
+								svgSize="lg"
+								role="img"
+								aria-label={status.uri}
+								tabIndex={0}
+								className="size-10 justify-center px-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-content-link"
+							>
+								<FileIcon aria-hidden />
+							</Badge>
+						</TooltipTrigger>
+						<TooltipContent>{status.uri}</TooltipContent>
+					</Tooltip>
+				</TooltipProvider>
 			) : (
 				safeStatusUri && (
 					<BaseIconLink
@@ -993,7 +1007,7 @@ type BaseIconLinkAnchorProps = BaseIconLinkCommonProps & {
 
 type BaseIconLinkButtonProps = BaseIconLinkCommonProps & {
 	href?: never;
-	onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
+	onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
 };
 
 type BaseIconLinkProps = BaseIconLinkAnchorProps | BaseIconLinkButtonProps;
@@ -1050,7 +1064,7 @@ const BaseIconLink: React.FC<BaseIconLinkProps> = ({
 				className={loadingClass}
 				onClick={(e) => {
 					e.stopPropagation();
-					onClick?.(e);
+					onClick(e);
 				}}
 				disabled={isLoading}
 			>

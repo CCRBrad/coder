@@ -49,6 +49,14 @@ const DraftDocsChild: React.FC<DraftDocsChildProps> = ({ onSave }) => {
 	);
 };
 
+const isWorkspacePermsCheck = (body: unknown): boolean =>
+	typeof body === "object" &&
+	body !== null &&
+	"checks" in body &&
+	typeof body.checks === "object" &&
+	body.checks !== null &&
+	"createWorkspaceForUserID" in body.checks;
+
 describe("TemplateLayout", () => {
 	it("scopes template cache by organization name when two organizations share a template name", async () => {
 		const requestedOrgs: string[] = [];
@@ -124,22 +132,11 @@ describe("TemplateLayout", () => {
 
 	it("surfaces workspacePermissionsQuery failure after template layout loads", async () => {
 		const checkAuthSpy = vi.spyOn(API, "checkAuthorization");
-		const expectedChecks = workspacePermissionChecks(
-			MockTemplate.organization_id,
-			MockUserOwner.id,
-		);
 
 		server.use(
 			http.post("/api/v2/authcheck", async ({ request }) => {
 				const body: unknown = await request.json();
-				const isWorkspacePermsCheck =
-					typeof body === "object" &&
-					body !== null &&
-					"checks" in body &&
-					typeof body.checks === "object" &&
-					body.checks !== null &&
-					"createWorkspaceForUserID" in body.checks;
-				if (isWorkspacePermsCheck) {
+				if (isWorkspacePermsCheck(body)) {
 					return HttpResponse.json(
 						{
 							message: "Forbidden",
@@ -174,29 +171,23 @@ describe("TemplateLayout", () => {
 		);
 
 		await screen.findByRole("alert");
-		expect(checkAuthSpy).toHaveBeenCalledWith({ checks: expectedChecks });
+		expect(checkAuthSpy).toHaveBeenCalledWith({
+			checks: workspacePermissionChecks(
+				MockTemplate.organization_id,
+				MockUserOwner.id,
+			),
+		});
 	});
 
 	it("preserves child form state when workspacePermissionsQuery background refetch fails", async () => {
 		const user = userEvent.setup();
 		const onSave = vi.fn();
 		let failWorkspacePerms = false;
-		const expectedChecks = workspacePermissionChecks(
-			MockTemplate.organization_id,
-			MockUserOwner.id,
-		);
 
 		server.use(
 			http.post("/api/v2/authcheck", async ({ request }) => {
 				const body: unknown = await request.json();
-				const isWorkspacePermsCheck =
-					typeof body === "object" &&
-					body !== null &&
-					"checks" in body &&
-					typeof body.checks === "object" &&
-					body.checks !== null &&
-					"createWorkspaceForUserID" in body.checks;
-				if (isWorkspacePermsCheck) {
+				if (isWorkspacePermsCheck(body)) {
 					if (failWorkspacePerms) {
 						return HttpResponse.json(
 							{ message: "Temporary authcheck error" },
@@ -241,7 +232,12 @@ describe("TemplateLayout", () => {
 
 		failWorkspacePerms = true;
 		await queryClient.invalidateQueries({
-			queryKey: getAuthorizationKey({ checks: expectedChecks }),
+			queryKey: getAuthorizationKey({
+				checks: workspacePermissionChecks(
+					MockTemplate.organization_id,
+					MockUserOwner.id,
+				),
+			}),
 		});
 
 		await screen.findByRole("alert");

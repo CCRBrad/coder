@@ -28,13 +28,6 @@ const mockLayoutData = {
 	},
 };
 
-const workspacePermissionsKey = getAuthorizationKey({
-	checks: workspacePermissionChecks(
-		MockTemplate.organization_id,
-		MockUserOwner.id,
-	),
-});
-
 const meta = {
 	title: "pages/TemplatePage/TemplateLayout",
 	component: TemplateLayout,
@@ -61,7 +54,12 @@ const meta = {
 				data: mockLayoutData,
 			},
 			{
-				key: workspacePermissionsKey,
+				key: getAuthorizationKey({
+					checks: workspacePermissionChecks(
+						MockTemplate.organization_id,
+						MockUserOwner.id,
+					),
+				}),
 				data: { createWorkspaceForUserID: true },
 			},
 			{

@@ -193,28 +193,6 @@ export const RefetchError: Story = {
 			return <Story />;
 		},
 	],
-	parameters: {
-		queries: [
-			{
-				key: templateByNameKey("default", MockTemplate.name),
-				data: MockTemplate,
-			},
-			{
-				key: getAuthorizationKey({
-					checks: {
-						canUpdateTemplate: {
-							object: {
-								resource_type: "template",
-								resource_id: MockTemplate.id,
-							},
-							action: "update",
-						},
-					},
-				}),
-				data: { canUpdateTemplate: true },
-			},
-		],
-	},
 	beforeEach: () => {
 		spyOn(API, "getTemplateByName").mockRejectedValue(
 			mockApiError({
