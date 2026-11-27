@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { type QueryClient, useQueryClient } from "react-query";
 import { expect, spyOn, userEvent, waitFor, within } from "storybook/test";
 import { reactRouterParameters } from "storybook-addon-remix-react-router";
 import { API } from "#/api/api";
@@ -172,6 +173,57 @@ export const NotFoundError: Story = {
 				message: "Template not found.",
 			}),
 		);
+	},
+};
+
+let capturedQueryClient: QueryClient | undefined;
+
+export const RefetchError: Story = {
+	decorators: [
+		(Story) => {
+			capturedQueryClient = useQueryClient();
+			return <Story />;
+		},
+	],
+	parameters: {
+		queries: [
+			{
+				key: templateByNameKey("default", MockTemplate.name),
+				data: MockTemplate,
+			},
+			{
+				key: getAuthorizationKey({
+					checks: {
+						canUpdateTemplate: {
+							object: {
+								resource_type: "template",
+								resource_id: MockTemplate.id,
+							},
+							action: "update",
+						},
+					},
+				}),
+				data: { canUpdateTemplate: true },
+			},
+		],
+	},
+	beforeEach: () => {
+		spyOn(API, "getTemplateByName").mockRejectedValue(
+			mockApiError({
+				message: "Failed to refresh template settings.",
+				detail: "Temporary server error",
+			}),
+		);
+	},
+	play: async ({ canvasElement }) => {
+		if (!capturedQueryClient) {
+			throw new Error("query client was not captured by the story decorator");
+		}
+		await capturedQueryClient.refetchQueries({
+			queryKey: templateByNameKey("default", MockTemplate.name),
+			exact: true,
+		});
+		await within(canvasElement).findByRole("alert");
 	},
 };
 

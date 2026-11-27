@@ -829,7 +829,6 @@ const WorkspaceAppStatusLinks: React.FC<WorkspaceAppStatusLinksProps> = ({
 	const appWithAgent = status
 		? findWorkspaceAppWithAgent(workspace, status.agent_id, status.app_id)
 		: undefined;
-	const isFileUri = Boolean(status?.uri?.toLowerCase().startsWith("file://"));
 	const safeStatusUri = parseSafeHttpUrl(status?.uri);
 
 	return (
@@ -842,16 +841,10 @@ const WorkspaceAppStatusLinks: React.FC<WorkspaceAppStatusLinksProps> = ({
 				/>
 			)}
 
-			{status?.uri && isFileUri ? (
-				<TooltipProvider>
-					<Tooltip>
-						<TooltipTrigger className="inline-flex size-10 shrink-0 items-center justify-center rounded-md border border-solid border-border bg-transparent px-2 text-content-secondary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-content-link [&>svg]:size-icon-lg [&>svg]:p-0.5">
-							<FileIcon aria-hidden />
-							<span className="sr-only">{status.uri}</span>
-						</TooltipTrigger>
-						<TooltipContent>{status.uri}</TooltipContent>
-					</Tooltip>
-				</TooltipProvider>
+			{status?.uri?.toLowerCase().startsWith("file://") ? (
+				<BaseIconLink label={status.uri}>
+					<FileIcon aria-hidden />
+				</BaseIconLink>
 			) : (
 				safeStatusUri && (
 					<BaseIconLink
@@ -952,9 +945,15 @@ const VSCodeIconLink: React.FC<VSCodeIconLinkProps> = ({
 			});
 		},
 		onError: (error) => {
-			toast.error(getErrorMessage(error, `Failed to open "${label}".`), {
-				description: getErrorDetail(error),
-			});
+			toast.error(
+				getErrorMessage(
+					error,
+					`Failed to open ${variant === "vscode" ? "VS Code" : "VS Code Insiders"}.`,
+				),
+				{
+					description: getErrorDetail(error),
+				},
+			);
 		},
 		onSettled: () => {
 			generateKeyMutation.reset();
@@ -994,7 +993,7 @@ type BaseIconLinkAnchorProps = BaseIconLinkCommonProps & {
 
 type BaseIconLinkButtonProps = BaseIconLinkCommonProps & {
 	href?: never;
-	onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
+	onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
 };
 
 type BaseIconLinkProps = BaseIconLinkAnchorProps | BaseIconLinkButtonProps;
@@ -1056,7 +1055,7 @@ const BaseIconLink: React.FC<BaseIconLinkProps> = ({
 							className={loadingClass}
 							onClick={(e) => {
 								e.stopPropagation();
-								rest.onClick(e);
+								rest.onClick?.(e);
 							}}
 							disabled={isLoading}
 						>

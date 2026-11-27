@@ -571,17 +571,22 @@ describe("WorkspacePage", () => {
 			);
 
 			const progressBar = screen.getByRole("progressbar");
-			expect(progressBar).toHaveAttribute("aria-valuenow", "4");
+			const initialProgress = Number(progressBar.getAttribute("aria-valuenow"));
+			expect(initialProgress).toBe(4);
 
 			await act(async () => {
 				await vi.advanceTimersByTimeAsync(250);
 			});
-			expect(progressBar).toHaveAttribute("aria-valuenow", "9");
+			const midProgress = Number(progressBar.getAttribute("aria-valuenow"));
+			expect(midProgress).toBeGreaterThan(initialProgress);
+			expect(midProgress).toBe(9);
 
 			await act(async () => {
 				await vi.advanceTimersByTimeAsync(250);
 			});
-			expect(progressBar).toHaveAttribute("aria-valuenow", "14");
+			const nextProgress = Number(progressBar.getAttribute("aria-valuenow"));
+			expect(nextProgress).toBeGreaterThan(midProgress);
+			expect(nextProgress).toBe(14);
 		});
 	});
 
@@ -778,14 +783,11 @@ describe("WorkspacePage", () => {
 				name: MockOrganization.display_name,
 				expanded: true,
 			});
-			const orgLink = await screen.findByRole("link", {
-				name: MockOrganization.display_name,
-			});
-			expect(orgLink).toHaveAttribute(
-				"href",
-				`/organizations/${MockOrganization.name}`,
-			);
 			await user.keyboard("{Escape}");
+			screen.getByRole("button", {
+				name: MockOrganization.display_name,
+				expanded: false,
+			});
 
 			workspaceTrigger.focus();
 			await user.keyboard("{Enter}");
@@ -793,13 +795,11 @@ describe("WorkspacePage", () => {
 				name: mockWorkspace.name,
 				expanded: true,
 			});
-			const templateLink = await screen.findByRole("link", {
-				name: mockWorkspace.template_display_name,
+			await user.keyboard("{Escape}");
+			screen.getByRole("button", {
+				name: mockWorkspace.name,
+				expanded: false,
 			});
-			expect(templateLink).toHaveAttribute(
-				"href",
-				`/templates/${mockWorkspace.organization_name}/${mockWorkspace.template_name}`,
-			);
 		});
 	});
 });

@@ -1,10 +1,8 @@
 import { createContext, Suspense, useContext } from "react";
 import { useQuery } from "react-query";
 import { Outlet, useLocation, useNavigate, useParams } from "react-router";
-import { API } from "#/api/api";
 import { checkAuthorization } from "#/api/queries/authCheck";
-import { templateLayoutKey } from "#/api/queries/templates";
-import type { AuthorizationRequest } from "#/api/typesGenerated";
+import { templateLayout } from "#/api/queries/templates";
 import { ErrorAlert } from "#/components/Alert/ErrorAlert";
 import { Loader } from "#/components/Loader/Loader";
 import { Margins } from "#/components/Margins/Margins";
@@ -17,43 +15,9 @@ import {
 } from "#/modules/permissions/workspaces";
 import { TemplatePageHeader } from "./TemplatePageHeader";
 
-const templatePermissions = (
-	templateId: string,
-): AuthorizationRequest["checks"] => ({
-	canUpdateTemplate: {
-		object: {
-			resource_type: "template",
-			resource_id: templateId,
-		},
-		action: "update",
-	},
-	canReadInsights: {
-		object: {
-			resource_type: "template",
-			resource_id: templateId,
-		},
-		action: "view_insights",
-	},
-});
-
-const fetchTemplate = async (organizationId: string, templateName: string) => {
-	const template = await API.getTemplateByName(organizationId, templateName);
-
-	const [activeVersion, permissions] = await Promise.all([
-		API.getTemplateVersion(template.active_version_id),
-		API.checkAuthorization({
-			checks: templatePermissions(template.id),
-		}),
-	]);
-
-	return {
-		template,
-		activeVersion,
-		permissions,
-	};
-};
-
-type TemplateLayoutContextValue = Awaited<ReturnType<typeof fetchTemplate>>;
+type TemplateLayoutContextValue = Awaited<
+	ReturnType<ReturnType<typeof templateLayout>["queryFn"]>
+>;
 
 const TemplateLayoutContext = createContext<
 	TemplateLayoutContextValue | undefined
@@ -76,10 +40,9 @@ export const TemplateLayout: React.FC<React.PropsWithChildren> = ({
 	const { user: me } = useAuthenticated();
 	const { organization: organizationName = "default", template: templateName } =
 		useParams() as { organization?: string; template: string };
-	const { data, error } = useQuery({
-		queryKey: templateLayoutKey(organizationName, templateName),
-		queryFn: () => fetchTemplate(organizationName, templateName),
-	});
+	const { data, error } = useQuery(
+		templateLayout(organizationName, templateName),
+	);
 	const workspacePermissionsQuery = useQuery({
 		...checkAuthorization({
 			checks: workspacePermissionChecks(

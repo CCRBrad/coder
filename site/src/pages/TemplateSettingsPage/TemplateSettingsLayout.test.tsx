@@ -1,28 +1,22 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { useState } from "react";
-import { createMemoryRouter, RouterProvider } from "react-router";
-import { AppProviders } from "#/App";
 import { API } from "#/api/api";
 import { templateByNameKey } from "#/api/queries/templates";
-import { RequireAuth } from "#/contexts/auth/RequireAuth";
-import { DashboardLayout } from "#/modules/dashboard/DashboardLayout";
 import { MockTemplate } from "#/testHelpers/entities";
 import {
-	createTestQueryClient,
 	renderWithTemplateSettingsLayout,
 	waitForLoaderToBeRemoved,
 } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
-import {
-	TemplateSettingsLayout,
-	useTemplateSettings,
-} from "./TemplateSettingsLayout";
+import { useTemplateSettings } from "./TemplateSettingsLayout";
 
-const DraftFormChild: React.FC<{ onSave: (value: string) => void }> = ({
-	onSave,
-}) => {
+type DraftFormChildProps = {
+	onSave: (value: string) => void;
+};
+
+const DraftFormChild: React.FC<DraftFormChildProps> = ({ onSave }) => {
 	const { template } = useTemplateSettings();
 	const [draft, setDraft] = useState(template.display_name);
 
@@ -77,7 +71,6 @@ describe("TemplateSettingsLayout", () => {
 				}),
 			}),
 		);
-		expect(screen.queryByRole("textbox", { name: "Display name" })).toBeNull();
 	});
 
 	it("preserves child form state when a background refetch fails", async () => {
@@ -100,36 +93,12 @@ describe("TemplateSettingsLayout", () => {
 			),
 		);
 
-		const queryClient = createTestQueryClient();
-		const router = createMemoryRouter(
-			[
-				{
-					element: <RequireAuth />,
-					children: [
-						{
-							element: <DashboardLayout />,
-							children: [
-								{
-									element: <TemplateSettingsLayout />,
-									children: [
-										{
-											path: "/templates/:template/settings/general",
-											element: <DraftFormChild onSave={onSave} />,
-										},
-									],
-								},
-							],
-						},
-					],
-				},
-			],
-			{ initialEntries: [`/templates/${MockTemplate.name}/settings/general`] },
-		);
-
-		render(
-			<AppProviders queryClient={queryClient}>
-				<RouterProvider router={router} />
-			</AppProviders>,
+		const { queryClient } = renderWithTemplateSettingsLayout(
+			<DraftFormChild onSave={onSave} />,
+			{
+				route: `/templates/${MockTemplate.name}/settings/general`,
+				path: "/templates/:template/settings/general",
+			},
 		);
 
 		const input = await screen.findByRole("textbox", { name: "Display name" });

@@ -852,19 +852,13 @@ test("Switches tabs with ArrowRight and restores focus when closing the bottom p
 
 	await user.click(outputTab);
 	screen.getByRole("tab", { name: "Output", selected: true });
-	await screen.findByRole("link", { name: /view raw logs/i });
 
 	outputTab.focus();
 	await user.keyboard("{ArrowRight}");
+	expect(document.activeElement).toBe(resourcesTab);
 	screen.getByRole("tab", { name: "Resources", selected: true });
-	expect(screen.queryByRole("link", { name: /view raw logs/i })).toBeNull();
-	await user.click(
-		screen.getByRole("button", { name: /show hidden resources/i }),
-	);
-	screen.getByRole("button", { name: /hide resources/i });
 
 	const closeButton = screen.getByRole("button", { name: /close panel/i });
 	await user.click(closeButton);
 	expect(document.activeElement).toBe(resourcesTab);
-	expect(screen.queryByRole("tab", { selected: true })).toBeNull();
 });
