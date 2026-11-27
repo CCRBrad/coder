@@ -34,6 +34,12 @@ import {
 	TopbarIconButton,
 } from "#/components/FullPageLayout/Topbar";
 import { Loader } from "#/components/Loader/Loader";
+import {
+	Tabs,
+	TabsContent,
+	TabsList,
+	TabsTrigger,
+} from "#/components/Tabs/Tabs";
 import { toast } from "#/components/Toaster/toast";
 import {
 	Tooltip,
@@ -451,36 +457,38 @@ export const TemplateVersionEditor: React.FC<TemplateVersionEditorProps> = ({
 							)}
 						</div>
 
-						<div className="border-0 border-t border-solid border-border overflow-hidden flex flex-col">
+						<Tabs
+							value={selectedTab ?? ""}
+							onValueChange={(value) => {
+								setSelectedTab(
+									value === "logs" || value === "resources" ? value : undefined,
+								);
+							}}
+							className="border-0 border-t border-solid border-border overflow-hidden flex flex-col"
+						>
 							<div
 								className={cn(
 									"flex items-center",
 									selectedTab && "border-0 border-b border-solid border-border",
 								)}
 							>
-								<div className="flex">
-									<button
-										type="button"
+								<TabsList className="border-0 gap-0">
+									<TabsTrigger
+										value="logs"
 										disabled={!buildLogs}
-										className={tabClassName(selectedTab === "logs")}
-										onClick={() => {
-											setSelectedTab("logs");
-										}}
+										className={tabTriggerClassName}
 									>
 										Output
-									</button>
+									</TabsTrigger>
 
-									<button
-										type="button"
+									<TabsTrigger
+										value="resources"
 										disabled={!canPublish}
-										className={tabClassName(selectedTab === "resources")}
-										onClick={() => {
-											setSelectedTab("resources");
-										}}
+										className={tabTriggerClassName}
 									>
 										Resources
-									</button>
-								</div>
+									</TabsTrigger>
+								</TabsList>
 
 								{selectedTab === "logs" && gotBuildLogs && (
 									<a
@@ -498,6 +506,7 @@ export const TemplateVersionEditor: React.FC<TemplateVersionEditorProps> = ({
 									<Button
 										size="icon"
 										variant="subtle"
+										aria-label="Close panel"
 										onClick={() => {
 											setSelectedTab(undefined);
 										}}
@@ -505,12 +514,12 @@ export const TemplateVersionEditor: React.FC<TemplateVersionEditorProps> = ({
 											(selectedTab !== "logs" || !gotBuildLogs) && "ml-auto",
 										)}
 									>
-										<XIcon />
+										<XIcon aria-hidden="true" />
 									</Button>
 								)}
 							</div>
 
-							{selectedTab === "logs" && (
+							<TabsContent value="logs">
 								<div className="flex flex-col h-[280px] overflow-y-auto">
 									{templateVersion.job.error ? (
 										<div className="sticky top-0 z-10">
@@ -554,9 +563,9 @@ export const TemplateVersionEditor: React.FC<TemplateVersionEditorProps> = ({
 										<WildcardHostnameWarning resources={resources} />
 									)}
 								</div>
-							)}
+							</TabsContent>
 
-							{selectedTab === "resources" && (
+							<TabsContent value="resources">
 								<div
 									className={cn(
 										"h-[280px] overflow-y-auto",
@@ -572,8 +581,8 @@ export const TemplateVersionEditor: React.FC<TemplateVersionEditorProps> = ({
 										/>
 									)}
 								</div>
-							)}
-						</div>
+							</TabsContent>
+						</Tabs>
 					</div>
 				</div>
 			</div>
@@ -630,17 +639,14 @@ const useLeaveSiteWarning = (enabled: boolean) => {
 	});
 };
 
-const tabClassName = (isActive: boolean) =>
-	cn(
-		"p-3 text-[10px] uppercase tracking-[0.5px] font-medium bg-transparent font-[inherit] border-0",
-		"text-content-secondary transition-all duration-150",
-		"flex gap-2 items-center justify-center relative",
-		"[&_svg]:max-w-3 [&_svg]:max-h-3",
-		"enabled:cursor-pointer",
-		"hover:enabled:text-content-primary",
-		"disabled:text-content-disabled",
-		isActive && [
-			"text-content-primary",
-			"after:content-[''] after:block after:w-full after:h-px after:bg-surface-invert-primary after:absolute after:-bottom-px",
-		],
-	);
+const tabTriggerClassName = cn(
+	"p-3 text-[10px] uppercase tracking-[0.5px] font-medium bg-transparent font-[inherit] border-0 mb-0",
+	"text-content-secondary transition-all duration-150",
+	"flex gap-2 items-center justify-center relative",
+	"[&_svg]:max-w-3 [&_svg]:max-h-3",
+	"enabled:cursor-pointer",
+	"hover:enabled:text-content-primary",
+	"disabled:text-content-disabled",
+	"data-[state=active]:text-content-primary",
+	"data-[state=active]:after:content-[''] data-[state=active]:after:block data-[state=active]:after:w-full data-[state=active]:after:h-px data-[state=active]:after:bg-surface-invert-primary data-[state=active]:after:absolute data-[state=active]:after:-bottom-px",
+);

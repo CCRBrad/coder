@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import MockServerSocket from "jest-websocket-mock";
 import { HttpResponse, http } from "msw";
@@ -24,6 +24,7 @@ import {
 	MockStoppedWorkspace,
 	MockTemplate,
 	MockTemplateVersion2,
+	MockTemplateVersionParameter1,
 	MockWorkspace,
 	MockWorkspaceBuild,
 	MockWorkspaceBuildDelete,
@@ -31,9 +32,11 @@ import {
 } from "#/testHelpers/entities";
 import {
 	type RenderWithAuthOptions,
+	render,
 	renderWithAuth,
 } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
+import { WorkspaceBuildProgress } from "./WorkspaceBuildProgress";
 import WorkspacePage from "./WorkspacePage";
 
 const { API } = apiModule;
@@ -86,6 +89,7 @@ const testButton = async (
 };
 
 afterEach(() => {
+	vi.useRealTimers();
 	MockServerSocket.clean();
 });
 
@@ -512,6 +516,262 @@ describe("WorkspacePage", () => {
 			expect(router.state.location.search).toBe(
 				`?filter=organization:${orgName}`,
 			);
+		});
+	});
+
+	describe("PERF-003: timings polling and build progress throttling", () => {
+		it.each([
+			["failed", MockFailedWorkspace],
+			["stopped", MockStoppedWorkspace],
+		])(
+			"does not poll workspaceBuildTimings every 1s for a %s workspace",
+			async (_, workspace) => {
+				vi.useFakeTimers({ shouldAdvanceTime: true });
+				const timingsSpy = vi
+					.spyOn(API, "workspaceBuildTimings")
+					.mockResolvedValue({
+						provisioner_timings: [],
+						agent_script_timings: [],
+						agent_connection_timings: [],
+					});
+
+				await renderWorkspacePage(workspace);
+				await waitFor(() => {
+					expect(timingsSpy).toHaveBeenCalledTimes(1);
+				});
+
+				await act(async () => {
+					await vi.advanceTimersByTimeAsync(5_000);
+				});
+
+				expect(timingsSpy).toHaveBeenCalledTimes(1);
+			},
+		);
+
+		it("throttles WorkspaceBuildProgress at 250ms without scheduling a 60Hz rAF loop", async () => {
+			vi.useFakeTimers();
+			const rafSpy = vi.spyOn(window, "requestAnimationFrame");
+			const runningWorkspace: Workspace = {
+				...MockStartingWorkspace,
+				latest_build: {
+					...MockStartingWorkspace.latest_build,
+					job: {
+						...MockStartingWorkspace.latest_build.job,
+						status: "running",
+						started_at: new Date(Date.now() - 200).toISOString(),
+					},
+				},
+			};
+
+			render(
+				<WorkspaceBuildProgress
+					workspace={runningWorkspace}
+					transitionStats={{ P50: 5_000, P95: 10_000 }}
+				/>,
+			);
+
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(1_000);
+			});
+
+			expect(rafSpy).not.toHaveBeenCalled();
+		});
+	});
+
+	describe("BUG-020: retry and debug with ephemeral parameters", () => {
+		const ephemeralParam: Awaited<
+			ReturnType<typeof API.getDynamicParameters>
+		>[number] = {
+			...MockTemplateVersionParameter1,
+			type: "string",
+			form_type: "input",
+			display_name:
+				MockTemplateVersionParameter1.display_name ??
+				MockTemplateVersionParameter1.name,
+			options: [],
+			value: {
+				valid: true,
+				value: MockTemplateVersionParameter1.default_value,
+			},
+			diagnostics: [],
+			styling: {},
+			validations: [],
+			order: 0,
+			ephemeral: true,
+		};
+
+		it("preserves retry and debug logLevel across ephemeral parameters for failed start", async () => {
+			const user = userEvent.setup();
+			vi.spyOn(API, "getDynamicParameters").mockResolvedValue([ephemeralParam]);
+			const retrySpy = vi
+				.spyOn(API, "retryWorkspace")
+				.mockResolvedValue(MockWorkspaceBuild);
+
+			const failedStart: Workspace = {
+				...MockFailedWorkspace,
+				latest_build: {
+					...MockFailedWorkspace.latest_build,
+					transition: "start",
+				},
+			};
+
+			await renderWorkspacePage(failedStart);
+			const workspaceActions = screen.getByTestId("workspace-actions");
+
+			await user.click(
+				within(workspaceActions).getByRole("button", { name: /^Retry$/i }),
+			);
+			const retryDialog = await screen.findByRole("dialog");
+			await user.click(
+				within(retryDialog).getByRole("button", { name: /continue/i }),
+			);
+
+			await waitFor(() => {
+				expect(retrySpy).toHaveBeenCalledWith(
+					failedStart,
+					failedStart.latest_build.template_version_id,
+					undefined,
+					undefined,
+				);
+			});
+
+			retrySpy.mockClear();
+
+			await user.click(
+				within(workspaceActions).getByRole("button", { name: /^Debug$/i }),
+			);
+			const debugDialog = await screen.findByRole("dialog");
+			await user.click(
+				within(debugDialog).getByRole("button", { name: /continue/i }),
+			);
+
+			await waitFor(() => {
+				expect(retrySpy).toHaveBeenCalledWith(
+					failedStart,
+					failedStart.latest_build.template_version_id,
+					"debug",
+					undefined,
+				);
+			});
+		});
+
+		it("preserves stop and delete retry transitions across ephemeral parameters", async () => {
+			const user = userEvent.setup();
+			vi.spyOn(API, "getDynamicParameters").mockResolvedValue([ephemeralParam]);
+			const stopSpy = vi
+				.spyOn(API, "stopWorkspace")
+				.mockResolvedValue(MockWorkspaceBuild);
+			const deleteSpy = vi
+				.spyOn(API, "deleteWorkspace")
+				.mockResolvedValue(MockWorkspaceBuildDelete);
+
+			const failedStop: Workspace = {
+				...MockFailedWorkspace,
+				latest_build: {
+					...MockFailedWorkspace.latest_build,
+					transition: "stop",
+				},
+			};
+
+			const firstRender = await renderWorkspacePage(failedStop);
+			await user.click(
+				within(screen.getByTestId("workspace-actions")).getByRole("button", {
+					name: /^Debug$/i,
+				}),
+			);
+			await user.click(
+				within(await screen.findByRole("dialog")).getByRole("button", {
+					name: /continue/i,
+				}),
+			);
+			await waitFor(() => {
+				expect(stopSpy).toHaveBeenCalledWith(failedStop.id, "debug");
+			});
+			firstRender.unmount();
+
+			const failedDelete: Workspace = {
+				...MockFailedWorkspace,
+				latest_build: {
+					...MockFailedWorkspace.latest_build,
+					transition: "delete",
+				},
+			};
+
+			await renderWorkspacePage(failedDelete);
+			await user.click(
+				within(screen.getByTestId("workspace-actions")).getByRole("button", {
+					name: /^Retry$/i,
+				}),
+			);
+			await user.click(
+				within(await screen.findByRole("dialog")).getByRole("button", {
+					name: /continue/i,
+				}),
+			);
+			await waitFor(() => {
+				expect(deleteSpy).toHaveBeenCalledWith(failedDelete.id, {
+					log_level: undefined,
+				});
+			});
+		});
+	});
+
+	describe("A11Y-001: keyboard-accessible topbar breadcrumbs", () => {
+		it("renders owner, organization, and workspace breadcrumb triggers as focusable buttons", async () => {
+			const user = userEvent.setup();
+			const MockDashboardProvider: typeof DashboardProvider = ({
+				children,
+			}) => (
+				<DashboardContext.Provider
+					value={{
+						appearance: MockAppearanceConfig,
+						entitlements: MockEntitlements,
+						experiments: [],
+						buildInfo: {
+							...MockBuildInfo,
+							version: "v0.0.0-test",
+						},
+						organizations: [MockOrganization],
+						showOrganizations: true,
+						canViewOrganizationSettings: true,
+					}}
+				>
+					{children}
+				</DashboardContext.Provider>
+			);
+
+			const workspace: Workspace = {
+				...MockWorkspace,
+				organization_name: MockOrganization.name,
+			};
+
+			await renderWorkspacePage(workspace, {
+				mockAuthProviders: {
+					DashboardProvider: MockDashboardProvider,
+				},
+			});
+
+			const ownerTrigger = screen.getByRole("button", {
+				name: workspace.owner_name,
+			});
+			const orgTrigger = screen.getByRole("button", {
+				name: MockOrganization.display_name,
+			});
+			const workspaceTrigger = screen.getByRole("button", {
+				name: workspace.name,
+			});
+
+			ownerTrigger.focus();
+			await user.keyboard("{Enter}");
+			expect(ownerTrigger).toHaveAttribute("aria-expanded", "true");
+
+			orgTrigger.focus();
+			await user.keyboard("{Enter}");
+			expect(orgTrigger).toHaveAttribute("aria-expanded", "true");
+
+			workspaceTrigger.focus();
+			await user.keyboard("{Enter}");
+			expect(workspaceTrigger).toHaveAttribute("aria-expanded", "true");
 		});
 	});
 });

@@ -23,6 +23,11 @@ export const BatchDeleteConfirmation: React.FC<
 	const [stage, setStage] = useState<
 		"consequences" | "workspaces" | "resources"
 	>("consequences");
+	const [prevOpen, setPrevOpen] = useState(open);
+	if (open !== prevOpen) {
+		setPrevOpen(open);
+		setStage("consequences");
+	}
 
 	const onProceed = () => {
 		switch (stage) {

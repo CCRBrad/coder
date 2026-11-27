@@ -54,3 +54,35 @@ export const accountingRowDescription = (
 /** Prefixes `value` with "Up to" when the row's seconds are an upper bound. */
 export const upperBoundLabel = (usage: TemplateAppUsage, value: string) =>
 	usage.seconds_is_upper_bound ? `Up to ${value}` : value;
+
+export function formatTime(seconds: number): string {
+	let value: {
+		amount: number;
+		unit: "seconds" | "minutes" | "hours";
+	} = {
+		amount: seconds,
+		unit: "seconds",
+	};
+
+	if (seconds >= 60 && seconds < 3600) {
+		value = {
+			amount: Math.floor(seconds / 60),
+			unit: "minutes",
+		};
+	} else if (seconds >= 3600) {
+		value = {
+			amount: seconds / 3600,
+			unit: "hours",
+		};
+	}
+
+	if (value.amount === 1) {
+		const singularUnit = value.unit.slice(0, -1);
+		return `${value.amount} ${singularUnit}`;
+	}
+
+	return `${value.amount.toLocaleString("en-US", {
+		maximumFractionDigits: 1,
+		minimumFractionDigits: 0,
+	})} ${value.unit}`;
+}

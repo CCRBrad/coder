@@ -3,6 +3,7 @@ import {
 	accountingRowDescription,
 	activeTimePercentage,
 	appUsageKey,
+	formatTime,
 	upperBoundLabel,
 } from "./utils";
 
@@ -79,5 +80,20 @@ describe("upperBoundLabel", () => {
 				"2 hours",
 			),
 		).toBe("Up to 2 hours");
+	});
+});
+
+describe("formatTime", () => {
+	it.each<[number, string]>([
+		[0, "0 seconds"],
+		[1, "1 second"],
+		[30, "30 seconds"],
+		[59, "59 seconds"],
+		[60, "1 minute"],
+		[3599, "59 minutes"],
+		[3600, "1 hour"],
+		[5400, "1.5 hours"],
+	])("formats %d seconds as %s", (seconds, expected) => {
+		expect(formatTime(seconds)).toBe(expected);
 	});
 });

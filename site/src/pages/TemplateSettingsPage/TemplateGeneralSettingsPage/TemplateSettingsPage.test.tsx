@@ -69,4 +69,28 @@ describe("TemplateSettingsPage", () => {
 		const validate = () => validationSchema.validateSync(values);
 		expect(validate).toThrowError();
 	});
+
+	it("allows null and valid max_port_share_level values", () => {
+		const nullValues = {
+			...validFormValues,
+			max_port_share_level: null,
+		};
+		expect(() => validationSchema.validateSync(nullValues)).not.toThrowError();
+
+		const publicValues: UpdateTemplateMeta = {
+			...validFormValues,
+			max_port_share_level: "public",
+		};
+		expect(() =>
+			validationSchema.validateSync(publicValues),
+		).not.toThrowError();
+	});
+
+	it("rejects an invalid max_port_share_level value", () => {
+		const invalidValues = {
+			...validFormValues,
+			max_port_share_level: "invalid-level",
+		};
+		expect(() => validationSchema.validateSync(invalidValues)).toThrowError();
+	});
 });
