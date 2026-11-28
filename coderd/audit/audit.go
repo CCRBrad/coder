@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 	"sync"
-	"testing"
 
 	"github.com/google/uuid"
 
@@ -99,7 +98,9 @@ func (a *MockAuditor) diff(old, newVal any) Map {
 // Contains returns true if, for each non-zero-valued field in expected,
 // there exists a corresponding audit log in the mock auditor that matches
 // the expected values. Returns false otherwise.
-func (a *MockAuditor) Contains(t testing.TB, expected database.AuditLog) bool {
+func (a *MockAuditor) Contains(t interface {
+	Logf(format string, args ...any)
+}, expected database.AuditLog) bool {
 	a.mutex.Lock()
 	defer a.mutex.Unlock()
 	for idx, al := range a.auditLogs {

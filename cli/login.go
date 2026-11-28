@@ -569,10 +569,19 @@ func openURL(inv *serpent.Invocation, urlToOpen string) error {
 		return exec.Command("cmd.exe", "/c", "start", strings.ReplaceAll(urlToOpen, "&", "^&")).Start()
 	}
 
-	browserEnv := os.Getenv("BROWSER")
+	browserEnv := inv.Environ.Get("BROWSER")
+	if browserEnv == "" {
+		browserEnv = os.Getenv("BROWSER")
+	}
 	if browserEnv != "" {
-		browserSh := fmt.Sprintf("%s '%s'", browserEnv, urlToOpen)
-		cmd := exec.CommandContext(inv.Context(), "sh", "-c", browserSh)
+		cmd := exec.CommandContext(inv.Context(), "sh", "-c", `$BROWSER "$1"`, "_", urlToOpen)
+		env := make([]string, 0, len(os.Environ())+1)
+		for _, entry := range os.Environ() {
+			if !strings.HasPrefix(entry, "BROWSER=") {
+				env = append(env, entry)
+			}
+		}
+		cmd.Env = append(env, "BROWSER="+browserEnv)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return xerrors.Errorf("failed to run %v (out: %q): %w", cmd.Args, out, err)

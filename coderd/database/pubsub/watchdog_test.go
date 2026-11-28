@@ -1,6 +1,8 @@
 package pubsub_test
 
 import (
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -125,14 +127,71 @@ func TestWatchdog_Timeout(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestWatchdog_SurvivesTransientError(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.Context(t, testutil.WaitShort)
+	mClock := quartz.NewMock(t)
+	logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}).Leveled(slog.LevelDebug)
+	fPS := newFakePubsub()
+
+	var pubCalls int
+	var mu sync.Mutex
+	fPS.publishErr = func() error {
+		mu.Lock()
+		defer mu.Unlock()
+		pubCalls++
+		if pubCalls == 1 {
+			return errors.New("transient db error")
+		}
+		return nil
+	}
+
+	pubTrap := mClock.Trap().TickerFunc("publish")
+	defer pubTrap.Close()
+
+	uut := pubsub.NewWatchdogWithClock(ctx, logger, fPS, mClock)
+
+	pc, err := pubTrap.Wait(ctx)
+	require.NoError(t, err)
+	pc.MustRelease(ctx)
+	require.Equal(t, 15*time.Second, pc.Duration)
+
+	sub := testutil.TryReceive(ctx, t, fPS.subs)
+	require.Equal(t, pubsub.EventPubsubWatchdog, sub.event)
+
+	// Tick 1 fails with a transient DB error.
+	d, w := mClock.AdvanceNext()
+	w.MustWait(ctx)
+	require.LessOrEqual(t, d, 15*time.Second)
+
+	// Tick 2 and beyond must still fire and deliver heartbeats.
+	for i := 0; i < 21; i++ {
+		d, w := mClock.AdvanceNext()
+		w.MustWait(ctx)
+		require.LessOrEqual(t, d, 15*time.Second)
+		p := testutil.TryReceive(ctx, t, fPS.pubs)
+		require.Equal(t, pubsub.EventPubsubWatchdog, p)
+		mClock.Advance(30 * time.Millisecond).MustWait(ctx)
+		sub.listener(ctx, []byte{})
+		select {
+		case <-uut.Timeout():
+			t.Fatal("watchdog tripped")
+		default:
+		}
+	}
+
+	require.NoError(t, uut.Close())
+}
+
 type subscribe struct {
 	event    string
 	listener pubsub.Listener
 }
 
 type fakePubsub struct {
-	pubs chan string
-	subs chan subscribe
+	pubs       chan string
+	subs       chan subscribe
+	publishErr func() error
 }
 
 func (f *fakePubsub) Subscribe(event string, listener pubsub.Listener) (func(), error) {
@@ -149,6 +208,11 @@ func (*fakePubsub) Close() error {
 }
 
 func (f *fakePubsub) Publish(event string, _ []byte) error {
+	if f.publishErr != nil {
+		if err := f.publishErr(); err != nil {
+			return err
+		}
+	}
 	f.pubs <- event
 	return nil
 }

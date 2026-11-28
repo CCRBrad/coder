@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -210,6 +211,29 @@ func buildWorkspaceStartRequest(inv *serpent.Invocation, client *codersdk.Client
 		return codersdk.CreateWorkspaceBuildRequest{}, err
 	}
 
+	// ParameterResolver.Resolve places lastBuildParameters after CLI/file flags,
+	// so re-apply explicit overrides for mutable parameters after constraints pass.
+	if parameterFlags.richParameterFile != "" {
+		paramFile, err := parseParameterMapFile(parameterFlags.richParameterFile)
+		if err != nil {
+			return codersdk.CreateWorkspaceBuildRequest{}, xerrors.Errorf("can't parse parameter map file: %w", err)
+		}
+		names := make([]string, 0, len(paramFile))
+		for name := range paramFile {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			buildParameters = upsertWorkspaceBuildParameter(buildParameters, codersdk.WorkspaceBuildParameter{
+				Name:  name,
+				Value: paramFile[name],
+			})
+		}
+	}
+	for _, p := range cliRichParameters {
+		buildParameters = upsertWorkspaceBuildParameter(buildParameters, p)
+	}
+
 	wbr := codersdk.CreateWorkspaceBuildRequest{
 		Transition:          codersdk.WorkspaceTransitionStart,
 		RichParameterValues: buildParameters,
@@ -286,6 +310,16 @@ func resolveTemplateVersionID(ctx context.Context, client *codersdk.Client, temp
 		return uuid.Nil, xerrors.Errorf("template version %q does not belong to template %q", nameOrID, templateName)
 	}
 	return version.ID, nil
+}
+
+func upsertWorkspaceBuildParameter(params []codersdk.WorkspaceBuildParameter, override codersdk.WorkspaceBuildParameter) []codersdk.WorkspaceBuildParameter {
+	for i := range params {
+		if params[i].Name == override.Name {
+			params[i].Value = override.Value
+			return params
+		}
+	}
+	return append(params, override)
 }
 
 func isNotFoundError(err error) bool {

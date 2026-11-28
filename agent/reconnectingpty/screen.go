@@ -262,49 +262,7 @@ func (rpty *screenReconnectingPTY) doAttach(ctx context.Context, conn net.Conn, 
 	// We do not need to separately monitor for the process exiting.  When it
 	// exits, our ptty.OutputReader() will return EOF after reading all process
 	// output.
-	go func() {
-		defer versionCancel()
-		defer func() {
-			err := conn.Close()
-			if err != nil {
-				// Log only for debugging since the connection might have already closed
-				// on its own.
-				logger.Debug(ctx, "closed connection with error", slog.Error(err))
-			}
-		}()
-		buffer := make([]byte, 1024)
-		for {
-			read, err := ptty.OutputReader().Read(buffer)
-			if err != nil {
-				// When the PTY is closed, this is triggered.
-				// Error is typically a benign EOF, so only log for debugging.
-				if errors.Is(err, io.EOF) {
-					logger.Debug(ctx, "unable to read pty output; screen might have exited", slog.Error(err))
-				} else {
-					logger.Warn(ctx, "unable to read pty output; screen might have exited", slog.Error(err))
-					rpty.metrics.WithLabelValues("screen_output_reader").Add(1)
-				}
-				// The process might have died because the session itself died or it
-				// might have been separately killed and the session is still up (for
-				// example `exit` or we killed it when the connection closed).  If the
-				// session is still up we might leave the reconnecting pty in memory
-				// around longer than it needs to be but it will eventually clean up
-				// with the timer or context, or the next attach will respawn the screen
-				// daemon which is fine too.
-				break
-			}
-			part := buffer[:read]
-			_, err = conn.Write(part)
-			if err != nil {
-				// Connection might have been closed.
-				if errors.Unwrap(err).Error() != "endpoint is closed for send" {
-					logger.Warn(ctx, "error writing to active conn", slog.Error(err))
-					rpty.metrics.WithLabelValues("screen_write").Add(1)
-				}
-				break
-			}
-		}
-	}()
+	go rpty.pipePTYToConn(ctx, ptty.OutputReader(), conn, logger, versionCancel)
 
 	// Version seems to be the only command without a side effect (other than
 	// making the version pop up briefly) so use it to wait for the session to
@@ -326,6 +284,62 @@ func (rpty *screenReconnectingPTY) doAttach(ctx context.Context, conn net.Conn, 
 	}
 
 	return ptty, process, nil
+}
+
+func (rpty *screenReconnectingPTY) pipePTYToConn(ctx context.Context, output io.Reader, conn net.Conn, logger slog.Logger, onDone func()) {
+	if onDone != nil {
+		defer onDone()
+	}
+	defer func() {
+		err := conn.Close()
+		if err != nil {
+			// Log only for debugging since the connection might have already closed
+			// on its own.
+			logger.Debug(ctx, "closed connection with error", slog.Error(err))
+		}
+	}()
+	buffer := make([]byte, 1024)
+	for {
+		read, err := output.Read(buffer)
+		if err != nil {
+			// When the PTY is closed, this is triggered.
+			// Error is typically a benign EOF, so only log for debugging.
+			if errors.Is(err, io.EOF) {
+				logger.Debug(ctx, "unable to read pty output; screen might have exited", slog.Error(err))
+			} else {
+				logger.Warn(ctx, "unable to read pty output; screen might have exited", slog.Error(err))
+				rpty.metrics.WithLabelValues("screen_output_reader").Add(1)
+			}
+			// The process might have died because the session itself died or it
+			// might have been separately killed and the session is still up (for
+			// example `exit` or we killed it when the connection closed).  If the
+			// session is still up we might leave the reconnecting pty in memory
+			// around longer than it needs to be but it will eventually clean up
+			// with the timer or context, or the next attach will respawn the screen
+			// daemon which is fine too.
+			break
+		}
+		part := buffer[:read]
+		_, err = conn.Write(part)
+		if err != nil {
+			// Connection might have been closed.
+			if shouldLogScreenWriteError(err) {
+				logger.Warn(ctx, "error writing to active conn", slog.Error(err))
+				rpty.metrics.WithLabelValues("screen_write").Add(1)
+			}
+			break
+		}
+	}
+}
+
+func shouldLogScreenWriteError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if unwrapped := errors.Unwrap(err); unwrapped != nil {
+		return unwrapped.Error() != "endpoint is closed for send"
+	}
+	return err.Error() != "endpoint is closed for send"
 }
 
 // sendCommand runs a screen command against a running screen session.  If the

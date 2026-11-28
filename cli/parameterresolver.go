@@ -97,20 +97,20 @@ func (pr *ParameterResolver) WithUseParameterDefaults(useParameterDefaults bool)
 // values from various sources in order of precedence:
 // 1. template defaults (if auto-accepting defaults)
 // 2. cli parameter defaults (if auto-accepting defaults)
-// 3. parameter file
-// 4. CLI/ENV
-// 5. source build
-// 6. last build
+// 3. last build
+// 4. source build
+// 5. parameter file
+// 6. CLI/ENV
 // 7. preset
 // 8. user input (unless auto-accepting defaults)
 func (pr *ParameterResolver) Resolve(inv *serpent.Invocation, action WorkspaceCLIAction, templateVersionParameters []codersdk.TemplateVersionParameter) ([]codersdk.WorkspaceBuildParameter, error) {
 	var staged []codersdk.WorkspaceBuildParameter
 	var err error
 
+	staged = pr.resolveWithLastBuildParametersInParameters(staged, templateVersionParameters)
+	staged = pr.resolveWithSourceBuildParametersInParameters(staged, templateVersionParameters)
 	staged = pr.resolveWithParametersMapFile(staged)
 	staged = pr.resolveWithCommandLineOrEnv(staged)
-	staged = pr.resolveWithSourceBuildParametersInParameters(staged, templateVersionParameters)
-	staged = pr.resolveWithLastBuildParametersInParameters(staged, templateVersionParameters)
 	staged = pr.resolveWithPreset(staged) // Preset parameters take precedence from all other parameters
 	if err = pr.verifyConstraints(staged, action, templateVersionParameters); err != nil {
 		return nil, err
@@ -124,10 +124,10 @@ func (pr *ParameterResolver) Resolve(inv *serpent.Invocation, action WorkspaceCL
 func (pr *ParameterResolver) InitialValues() []codersdk.WorkspaceBuildParameter {
 	var staged []codersdk.WorkspaceBuildParameter
 
+	staged = pr.resolveWithLastBuildParameters(staged)
+	staged = pr.resolveWithSourceBuildParameters(staged)
 	staged = pr.resolveWithParametersMapFile(staged)
 	staged = pr.resolveWithCommandLineOrEnv(staged)
-	staged = pr.resolveWithSourceBuildParameters(staged)
-	staged = pr.resolveWithLastBuildParameters(staged)
 	staged = pr.resolveWithPreset(staged) // Preset parameters take precedence from all other parameters
 
 	return staged
@@ -200,9 +200,8 @@ func (pr *ParameterResolver) resolveWithLastBuildParameters(resolved []codersdk.
 
 next:
 	for _, buildParameter := range pr.lastBuildParameters {
-		for i, r := range resolved {
+		for _, r := range resolved {
 			if r.Name == buildParameter.Name {
-				resolved[i].Value = buildParameter.Value
 				continue next
 			}
 		}
@@ -236,9 +235,8 @@ next:
 			continue // do not propagate invalid options
 		}
 
-		for i, r := range resolved {
+		for _, r := range resolved {
 			if r.Name == buildParameter.Name {
-				resolved[i].Value = buildParameter.Value
 				continue next
 			}
 		}
