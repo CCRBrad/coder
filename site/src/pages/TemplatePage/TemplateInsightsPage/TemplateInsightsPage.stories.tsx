@@ -1039,3 +1039,53 @@ export const AppUsageAccounting: Story = {
 		},
 	},
 };
+
+export const SubMinuteActivityAndMalformedListParameter: Story = {
+	args: {
+		...Loaded.args,
+		templateInsights: {
+			data: {
+				interval_reports: Loaded.args?.templateInsights?.data?.interval_reports,
+				report: loadedReport && {
+					...loadedReport,
+					usage_total_seconds: 30,
+					apps_usage: [],
+					parameters_usage: [
+						{
+							template_ids: ["7dd1d090-3e23-4ada-8894-3945affcad42"],
+							display_name: "Packages",
+							name: "packages",
+							type: "list(string)",
+							description: "Extra packages",
+							values: [
+								{ value: "[invalid-json", count: 2 },
+								{ value: "123", count: 1 },
+								{ value: '["git","curl"]', count: 3 },
+							],
+						},
+					],
+				},
+			},
+			error: null,
+		},
+		userActivity: {
+			data: {
+				report: {
+					start_time: "2023-09-03T00:00:00-03:00",
+					end_time: "2023-10-01T00:00:00-03:00",
+					template_ids: ["0d286645-29aa-4eaf-9b52-cc5d2740c90b"],
+					users: [
+						{
+							template_ids: ["0d286645-29aa-4eaf-9b52-cc5d2740c90b"],
+							user_id: "0bac0dfd-b086-4b6d-b8ba-789e0eca7451",
+							username: "kylecarbs",
+							avatar_url: "https://avatars.githubusercontent.com/u/7122116?v=4",
+							seconds: 30,
+						},
+					],
+				},
+			},
+			error: null,
+		},
+	},
+};

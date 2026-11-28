@@ -13,6 +13,7 @@ import {
 } from "#/components/GitDeviceAuth/GitDeviceAuth";
 import { SignInLayout } from "#/components/SignInLayout/SignInLayout";
 import { Welcome } from "#/components/Welcome/Welcome";
+import { sanitizeRedirect } from "#/utils/redirect";
 import LoginOAuthDevicePageView from "./LoginOAuthDevicePageView";
 
 // The page is hardcoded to only use GitHub,
@@ -59,6 +60,10 @@ const LoginOauthDevicePageWithState: React.FC<{ state: string }> = ({
 		refetchOnWindowFocus: false,
 	});
 
+	const safeRedirectUrl = sanitizeRedirect(
+		exchangeExternalAuthDeviceQuery.data?.redirect_url,
+	);
+
 	useEffect(() => {
 		if (!exchangeExternalAuthDeviceQuery.isSuccess) {
 			return;
@@ -66,11 +71,8 @@ const LoginOauthDevicePageWithState: React.FC<{ state: string }> = ({
 		// We use location.href in lieu of a navigate hook
 		// because we need to refresh the page after the GitHub
 		// callback query sets a session cookie.
-		location.href = exchangeExternalAuthDeviceQuery.data.redirect_url;
-	}, [
-		exchangeExternalAuthDeviceQuery.isSuccess,
-		exchangeExternalAuthDeviceQuery.data?.redirect_url,
-	]);
+		location.href = safeRedirectUrl;
+	}, [exchangeExternalAuthDeviceQuery.isSuccess, safeRedirectUrl]);
 
 	let deviceExchangeError: ApiErrorResponse | undefined;
 	if (isAxiosError(exchangeExternalAuthDeviceQuery.failureReason)) {
@@ -83,7 +85,7 @@ const LoginOauthDevicePageWithState: React.FC<{ state: string }> = ({
 	return (
 		<LoginOAuthDevicePageView
 			authenticated={exchangeExternalAuthDeviceQuery.isSuccess}
-			redirectUrl={exchangeExternalAuthDeviceQuery.data?.redirect_url ?? "/"}
+			redirectUrl={safeRedirectUrl}
 			deviceExchangeError={deviceExchangeError}
 			externalAuthDevice={externalAuthDeviceQuery.data}
 		/>

@@ -14,6 +14,7 @@ import {
 	type ConcreteThemeName,
 	isConcreteThemeName,
 } from "#/theme";
+import { parseSafeHttpUrl } from "#/utils/safeExternalUrl";
 import type { AgentsPageOutletContext } from "../AgentsPageLayout";
 import {
 	type ChatDetailError,
@@ -24,11 +25,36 @@ import {
 	EmbedContext,
 } from "../components/EmbedContext";
 
-type BootstrapMessage = {
-	type: "coder:vscode-auth-bootstrap";
-	payload: {
-		token: string;
-	};
+const resolveParentOrigin = (configuredOrigin: string | null): string => {
+	const raw = configuredOrigin?.trim();
+	if (!raw || raw === "*" || raw === "null") {
+		return location.origin;
+	}
+	try {
+		const parsed = new URL(raw);
+		if (parsed.protocol === "vscode-webview:") {
+			if (
+				parsed.hostname.length > 0 &&
+				/^[a-z0-9._-]+$/i.test(parsed.hostname) &&
+				parsed.username === "" &&
+				parsed.password === "" &&
+				parsed.port === "" &&
+				(parsed.pathname === "" || parsed.pathname === "/") &&
+				parsed.search === "" &&
+				parsed.hash === ""
+			) {
+				return `vscode-webview://${parsed.hostname}`;
+			}
+		} else if (
+			(parsed.protocol === "http:" || parsed.protocol === "https:") &&
+			parsed.origin === location.origin
+		) {
+			return parsed.origin;
+		}
+	} catch {
+		// Malformed URL falls through to the same-origin default below.
+	}
+	return location.origin;
 };
 
 const getBootstrapToken = (data: unknown): string | undefined => {
@@ -36,21 +62,23 @@ const getBootstrapToken = (data: unknown): string | undefined => {
 		return undefined;
 	}
 
-	const message = data as Partial<BootstrapMessage>;
-	if (message.type !== "coder:vscode-auth-bootstrap") {
+	if (!("type" in data) || data.type !== "coder:vscode-auth-bootstrap") {
 		return undefined;
 	}
 
-	if (typeof message.payload !== "object" || message.payload === null) {
+	if (
+		!("payload" in data) ||
+		typeof data.payload !== "object" ||
+		data.payload === null
+	) {
 		return undefined;
 	}
 
-	const payload = message.payload as { token?: unknown };
-	if (typeof payload.token !== "string") {
+	if (!("token" in data.payload) || typeof data.payload.token !== "string") {
 		return undefined;
 	}
 
-	const token = payload.token.trim();
+	const token = data.payload.token.trim();
 	return token.length > 0 ? token : undefined;
 };
 
@@ -58,18 +86,20 @@ const getThemeFromMessage = (data: unknown): ConcreteThemeName | undefined => {
 	if (typeof data !== "object" || data === null) {
 		return undefined;
 	}
-	const msg = data as { type?: unknown; payload?: unknown };
-	if (msg.type !== "coder:set-theme") {
+	if (!("type" in data) || data.type !== "coder:set-theme") {
 		return undefined;
 	}
-	if (typeof msg.payload !== "object" || msg.payload === null) {
+	if (
+		!("payload" in data) ||
+		typeof data.payload !== "object" ||
+		data.payload === null
+	) {
 		return undefined;
 	}
-	const payload = msg.payload as { theme?: unknown };
-	if (!isConcreteThemeName(payload.theme)) {
+	if (!("theme" in data.payload) || !isConcreteThemeName(data.payload.theme)) {
 		return undefined;
 	}
-	return payload.theme;
+	return data.payload.theme;
 };
 
 /**
@@ -99,8 +129,11 @@ const AgentEmbedPage: React.FC = () => {
 	const embedSessionMutation = useMutation(
 		bootstrapChatEmbedSession({ checks: permissionChecks }, queryClient),
 	);
+	const bootstrapEmbedSession = embedSessionMutation.mutate;
 
-	const inFlightBootstrapRef = useRef<Promise<unknown> | null>(null);
+	const inFlightBootstrapRef = useRef(false);
+	const [searchParams] = useSearchParams();
+	const targetOrigin = resolveParentOrigin(searchParams.get("parentOrigin"));
 
 	const [chatErrorReasons, setChatErrorReasons] = useState<
 		Record<string, ChatDetailError>
@@ -152,15 +185,22 @@ const AgentEmbedPage: React.FC = () => {
 		if (nextLocation.pathname.startsWith(`/agents/${agentId}/embed`)) {
 			return false;
 		}
-		window.parent.postMessage(
-			{
-				type: "coder:navigate",
-				payload: {
-					url: nextLocation.pathname + nextLocation.search + nextLocation.hash,
-				},
-			},
-			"*",
+		const safeUrl = parseSafeHttpUrl(
+			new URL(
+				nextLocation.pathname + nextLocation.search + nextLocation.hash,
+				location.origin,
+			).toString(),
 		);
+		if (safeUrl) {
+			window.parent.postMessage(
+				{
+					type: "coder:agent-embed:navigation-blocked",
+					agentId,
+					url: safeUrl,
+				},
+				targetOrigin,
+			);
+		}
 		return true;
 	});
 
@@ -169,7 +209,6 @@ const AgentEmbedPage: React.FC = () => {
 	// prefers-color-scheme. Accepts any concrete theme, including
 	// colorblind-friendly variants such as `dark-tritan`.
 	// useLayoutEffect runs before paint to prevent a flash.
-	const [searchParams] = useSearchParams();
 	useLayoutEffect(() => {
 		const paramTheme = searchParams.get("theme");
 		if (isConcreteThemeName(paramTheme)) {
@@ -190,7 +229,7 @@ const AgentEmbedPage: React.FC = () => {
 	useEffect(() => {
 		const parentWindow = window.parent;
 		const handler = (event: MessageEvent) => {
-			if (event.source !== parentWindow) {
+			if (event.source !== parentWindow || event.origin !== targetOrigin) {
 				return;
 			}
 			const theme = getThemeFromMessage(event.data);
@@ -201,10 +240,10 @@ const AgentEmbedPage: React.FC = () => {
 
 		window.addEventListener("message", handler);
 		return () => window.removeEventListener("message", handler);
-	}, []);
+	}, [targetOrigin]);
 
 	const onChatReady = () => {
-		window.parent.postMessage({ type: "coder:chat-ready" }, "*");
+		window.parent.postMessage({ type: "coder:chat-ready" }, targetOrigin);
 	};
 
 	const outletContext: AgentsPageOutletContext = {
@@ -234,7 +273,7 @@ const AgentEmbedPage: React.FC = () => {
 		const parentWindow = window.parent;
 
 		const handleMessage = (event: MessageEvent) => {
-			if (event.source !== parentWindow) {
+			if (event.source !== parentWindow || event.origin !== targetOrigin) {
 				return;
 			}
 
@@ -243,13 +282,12 @@ const AgentEmbedPage: React.FC = () => {
 				return;
 			}
 
-			const bootstrapPromise = embedSessionMutation
-				.mutateAsync(token)
-				.catch(() => undefined)
-				.finally(() => {
-					inFlightBootstrapRef.current = null;
-				});
-			inFlightBootstrapRef.current = bootstrapPromise;
+			inFlightBootstrapRef.current = true;
+			bootstrapEmbedSession(token, {
+				onSettled: () => {
+					inFlightBootstrapRef.current = false;
+				},
+			});
 		};
 
 		// Register the listener before notifying the parent so an
@@ -257,15 +295,20 @@ const AgentEmbedPage: React.FC = () => {
 		window.addEventListener("message", handleMessage);
 		parentWindow.postMessage(
 			{ type: "coder:vscode-ready", payload: { agentId } },
-			"*",
+			targetOrigin,
 		);
 		return () => {
 			window.removeEventListener("message", handleMessage);
 		};
-	}, [agentId, isAwaitingBootstrapMessage, embedSessionMutation]);
+	}, [
+		agentId,
+		isAwaitingBootstrapMessage,
+		bootstrapEmbedSession,
+		targetOrigin,
+	]);
 
 	const handleBootstrapRetry = () => {
-		inFlightBootstrapRef.current = null;
+		inFlightBootstrapRef.current = false;
 		embedSessionMutation.reset();
 	};
 

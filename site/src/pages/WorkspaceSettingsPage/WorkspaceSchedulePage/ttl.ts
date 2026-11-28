@@ -1,3 +1,5 @@
+import { durationInHours } from "#/utils/time";
+
 export type Autostop = {
 	autostopEnabled: boolean;
 	ttl: number;
@@ -5,9 +7,7 @@ export type Autostop = {
 
 export const emptyTTL = 0;
 
-const msToHours = (ms: number) => Math.round(ms / (1000 * 60 * 60));
-
 export const ttlMsToAutostop = (ttl_ms?: number): Autostop =>
 	ttl_ms
-		? { autostopEnabled: true, ttl: msToHours(ttl_ms) }
+		? { autostopEnabled: true, ttl: durationInHours(ttl_ms) }
 		: { autostopEnabled: false, ttl: 0 };

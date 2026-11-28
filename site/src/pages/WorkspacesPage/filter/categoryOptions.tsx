@@ -59,11 +59,14 @@ export const getTemplateFilterOptions = async (
 	// Fetch through the shared `templates` query so the dropdown and the page's
 	// own template list read from one cache instead of diverging.
 	const allTemplates = await queryClient.fetchQuery(templates());
+	const activeTemplates = allTemplates.filter(
+		(template) => !template.deprecated,
+	);
 	const normalized = query.trim().toLowerCase();
 	const filtered =
 		normalized.length === 0
-			? allTemplates
-			: allTemplates.filter(
+			? activeTemplates
+			: activeTemplates.filter(
 					(template) =>
 						template.name.toLowerCase().includes(normalized) ||
 						template.display_name.toLowerCase().includes(normalized),

@@ -43,18 +43,25 @@ export const emptySchedule = {
 	timezone: "",
 };
 
-export const defaultSchedule = (): AutostartSchedule => ({
-	sunday: false,
-	monday: true,
-	tuesday: true,
-	wednesday: true,
-	thursday: true,
-	friday: true,
-	saturday: false,
+export const defaultSchedule = (
+	allowedDays?: readonly string[],
+): AutostartSchedule => {
+	const isAllowed = (day: string) =>
+		allowedDays === undefined || allowedDays.includes(day);
 
-	startTime: "09:30",
-	timezone: dayjs.tz.guess(),
-});
+	return {
+		sunday: false,
+		monday: isAllowed("monday"),
+		tuesday: isAllowed("tuesday"),
+		wednesday: isAllowed("wednesday"),
+		thursday: isAllowed("thursday"),
+		friday: isAllowed("friday"),
+		saturday: false,
+
+		startTime: "09:30",
+		timezone: dayjs.tz.guess(),
+	};
+};
 
 const transformSchedule = (schedule: string) => {
 	const timezone = extractTimezone(schedule, dayjs.tz.guess());

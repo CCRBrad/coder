@@ -80,7 +80,7 @@ export const WorkspaceBuildProgress: React.FC<WorkspaceBuildProgressProps> = ({
 	// when the build estimate is a few seconds. The timer ensures no observable
 	// stutter in all cases.
 	useEffect(() => {
-		const updateProgress = () => {
+		const updateProgress = (): boolean => {
 			if (
 				job === undefined ||
 				job.status !== "running" ||
@@ -91,7 +91,7 @@ export const WorkspaceBuildProgress: React.FC<WorkspaceBuildProgressProps> = ({
 			) {
 				setProgressValue(undefined);
 				setProgressText(undefined);
-				return;
+				return false;
 			}
 
 			const [est, text] = estimateFinish(
@@ -101,12 +101,22 @@ export const WorkspaceBuildProgress: React.FC<WorkspaceBuildProgressProps> = ({
 			);
 			setProgressValue(est);
 			setProgressText(text);
+			return est !== undefined;
 		};
-		const updateTimer = requestAnimationFrame(updateProgress);
+
+		if (!updateProgress()) {
+			return;
+		}
+
+		const updateTimer = setInterval(() => {
+			if (!updateProgress()) {
+				clearInterval(updateTimer);
+			}
+		}, 250);
 		return () => {
-			cancelAnimationFrame(updateTimer);
+			clearInterval(updateTimer);
 		};
-	}, [progressValue, job, transitionStats]);
+	}, [job, transitionStats]);
 
 	// HACK: the codersdk type generator doesn't support null values, but this
 	// can be null when the template is new.

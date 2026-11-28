@@ -1,21 +1,24 @@
 import { useQuery } from "react-query";
-import { API } from "#/api/api";
+import { resources as resourcesQueryOptions } from "#/api/queries/templates";
 import { useTemplateLayoutContext } from "#/pages/TemplatePage/TemplateLayout";
 import { getTemplatePageTitle } from "../utils";
 import { TemplateResourcesPageView } from "./TemplateResourcesPageView";
 
 const TemplateResourcesPage: React.FC = () => {
 	const { template, activeVersion } = useTemplateLayoutContext();
-	const { data: resources } = useQuery({
-		queryKey: ["templates", template.id, "resources"],
-		queryFn: () => API.getTemplateVersionResources(activeVersion.id),
-	});
+	const { data: resources, error } = useQuery(
+		resourcesQueryOptions(activeVersion.id),
+	);
 
 	return (
 		<>
 			<title>{getTemplatePageTitle("Template", template)}</title>
 
-			<TemplateResourcesPageView resources={resources} template={template} />
+			<TemplateResourcesPageView
+				resources={resources}
+				template={template}
+				error={error}
+			/>
 		</>
 	);
 };

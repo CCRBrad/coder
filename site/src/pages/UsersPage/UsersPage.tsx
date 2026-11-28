@@ -48,7 +48,7 @@ const UsersPage: React.FC = () => {
 	// Assign 'false' if unknown.
 	const oidcRoleSyncEnabled =
 		viewDeploymentConfig &&
-		deploymentValues?.config.oidc?.user_role_field !== "";
+		Boolean(deploymentValues?.config?.oidc?.user_role_field);
 
 	const isLoading = usersQuery.isLoading || groupsByUserIdQuery.isLoading;
 

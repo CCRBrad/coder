@@ -1,4 +1,8 @@
 import {
+	EXTENSION_TO_FILE_FORMAT,
+	RegisteredCustomLanguages,
+} from "@pierre/diffs";
+import {
 	File as FileViewer,
 	type SupportedLanguages,
 } from "@pierre/diffs/react";
@@ -87,6 +91,170 @@ const fileViewerTheme = {
 } as const;
 
 type FileViewerThemeType = keyof typeof fileViewerTheme;
+
+// Shiki bundled languages and aliases not present as values in
+// @pierre/diffs's EXTENSION_TO_FILE_FORMAT table.
+const SHIKI_EXTRA_LANGUAGES: readonly SupportedLanguages[] = [
+	"1c-query",
+	"actionscript",
+	"adoc",
+	"ahk",
+	"ahk1",
+	"ahk2",
+	"ansi",
+	"as3",
+	"bash",
+	"bat",
+	"batch",
+	"be",
+	"bird",
+	"bird2",
+	"c#",
+	"c++",
+	"c3",
+	"cadence",
+	"chapel",
+	"chpl",
+	"cjs",
+	"clj",
+	"closure-templates",
+	"codeql",
+	"coffee",
+	"common-lisp",
+	"console",
+	"coq",
+	"cs",
+	"cts",
+	"docker",
+	"elisp",
+	"erl",
+	"f",
+	"f#",
+	"f90",
+	"f95",
+	"fluent",
+	"for",
+	"fs",
+	"fsl",
+	"gd",
+	"gjs",
+	"gn",
+	"gql",
+	"gts",
+	"hbs",
+	"hs",
+	"html-derivative",
+	"hurl",
+	"jade",
+	"jl",
+	"js",
+	"just",
+	"justfile",
+	"kdl",
+	"kql",
+	"kt",
+	"latex",
+	"lean",
+	"make",
+	"mbt",
+	"mbti",
+	"md",
+	"mediawiki",
+	"mips",
+	"mjs",
+	"mmd",
+	"moonbit",
+	"mts",
+	"nar",
+	"nextflow-groovy",
+	"nf",
+	"nsis",
+	"nu",
+	"objc",
+	"objective-c",
+	"odin",
+	"openscad",
+	"org",
+	"perl6",
+	"pkl",
+	"proto",
+	"ps",
+	"ps1",
+	"pwsh",
+	"py",
+	"rb",
+	"rbs",
+	"regex",
+	"ron",
+	"rosmsg",
+	"rs",
+	"ruby-signature",
+	"scad",
+	"sh",
+	"shell",
+	"shellscript",
+	"shellsession",
+	"smithy",
+	"spl",
+	"styl",
+	"surql",
+	"surrealql",
+	"talon",
+	"terraform",
+	"text",
+	"tres",
+	"ts",
+	"ts-tags",
+	"tscn",
+	"tsp",
+	"typ",
+	"vim",
+	"viml",
+	"vue-html",
+	"vy",
+	"wenyan",
+	"wiki",
+	"wl",
+];
+
+const EXTENSION_LANGUAGE_MAP = new Map<string, SupportedLanguages>(
+	Object.entries(EXTENSION_TO_FILE_FORMAT).flatMap(([ext, language]) =>
+		language ? [[ext, language]] : [],
+	),
+);
+
+const KNOWN_SHIKI_LANGUAGE_MAP = new Map<string, SupportedLanguages>([
+	...Array.from(
+		EXTENSION_LANGUAGE_MAP.values(),
+		(language): [string, SupportedLanguages] => [language, language],
+	),
+	...SHIKI_EXTRA_LANGUAGES.map((language): [string, SupportedLanguages] => [
+		language,
+		language,
+	]),
+]);
+
+const resolveViewerLanguage = (rawLang: string): SupportedLanguages => {
+	const trimmed = rawLang.trim();
+	const normalized = trimmed.toLowerCase();
+	if (!normalized || normalized === "mermaid" || normalized === "text") {
+		return "text";
+	}
+	const known = KNOWN_SHIKI_LANGUAGE_MAP.get(normalized);
+	if (known) {
+		return known;
+	}
+	const fromExtension =
+		EXTENSION_LANGUAGE_MAP.get(trimmed) ??
+		EXTENSION_LANGUAGE_MAP.get(normalized);
+	if (fromExtension && fromExtension !== "mermaid") {
+		return fromExtension;
+	}
+	if (RegisteredCustomLanguages.has(normalized)) {
+		return normalized;
+	}
+	return "text";
+};
 
 const markdownFileViewerCSS = [
 	":host { background-color: transparent !important; }",
@@ -225,13 +393,11 @@ const createComponents = (
 				const lang = langClass?.replace(/^language-/, "") ?? "text";
 				const content = getHastText(codeChild).trimEnd();
 				if (content) {
-					const isMermaid = lang === "mermaid";
+					const isMermaid = lang.trim().toLowerCase() === "mermaid";
 					// Shiki has no Mermaid grammar and the viewer renders
 					// nothing for unknown languages, so the fallback source
 					// view is highlighted as plain text.
-					const viewerLang: SupportedLanguages = isMermaid
-						? "text"
-						: (lang as SupportedLanguages);
+					const viewerLang = resolveViewerLanguage(lang);
 					// MermaidDiagram's error fallback strips the margin, border
 					// and rounding from its direct child, so the frame must stay
 					// on the outermost element rather than the ScrollArea.

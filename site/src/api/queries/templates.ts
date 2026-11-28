@@ -39,6 +39,36 @@ export const templateByNameKey = (organization: string, name: string) => [
 	name,
 ];
 
+/** Extends `templateByNameKey` so template-metadata invalidations also invalidate layout queries. */
+export const templateLayoutKey = (organization: string, name: string) => [
+	...templateByNameKey(organization, name),
+	"layout",
+];
+
+/** Loads template metadata, active version, and permissions under `templateLayoutKey`. */
+export const templateLayout = (organization: string, name: string) => ({
+	queryKey: templateLayoutKey(organization, name),
+	queryFn: async () => {
+		const template = await API.getTemplateByName(organization, name);
+		const [activeVersion, permissions] = await Promise.all([
+			API.getTemplateVersion(template.active_version_id),
+			API.checkAuthorization({
+				checks: {
+					canUpdateTemplate: {
+						object: { resource_type: "template", resource_id: template.id },
+						action: "update",
+					},
+					canReadInsights: {
+						object: { resource_type: "template", resource_id: template.id },
+						action: "view_insights",
+					},
+				},
+			}),
+		]);
+		return { template, activeVersion, permissions };
+	},
+});
+
 export const templateByName = (organization: string, name: string) => {
 	return {
 		queryKey: templateByNameKey(organization, name),

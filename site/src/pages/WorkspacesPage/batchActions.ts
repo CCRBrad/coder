@@ -3,6 +3,8 @@ import { API } from "#/api/api";
 import { getErrorDetail } from "#/api/errors";
 import type { Workspace, WorkspaceBuild } from "#/api/typesGenerated";
 import { toast } from "#/components/Toaster/toast";
+import { useAuthenticated } from "#/hooks/useAuthenticated";
+import { mustUpdateWorkspace } from "#/utils/workspace";
 
 type UseBatchActionsOptions = {
 	onSuccess: () => Promise<void>;
@@ -20,20 +22,23 @@ type UseBatchActionsResult = Readonly<{
 	updateTemplateVersions: (
 		payload: UpdateAllPayload,
 	) => Promise<WorkspaceBuild[]>;
-	favorite: (payload: readonly Workspace[]) => Promise<void>;
-	unfavorite: (payload: readonly Workspace[]) => Promise<void>;
 }>;
 
 export function useBatchActions(
 	options: UseBatchActionsOptions,
 ): UseBatchActionsResult {
 	const { onSuccess } = options;
+	const { permissions } = useAuthenticated();
 
 	const startAllMutation = useMutation({
 		mutationFn: (workspaces: readonly Workspace[]) => {
 			return Promise.all(
 				workspaces
-					.filter((w) => w.latest_build.status === "stopped")
+					.filter(
+						(w) =>
+							w.latest_build.status === "stopped" &&
+							!mustUpdateWorkspace(w, permissions.updateTemplates),
+					)
 					.map((w) =>
 						API.startWorkspace(w.id, w.latest_build.template_version_id),
 					),
@@ -92,53 +97,12 @@ export function useBatchActions(
 		},
 	});
 
-	// Not a great idea to return the promises from the Promise.all calls below
-	// because that then gives you a void array, which doesn't make sense with
-	// TypeScript's type system. Best to await them, and then have the wrapper
-	// mutation function return its own void promise
-
-	const favoriteAllMutation = useMutation({
-		mutationFn: async (workspaces: readonly Workspace[]): Promise<void> => {
-			await Promise.all(
-				workspaces
-					.filter((w) => !w.favorite)
-					.map((w) => API.putFavoriteWorkspace(w.id)),
-			);
-		},
-		onSuccess,
-		onError: (error) => {
-			toast.error("Failed to favorite some workspaces.", {
-				description: getErrorDetail(error),
-			});
-		},
-	});
-
-	const unfavoriteAllMutation = useMutation({
-		mutationFn: async (workspaces: readonly Workspace[]): Promise<void> => {
-			await Promise.all(
-				workspaces
-					.filter((w) => w.favorite)
-					.map((w) => API.deleteFavoriteWorkspace(w.id)),
-			);
-		},
-		onSuccess,
-		onError: (error) => {
-			toast.error("Failed to unfavorite some workspaces.", {
-				description: getErrorDetail(error),
-			});
-		},
-	});
-
 	return {
-		favorite: favoriteAllMutation.mutateAsync,
-		unfavorite: unfavoriteAllMutation.mutateAsync,
 		start: startAllMutation.mutateAsync,
 		stop: stopAllMutation.mutateAsync,
 		delete: deleteAllMutation.mutateAsync,
 		updateTemplateVersions: updateAllMutation.mutateAsync,
 		isProcessing:
-			favoriteAllMutation.isPending ||
-			unfavoriteAllMutation.isPending ||
 			startAllMutation.isPending ||
 			stopAllMutation.isPending ||
 			deleteAllMutation.isPending ||

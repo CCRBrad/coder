@@ -3,6 +3,8 @@ import {
 	accountingRowDescription,
 	activeTimePercentage,
 	appUsageKey,
+	formatTime,
+	parseStringListParameter,
 	upperBoundLabel,
 } from "./utils";
 
@@ -79,5 +81,34 @@ describe("upperBoundLabel", () => {
 				"2 hours",
 			),
 		).toBe("Up to 2 hours");
+	});
+});
+
+describe("formatTime", () => {
+	it.each<[number, string]>([
+		[0, "0 seconds"],
+		[1, "1 second"],
+		[30, "30 seconds"],
+		[59, "59 seconds"],
+		[60, "1 minute"],
+		[3599, "59 minutes"],
+		[3600, "1 hour"],
+		[3744, "1 hour"],
+		[3780, "1.1 hours"],
+		[5400, "1.5 hours"],
+	])("formats %d seconds as %s", (seconds, expected) => {
+		expect(formatTime(seconds)).toBe(expected);
+	});
+});
+
+describe("parseStringListParameter", () => {
+	it.each<[string, string[] | undefined]>([
+		['["a","b"]', ["a", "b"]],
+		["[invalid-json", undefined],
+		['{"a":1}', undefined],
+		["42", undefined],
+		["[1, 2]", undefined],
+	])("parses %s as %p", (input, expected) => {
+		expect(parseStringListParameter(input)).toEqual(expected);
 	});
 });

@@ -67,7 +67,7 @@ export const UserMoreActions: React.FC<UserMoreActionsProps> = ({
 
 				<DropdownMenuItem
 					disabled={user.login_type === "oidc" && oidcRoleSyncEnabled}
-					onClick={() => onAction({ type: "editRoles", user })}
+					onSelect={() => onAction({ type: "editRoles", user })}
 				>
 					Edit roles
 				</DropdownMenuItem>
@@ -75,19 +75,21 @@ export const UserMoreActions: React.FC<UserMoreActionsProps> = ({
 				{user.status !== "suspended" && (
 					<DropdownMenuItem
 						disabled={user.login_type !== "password"}
-						onClick={() => onAction({ type: "resetPassword", user })}
+						onSelect={() => onAction({ type: "resetPassword", user })}
 					>
 						Reset password&hellip;
 					</DropdownMenuItem>
 				)}
 
 				{user.status === "active" || user.status === "dormant" ? (
-					<DropdownMenuItem onClick={() => onAction({ type: "suspend", user })}>
+					<DropdownMenuItem
+						onSelect={() => onAction({ type: "suspend", user })}
+					>
 						Suspend&hellip;
 					</DropdownMenuItem>
 				) : (
 					<DropdownMenuItem
-						onClick={() => onAction({ type: "activate", user })}
+						onSelect={() => onAction({ type: "activate", user })}
 					>
 						Activate&hellip;
 					</DropdownMenuItem>
@@ -97,7 +99,7 @@ export const UserMoreActions: React.FC<UserMoreActionsProps> = ({
 
 				<DropdownMenuItem
 					className="text-content-destructive focus:text-content-destructive"
-					onClick={() => onAction({ type: "delete", user })}
+					onSelect={() => onAction({ type: "delete", user })}
 					disabled={user.id === me}
 				>
 					<TrashIcon className="size-icon-xs" />

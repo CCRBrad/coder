@@ -44,13 +44,31 @@ const transcriptMessages = (value: unknown): ChatACPTranscriptMessage[] => {
 	});
 };
 
+// Tracks sparse message_index positions across streaming merges without
+// padding intermediate slots or changing the serialized { messages } shape.
+const messageSlotsByArray = new WeakMap<
+	object,
+	Map<number, ChatACPTranscriptMessage>
+>();
+
 /** Accumulates newline-delimited ACP parts, retaining only an unfinished record. */
 export function mergeACPTranscriptDelta(
 	existingValue: unknown,
 	pending: string | undefined,
 	delta: string,
 ): { value: { messages: ChatACPTranscriptMessage[] }; rawText: string } {
-	const messages = transcriptMessages(asRecord(existingValue)?.messages);
+	const rawMessages = asRecord(existingValue)?.messages;
+	const existingSlots = Array.isArray(rawMessages)
+		? messageSlotsByArray.get(rawMessages)
+		: undefined;
+	const slots = existingSlots
+		? new Map(existingSlots)
+		: new Map(
+				transcriptMessages(rawMessages).map((message, index) => [
+					index,
+					message,
+				]),
+			);
 	const records = `${pending ?? ""}${delta}`.split("\n");
 	const rawText = records.pop() ?? "";
 	for (const line of records) {
@@ -66,11 +84,8 @@ export function mergeACPTranscriptDelta(
 			continue;
 		}
 		const { message_index: index, role, part } = record;
-		// A tool result's position can be reserved before later messages arrive.
-		while (messages.length <= index) {
-			messages.push({ role: "tool", content: [] });
-		}
-		const content = [...messages[index].content];
+		const existing = slots.get(index);
+		const content = existing ? [...existing.content] : [];
 		const last = content.at(-1);
 		if (
 			(part.type === "text" || part.type === "reasoning") &&
@@ -87,8 +102,12 @@ export function mergeACPTranscriptDelta(
 		} else {
 			content.push(part);
 		}
-		messages[index] = { role, content };
+		slots.set(index, { role, content });
 	}
+	const messages = [...slots.entries()]
+		.sort(([a], [b]) => a - b)
+		.map(([, message]) => message);
+	messageSlotsByArray.set(messages, slots);
 	return { value: { messages }, rawText };
 }
 

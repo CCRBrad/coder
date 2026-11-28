@@ -135,7 +135,7 @@ export const TemplateScheduleForm: React.FC<TemplateScheduleFormProps> = ({
 				workspacesToDormancyInWeek.length > 0;
 
 			const deletionScheduleChanged =
-				form.values.inactivity_cleanup_enabled &&
+				form.values.dormant_autodeletion_cleanup_enabled &&
 				deletionChanged &&
 				workspacesToBeDeletedInWeek &&
 				workspacesToBeDeletedInWeek.length > 0;

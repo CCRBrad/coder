@@ -1,7 +1,9 @@
-import { keepPreviousData, useQuery } from "react-query";
-import { API } from "#/api/api";
+import { useState } from "react";
+import { useQuery } from "react-query";
+import { validatePassword } from "#/api/queries/users";
 import { FormField } from "#/components/FormField/FormField";
 import { useDebouncedValue } from "#/hooks/debounce";
+import { generateConnectionSessionId } from "#/utils/random";
 
 type PasswordFieldProps = React.ComponentProps<typeof FormField>;
 
@@ -14,14 +16,12 @@ export const PasswordField: React.FC<PasswordFieldProps> = ({
 	field,
 	...props
 }) => {
+	const [cacheSalt] = useState(() => generateConnectionSessionId());
 	const value = field.value === undefined ? "" : String(field.value);
 	const debouncedValue = useDebouncedValue(value, 500);
-	const validatePasswordQuery = useQuery({
-		queryKey: ["validatePassword", debouncedValue],
-		queryFn: () => API.validateUserPassword(debouncedValue),
-		placeholderData: keepPreviousData,
-		enabled: debouncedValue.length > 0,
-	});
+	const validatePasswordQuery = useQuery(
+		validatePassword(cacheSalt, debouncedValue),
+	);
 	const invalidPassword = validatePasswordQuery.data?.valid === false;
 	const helperText = invalidPassword
 		? (validatePasswordQuery.data?.details ?? field.helperText)

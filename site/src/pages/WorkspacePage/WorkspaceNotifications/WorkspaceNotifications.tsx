@@ -16,6 +16,7 @@ import { TemplateUpdateMessage } from "#/modules/templates/TemplateUpdateMessage
 dayjs.extend(relativeTime);
 
 import { useQuery } from "react-query";
+import { parseSafeHttpUrl } from "#/utils/safeExternalUrl";
 import { formatDate } from "#/utils/time";
 import type { WorkspacePermissions } from "../../../modules/workspaces/permissions";
 import {
@@ -101,7 +102,9 @@ export const WorkspaceNotifications: React.FC<WorkspaceNotificationsProps> = ({
 					"The workspace agent is running but a startup script exited with an error.",
 				actions: troubleshootingURL ? (
 					<NotificationActionButton
-						onClick={() => window.open(troubleshootingURL, "_blank")}
+						onClick={() =>
+							window.open(troubleshootingURL, "_blank", "noopener,noreferrer")
+						}
 					>
 						Troubleshooting
 					</NotificationActionButton>
@@ -122,7 +125,13 @@ export const WorkspaceNotifications: React.FC<WorkspaceNotificationsProps> = ({
 						)}
 						{troubleshootingURL && (
 							<NotificationActionButton
-								onClick={() => window.open(troubleshootingURL, "_blank")}
+								onClick={() =>
+									window.open(
+										troubleshootingURL,
+										"_blank",
+										"noopener,noreferrer",
+									)
+								}
 							>
 								Troubleshooting
 							</NotificationActionButton>
@@ -178,11 +187,6 @@ export const WorkspaceNotifications: React.FC<WorkspaceNotificationsProps> = ({
 
 	// Pending in Queue
 	const [showAlertPendingInQueue, setShowAlertPendingInQueue] = useState(false);
-	// 2023-11-15 - MES - This effect will be called every single render because
-	// "now" will always change and invalidate the dependency array. Need to
-	// figure out if this effect really should run every render (possibly meaning
-	// no dependency array at all), or how to get the array stabilized (ideal)
-	const now = dayjs();
 	useEffect(() => {
 		if (
 			workspace.latest_build.status !== "pending" ||
@@ -200,6 +204,10 @@ export const WorkspaceNotifications: React.FC<WorkspaceNotificationsProps> = ({
 			};
 		}
 
+		if (showAlertPendingInQueue) {
+			return;
+		}
+
 		const t = Math.max(
 			0,
 			5000 - dayjs().diff(dayjs(workspace.latest_build.created_at)),
@@ -211,7 +219,12 @@ export const WorkspaceNotifications: React.FC<WorkspaceNotificationsProps> = ({
 		return () => {
 			clearTimeout(showTimer);
 		};
-	}, [workspace, now, showAlertPendingInQueue]);
+	}, [
+		workspace.latest_build.status,
+		workspace.latest_build.job.queue_size,
+		workspace.latest_build.created_at,
+		showAlertPendingInQueue,
+	]);
 
 	if (showAlertPendingInQueue) {
 		notifications.push({
@@ -284,8 +297,9 @@ const findTroubleshootingURL = (
 	for (const resource of workspaceBuild.resources) {
 		if (resource.agents) {
 			for (const agent of resource.agents) {
-				if (agent.troubleshooting_url) {
-					return agent.troubleshooting_url;
+				const safeUrl = parseSafeHttpUrl(agent.troubleshooting_url);
+				if (safeUrl) {
+					return safeUrl;
 				}
 			}
 		}

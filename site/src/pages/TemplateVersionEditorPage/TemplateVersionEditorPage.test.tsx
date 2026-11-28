@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import WS from "jest-websocket-mock";
 import { HttpResponse, http } from "msw";
+import { useState } from "react";
 import { QueryClient } from "react-query";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { AppProviders } from "#/App";
@@ -15,15 +16,19 @@ import {
 	MockTemplateVersionVariable1,
 	MockTemplateVersionVariable2,
 	MockWorkspaceBuildLogs,
+	MockWorkspaceResource,
 } from "#/testHelpers/entities";
 import {
 	createTestQueryClient,
+	render as renderWithProviders,
 	renderWithAuth,
 	waitForLoaderToBeRemoved,
 } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
 import type { FileTree } from "#/utils/filetree";
+import { CreateFileDialog, RenameFileDialog } from "./FileDialog";
 import type { MonacoEditorProps } from "./MonacoEditor";
+import { TemplateVersionEditor } from "./TemplateVersionEditor";
 import TemplateVersionEditorPage, {
 	findEntrypointFile,
 	getActivePath,
@@ -670,4 +675,190 @@ describe("Find entrypoint", () => {
 		const mainFile = findEntrypointFile(ft);
 		expect(mainFile).toBe("aaa-dir/main.tf");
 	});
+});
+
+test("Submits missing variables directly on initial load with job.file_id and provisionerTags", async () => {
+	const user = userEvent.setup();
+	const customTags = { scope: "organization", env: "prod" };
+	const mockVersionWithMissingVars: TemplateVersion = {
+		...MockTemplateVersion,
+		job: {
+			...MockTemplateVersion.job,
+			error_code: "REQUIRED_TEMPLATE_VARIABLES",
+			file_id: "existing-file-id",
+			tags: customTags,
+		},
+	};
+	const createTemplateVersionSpy = vi
+		.spyOn(API, "createTemplateVersion")
+		.mockResolvedValueOnce({
+			...MockTemplateVersion,
+			id: "rebuilt-version-id",
+			name: "rebuilt-version",
+		});
+
+	server.use(
+		http.get(
+			"/api/v2/organizations/:org/templates/:template/versions/:version",
+			() => HttpResponse.json(mockVersionWithMissingVars),
+		),
+		http.get("/api/v2/templateversions/:version/variables", () =>
+			HttpResponse.json([MockTemplateVersionVariable1]),
+		),
+	);
+
+	renderEditorPage(createTestQueryClient());
+	await waitForLoaderToBeRemoved();
+
+	const submitButton = await screen.findByRole("button", { name: "Submit" });
+	await user.click(submitButton);
+
+	await waitFor(() => {
+		expect(createTemplateVersionSpy).toHaveBeenCalledWith(
+			"default",
+			expect.objectContaining({
+				file_id: "existing-file-id",
+				tags: customTags,
+				user_variable_values: [
+					{
+						name: MockTemplateVersionVariable1.name,
+						value: MockTemplateVersionVariable1.value,
+					},
+				],
+			}),
+		);
+	});
+});
+
+test("Prefills current filename in RenameFileDialog without clearing and uses unique input IDs", async () => {
+	const user = userEvent.setup();
+	const { router } = renderWithAuth(<TemplateVersionEditorPage />, {
+		route: `/templates/${MockTemplate.name}/versions/${MockTemplateVersion.name}/edit`,
+		path: "/templates/:template/versions/:version/edit",
+	});
+
+	const editor = await screen.findByTestId("monaco-editor");
+	await waitFor(() => {
+		expect(editor).not.toHaveValue("");
+	});
+
+	const fileActions = await screen.findByRole("button", {
+		name: "File actions",
+	});
+	await user.click(fileActions);
+	await user.click(await screen.findByRole("menuitem", { name: /rename/i }));
+
+	const dialog = await screen.findByRole("dialog");
+	const pathField = within(dialog).getByLabelText("File Path");
+	expect(pathField).toHaveValue("example.tf");
+
+	await user.type(pathField, ".bak");
+	await user.click(within(dialog).getByRole("button", { name: "Rename" }));
+
+	await waitFor(() => {
+		expect(router.state.location.search).toBe("?path=example.tf.bak");
+	});
+});
+
+test("Handles File Path label interactions in CreateFileDialog and RenameFileDialog independently", async () => {
+	const user = userEvent.setup();
+	const onCreateConfirm = vi.fn();
+	const onRenameConfirm = vi.fn();
+
+	const DialogHarness = () => {
+		const [mode, setMode] = useState<"create" | "rename" | null>("create");
+		return (
+			<>
+				<CreateFileDialog
+					open={mode === "create"}
+					onClose={() => setMode("rename")}
+					onConfirm={(path) => {
+						onCreateConfirm(path);
+						setMode("rename");
+					}}
+					checkExists={() => false}
+					fileTree={{ "main.tf": "" }}
+				/>
+				<RenameFileDialog
+					open={mode === "rename"}
+					onClose={() => setMode(null)}
+					onConfirm={(path) => {
+						onRenameConfirm(path);
+						setMode(null);
+					}}
+					checkExists={() => false}
+					filename="main.tf"
+					fileTree={{ "main.tf": "" }}
+				/>
+			</>
+		);
+	};
+
+	renderWithProviders(<DialogHarness />);
+
+	await user.click(screen.getByText("File Path"));
+	await user.keyboard("new-file.tf");
+	await user.click(screen.getByRole("button", { name: "Create" }));
+
+	await user.click(await screen.findByText("File Path"));
+	await user.keyboard(".bak");
+	await user.click(screen.getByRole("button", { name: "Rename" }));
+
+	expect(onCreateConfirm).toHaveBeenCalledWith("new-file.tf");
+	expect(onRenameConfirm).toHaveBeenCalledWith("main.tf.bak");
+});
+
+test("Switches tabs with ArrowRight and restores focus when closing the bottom panel", async () => {
+	const user = userEvent.setup();
+	renderWithAuth(
+		<TemplateVersionEditor
+			template={MockTemplate}
+			templateVersion={MockTemplateVersion}
+			fileTree={{ "main.tf": 'resource "null_resource" "test" {}' }}
+			onFileTreeChange={vi.fn()}
+			buildLogs={MockWorkspaceBuildLogs}
+			resources={[
+				MockWorkspaceResource,
+				{
+					...MockWorkspaceResource,
+					id: "hidden-resource",
+					name: "hidden-resource",
+					hide: true,
+				},
+			]}
+			isBuilding={false}
+			canPublish
+			onPreview={vi.fn()}
+			onPublish={vi.fn()}
+			onConfirmPublish={vi.fn()}
+			onCancelPublish={vi.fn()}
+			createWorkspaceUrl="/templates/default/test-template/workspace"
+			isAskingPublishParameters={false}
+			isPromptingMissingVariables={false}
+			isPublishing={false}
+			onSubmitMissingVariableValues={vi.fn()}
+			onCancelSubmitMissingVariableValues={vi.fn()}
+			provisionerTags={{}}
+			onUpdateProvisionerTags={vi.fn()}
+			activePath="main.tf"
+			onActivePathChange={vi.fn()}
+		/>,
+	);
+
+	await waitForLoaderToBeRemoved();
+
+	const outputTab = screen.getByRole("tab", { name: "Output" });
+	const resourcesTab = screen.getByRole("tab", { name: "Resources" });
+
+	await user.click(outputTab);
+	screen.getByRole("tab", { name: "Output", selected: true });
+
+	outputTab.focus();
+	await user.keyboard("{ArrowRight}");
+	expect(document.activeElement).toBe(resourcesTab);
+	screen.getByRole("tab", { name: "Resources", selected: true });
+
+	const closeButton = screen.getByRole("button", { name: /close panel/i });
+	await user.click(closeButton);
+	expect(document.activeElement).toBe(resourcesTab);
 });

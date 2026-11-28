@@ -476,4 +476,70 @@ describe("ChatTopBar PR chip", () => {
 			"https://github.com/coder/other-project/pull/123",
 		);
 	});
+
+	it("renders a single safe PR URL with noopener noreferrer and blocks unsafe PR URLs", async () => {
+		const mockSafePr = {
+			...MockChatDiffStatus,
+			url: "https://git.example.com/coder/coder/pull/789",
+			pr_number: 789,
+			pull_request_title: "Safe PR link",
+		};
+		const { unmount } = renderTopBar({
+			...chat,
+			diff_statuses: [mockSafePr],
+		});
+
+		const link = await screen.findByRole("link", { name: /Safe PR link/i });
+		expect(link).toHaveAttribute("href", mockSafePr.url);
+		expect(link).toHaveAttribute("target", "_blank");
+		expect(link).toHaveAttribute("rel", "noopener noreferrer");
+
+		unmount();
+
+		const mockUnsafePr = {
+			...MockChatDiffStatus,
+			url: `${"javascript"}:alert(1)`,
+			pr_number: 790,
+			pull_request_title: "Unsafe PR link",
+		};
+		renderTopBar({
+			...chat,
+			diff_statuses: [mockUnsafePr],
+		});
+
+		await screen.findByText("Unsafe PR link");
+		expect(screen.queryByRole("link", { name: /Unsafe PR link/i })).toBeNull();
+	});
+
+	it("disables multi-PR menu entries that have unsafe URLs", async () => {
+		const user = userEvent.setup();
+		const mockSafePr = {
+			...MockChatDiffStatus,
+			url: "https://git.example.com/coder/coder/pull/101",
+			pr_number: 101,
+			git_branch: "feat/safe",
+		};
+		const mockUnsafePr = {
+			...MockChatDiffStatus,
+			url: `${"javascript"}:alert(1)`,
+			pr_number: 102,
+			git_branch: "feat/unsafe",
+		};
+		renderTopBar({
+			...chat,
+			diff_statuses: [mockSafePr, mockUnsafePr],
+		});
+
+		await user.click(await screen.findByRole("button", { name: /2 PRs/ }));
+		const menu = await screen.findByRole("menu");
+
+		const safeItem = within(menu).getByRole("menuitem", { name: /PR #101/ });
+		expect(safeItem).toHaveAttribute("href", mockSafePr.url);
+		expect(safeItem).toHaveAttribute("target", "_blank");
+		expect(safeItem).toHaveAttribute("rel", "noopener noreferrer");
+
+		const unsafeItem = within(menu).getByRole("menuitem", { name: /PR #102/ });
+		expect(unsafeItem).toHaveAttribute("aria-disabled", "true");
+		expect(unsafeItem).not.toHaveAttribute("href");
+	});
 });

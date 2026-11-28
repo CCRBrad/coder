@@ -74,6 +74,20 @@ describe("redirect helper functions", () => {
 			it("falls back to / for unparsable urls", () => {
 				expect(sanitizeRedirect("http://[invalid")).toEqual("/");
 			});
+			it("falls back to / for null, undefined, and empty strings", () => {
+				expect(sanitizeRedirect(null)).toEqual("/");
+				expect(sanitizeRedirect(undefined)).toEqual("/");
+				expect(sanitizeRedirect("")).toEqual("/");
+			});
+			it("falls back to / for non-leading-slash schemes like javascript: and data:", () => {
+				expect(sanitizeRedirect(`${"javascript"}:alert(1)`)).toEqual("/");
+				expect(
+					sanitizeRedirect("data:text/html,<script>alert(1)</script>"),
+				).toEqual("/");
+			});
+			it("falls back to / for bare protocol-relative authority", () => {
+				expect(sanitizeRedirect("//evil.com")).toEqual("/");
+			});
 		});
 	});
 });

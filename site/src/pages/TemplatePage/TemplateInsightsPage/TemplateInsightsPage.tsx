@@ -57,7 +57,9 @@ import {
 	accountingRowDescription,
 	activeTimePercentage,
 	appUsageKey,
+	formatTime,
 	lastWeeks,
+	parseStringListParameter,
 	upperBoundLabel,
 } from "./utils";
 import { numberOfWeeksOptions, WeekPicker } from "./WeekPicker";
@@ -599,7 +601,10 @@ const ParameterUsageLabel: React.FC<ParameterUsageLabelProps> = ({
 	const ariaId = useId();
 
 	if (parameter.options) {
-		const option = parameter.options.find((o) => o.value === usage.value)!;
+		const option = parameter.options.find((o) => o.value === usage.value);
+		if (!option) {
+			return <TextValue>{usage.value}</TextValue>;
+		}
 		const icon = option.icon;
 		const label = option.name;
 
@@ -643,17 +648,25 @@ const ParameterUsageLabel: React.FC<ParameterUsageLabelProps> = ({
 	}
 
 	if (parameter.type === "list(string)") {
-		const values = JSON.parse(usage.value) as string[];
+		const parsedValues = parseStringListParameter(usage.value);
+		if (!parsedValues) {
+			return <TextValue>{usage.value}</TextValue>;
+		}
+		const seenCounts = new Map<string, number>();
 		return (
 			<div className="flex gap-2 flex-wrap">
-				{values.map((v, i) => (
-					<div
-						key={i}
-						className="rounded-full whitespace-nowrap bg-surface-quaternary py-0.5 px-3"
-					>
-						{v}
-					</div>
-				))}
+				{parsedValues.map((v) => {
+					const count = (seenCounts.get(v) ?? 0) + 1;
+					seenCounts.set(v, count);
+					return (
+						<div
+							key={`${v}-${count}`}
+							className="rounded-full whitespace-nowrap bg-surface-quaternary py-0.5 px-3"
+						>
+							{v}
+						</div>
+					);
+				})}
 			</div>
 		);
 	}
@@ -772,38 +785,6 @@ const TextValue: React.FC<React.PropsWithChildren> = ({ children }) => {
 		</span>
 	);
 };
-
-function formatTime(seconds: number): string {
-	let value: {
-		amount: number;
-		unit: "seconds" | "minutes" | "hours";
-	} = {
-		amount: seconds,
-		unit: "seconds",
-	};
-
-	if (seconds >= 60 && seconds < 3600) {
-		value = {
-			amount: Math.floor(seconds / 60),
-			unit: "minutes",
-		};
-	} else {
-		value = {
-			amount: seconds / 3600,
-			unit: "hours",
-		};
-	}
-
-	if (value.amount === 1) {
-		const singularUnit = value.unit.slice(0, -1);
-		return `${value.amount} ${singularUnit}`;
-	}
-
-	return `${value.amount.toLocaleString(undefined, {
-		maximumFractionDigits: 1,
-		minimumFractionDigits: 0,
-	})} ${value.unit}`;
-}
 
 function toISOLocal(d: Date, offset: number) {
 	return formatDateTime(d, `YYYY-MM-DD[T]HH:mm:ss${formatOffset(offset)}`);

@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { type QueryClient, useQueryClient } from "react-query";
 import { expect, spyOn, userEvent, waitFor, within } from "storybook/test";
 import { reactRouterParameters } from "storybook-addon-remix-react-router";
 import { API } from "#/api/api";
@@ -145,6 +146,69 @@ export const DoesNotDeprecateWithoutAccessControl: Story = {
 		const [templateId, data] = updateTemplateMetaSpy.mock.calls[0];
 		expect(templateId).toEqual(MockTemplate.id);
 		expect(data).toEqual(expect.objectContaining({ deprecation_message: "" }));
+	},
+};
+
+const mockForbiddenError = mockApiError({
+	message: "Forbidden",
+	detail: "Missing update permission",
+});
+
+export const ForbiddenError: Story = {
+	parameters: {
+		queries: [],
+	},
+	beforeEach: () => {
+		spyOn(API, "getTemplateByName").mockRejectedValue({
+			...mockForbiddenError,
+			status: 403,
+			response: { ...mockForbiddenError.response, status: 403 },
+		});
+	},
+};
+
+const mockNotFoundError = mockApiError({
+	message: "Template not found.",
+});
+
+export const NotFoundError: Story = {
+	parameters: {
+		queries: [],
+	},
+	beforeEach: () => {
+		spyOn(API, "getTemplateByName").mockRejectedValue({
+			...mockNotFoundError,
+			status: 404,
+			response: { ...mockNotFoundError.response, status: 404 },
+		});
+	},
+};
+
+let capturedQueryClient: QueryClient | undefined;
+
+export const RefetchError: Story = {
+	decorators: [
+		(Story) => {
+			capturedQueryClient = useQueryClient();
+			return <Story />;
+		},
+	],
+	beforeEach: () => {
+		spyOn(API, "getTemplateByName").mockRejectedValue(
+			mockApiError({
+				message: "Failed to refresh template settings.",
+				detail: "Temporary server error",
+			}),
+		);
+	},
+	play: async () => {
+		if (!capturedQueryClient) {
+			throw new Error("query client was not captured by the story decorator");
+		}
+		await capturedQueryClient.refetchQueries({
+			queryKey: templateByNameKey("default", MockTemplate.name),
+			exact: true,
+		});
 	},
 };
 

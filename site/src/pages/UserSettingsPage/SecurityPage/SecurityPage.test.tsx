@@ -2,13 +2,22 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { API } from "#/api/api";
 import type { OAuthConversionResponse } from "#/api/typesGenerated";
-import { MockAuthMethodsAll, mockApiError } from "#/testHelpers/entities";
+import {
+	MockAuthMethodsAll,
+	MockAuthMethodsPasswordOnly,
+	mockApiError,
+} from "#/testHelpers/entities";
 import {
 	renderWithAuth,
 	waitForLoaderToBeRemoved,
 } from "#/testHelpers/renderHelpers";
 import SecurityPage from "./SecurityPage";
 import * as SSO from "./SingleSignOnSection";
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
 
 const renderPage = async () => {
 	const utils = renderWithAuth(<SecurityPage />);
@@ -127,4 +136,60 @@ test("change login type to OIDC", async () => {
 			to_type: "github",
 		});
 	});
+});
+
+test("URL-encodes oidc_merge_state when redirecting to OIDC auth", () => {
+	const hrefSetter = vi.fn<(value: string) => void>();
+	vi.stubGlobal("location", {
+		get href() {
+			return "";
+		},
+		set href(value: string) {
+			hrefSetter(value);
+		},
+	});
+
+	SSO.redirectToOIDCAuth("github", "state+1/2=3&extra=evil", "%2Fworkspaces");
+	expect(hrefSetter).toHaveBeenLastCalledWith(
+		"/api/v2/users/oauth2/github/callback?oidc_merge_state=state%2B1%2F2%3D3%26extra%3Devil&redirect=%2Fworkspaces",
+	);
+
+	SSO.redirectToOIDCAuth("oidc", "state with spaces/=", "%2F");
+	expect(hrefSetter).toHaveBeenLastCalledWith(
+		"/api/v2/users/oidc/callback?oidc_merge_state=state%20with%20spaces%2F%3D&redirect=%2F",
+	);
+});
+
+test("clears the confirmation password when the SSO modal is closed and reopened", async () => {
+	const user = userEvent.setup();
+	await renderPage();
+
+	const ssoSection = screen.getByTestId("sso-section");
+	await user.click(within(ssoSection).getByRole("button", { name: /GitHub/i }));
+
+	const firstDialog = await screen.findByRole("dialog");
+	await user.type(
+		within(firstDialog).getByLabelText("Confirm your password"),
+		"secret-password",
+	);
+	await user.click(within(firstDialog).getByRole("button", { name: "Cancel" }));
+
+	await user.click(within(ssoSection).getByRole("button", { name: /GitHub/i }));
+	const reopenedDialog = await screen.findByRole("dialog");
+	expect(
+		within(reopenedDialog).getByLabelText("Confirm your password"),
+	).toHaveValue("");
+});
+
+test("renders the empty SSO provider docs link with noopener noreferrer", async () => {
+	vi.spyOn(API, "getAuthMethods").mockResolvedValue(
+		MockAuthMethodsPasswordOnly,
+	);
+	await renderPage();
+
+	const docsLink = screen.getByRole("link", {
+		name: /Learn how to add a provider/i,
+	});
+	expect(docsLink).toHaveAttribute("target", "_blank");
+	expect(docsLink).toHaveAttribute("rel", "noopener noreferrer");
 });

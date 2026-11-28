@@ -342,6 +342,31 @@ export const MermaidSyntaxError: Story = {
 	},
 };
 
+export const UnsafeLinksSanitized: Story = {
+	args: {
+		children: [
+			"Allowed link: [External docs](https://docs.example.com/auth)",
+			"",
+			`Blocked link: [unsafe script](${"javascript"}:alert(1))`,
+		].join("\n"),
+	},
+};
+
+export const UnknownAndAliasCodeFenceLanguages: Story = {
+	args: {
+		children: [
+			"```py",
+			"def greet(name: str) -> str:",
+			'    return f"Hello, {name}"',
+			"```",
+			"",
+			"```unknownlang",
+			"fallback plain text block",
+			"```",
+		].join("\n"),
+	},
+};
+
 // While the fence is still open the diagram is not rendered, so the
 // viewer sees a stable placeholder instead of a stream of parse
 // errors from half-written source.

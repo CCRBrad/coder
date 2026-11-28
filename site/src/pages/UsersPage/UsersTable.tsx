@@ -66,6 +66,11 @@ export const UsersTable: React.FC<UsersTableProps> = (props) => {
 						</div>
 					</TableHead>
 					<TableHead className="w-1/6">Status</TableHead>
+					{props.canEditUsers && (
+						<TableHead className="w-px whitespace-nowrap text-right">
+							<span className="sr-only">Actions</span>
+						</TableHead>
+					)}
 				</TableRow>
 			</TableHeader>
 

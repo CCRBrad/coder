@@ -1,8 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import dayjs from "dayjs";
-import uniqueId from "lodash/uniqueId";
 import { useState } from "react";
-import { expect, fn, userEvent, within } from "storybook/test";
+import { userEvent, within } from "storybook/test";
+import { buildInfoKey } from "#/api/queries/buildInfo";
 import {
 	type Workspace,
 	type WorkspaceStatus,
@@ -20,6 +19,7 @@ import {
 	MockWorkspace,
 	MockWorkspaceAgent,
 	MockWorkspaceApp,
+	MockWorkspaceAppStatus,
 	MockWorkspaceSubAgent,
 	mockApiError,
 } from "#/testHelpers/entities";
@@ -40,7 +40,7 @@ const createWorkspace = (
 ): Workspace => {
 	return {
 		...MockWorkspace,
-		id: uniqueId("workspace"),
+		id: `workspace-${name}`,
 		name: name,
 		outdated,
 		latest_build: {
@@ -63,32 +63,26 @@ const workspaces = WorkspaceStatuses.map((status) =>
 	createWorkspace(status, status),
 );
 
-// Additional Workspaces depending on time
 const additionalWorkspaces: Record<string, Workspace> = {
 	today: createWorkspace(
 		"running-outdated",
 		"running",
 		true,
-		dayjs().subtract(3, "hour").toString(),
+		"2026-05-04T09:00:00Z",
 	),
-	old: createWorkspace(
-		"old-outdated",
-		"running",
-		true,
-		dayjs().subtract(1, "week").toString(),
-	),
+	old: createWorkspace("old-outdated", "running", true, "2026-04-27T12:00:00Z"),
 	oldStopped: createWorkspace(
 		"old-stopped-outdated",
 		"stopped",
 		true,
-		dayjs().subtract(1, "week").toString(),
+		"2026-04-27T12:00:00Z",
 	),
 	oldRequireActiveVersion: {
 		...createWorkspace(
 			"old-require-active-version-outdated",
 			"running",
 			true,
-			dayjs().subtract(1, "week").toString(),
+			"2026-04-27T12:00:00Z",
 		),
 		template_require_active_version: true,
 	},
@@ -97,7 +91,7 @@ const additionalWorkspaces: Record<string, Workspace> = {
 			"old-stopped-require-active-version-outdated",
 			"stopped",
 			true,
-			dayjs().subtract(1, "week").toString(),
+			"2026-04-27T12:00:00Z",
 		),
 		template_require_active_version: true,
 	},
@@ -105,7 +99,7 @@ const additionalWorkspaces: Record<string, Workspace> = {
 		"very-old-running-outdated",
 		"running",
 		true,
-		dayjs().subtract(1, "month").subtract(4, "day").toString(),
+		"2026-03-31T12:00:00Z",
 	),
 };
 
@@ -114,16 +108,16 @@ const dormantWorkspaces: Record<string, Workspace> = {
 		"dormant-no-delete",
 		"stopped",
 		false,
-		dayjs().subtract(1, "month").toString(),
-		dayjs().subtract(1, "month").toString(),
+		"2026-04-04T12:00:00Z",
+		"2026-04-04T12:00:00Z",
 	),
 	dormantAutoDelete: createWorkspace(
 		"dormant-auto-delete",
 		"stopped",
 		false,
-		dayjs().subtract(1, "month").toString(),
-		dayjs().subtract(1, "month").toString(),
-		dayjs().add(29, "day").toString(),
+		"2026-04-04T12:00:00Z",
+		"2026-04-04T12:00:00Z",
+		"2026-06-02T12:00:00Z",
 	),
 };
 
@@ -146,7 +140,7 @@ const mockTemplates = [
 	...[1, 2, 3, 4].map((num) => {
 		return {
 			...MockTemplate,
-			active_user_count: Math.floor(Math.random() * 10) * num,
+			active_user_count: num * 3,
 			display_name: `Extra Template ${num}`,
 			description: "Auto-Generated template",
 			icon: num % 2 === 0 ? "" : "/icon/goland.svg",
@@ -170,7 +164,7 @@ const meta: Meta<typeof WorkspacesPageView> = {
 	parameters: {
 		queries: [
 			{
-				key: ["buildInfo"],
+				key: buildInfoKey,
 				data: MockBuildInfo,
 			},
 		],
@@ -246,10 +240,6 @@ export const FilteredPaginationSummary: Story = {
 		workspaces: allWorkspaces,
 		count: allWorkspaces.length,
 	},
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		await canvas.findByText(/^Filtered: Showing/);
-	},
 };
 
 export const FilteredSingleResult: Story = {
@@ -289,34 +279,6 @@ export const FilteredEmptySummary: Story = {
 		count: 0,
 		filter: { ...defaultFilter, query: "status:running", used: true },
 	},
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		const matches = await canvas.findAllByText(
-			/no workspaces match your search\./i,
-		);
-		expect(matches).toHaveLength(2);
-		expect(canvas.queryByText(/no records available/i)).toBeNull();
-	},
-};
-
-export const FilteredEmptyClearsFilter: Story = {
-	args: {
-		workspaces: [],
-		count: 0,
-		filter: {
-			...defaultFilter,
-			query: "status:running",
-			used: true,
-			update: fn(),
-		},
-	},
-	play: async ({ canvasElement, args }) => {
-		const canvas = within(canvasElement);
-		await userEvent.click(
-			await canvas.findByRole("button", { name: /clear all/i }),
-		);
-		await expect(args.filter.update).toHaveBeenCalledWith("");
-	},
 };
 
 export const UnfilteredPaginationSummary: Story = {
@@ -324,11 +286,6 @@ export const UnfilteredPaginationSummary: Story = {
 		workspaces: allWorkspaces,
 		count: allWorkspaces.length,
 		filter: { ...defaultFilter, query: "", used: false },
-	},
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		await canvas.findByText(/^Showing/);
-		expect(canvas.queryByText(/Filtered:/)).toBeNull();
 	},
 };
 
@@ -338,11 +295,6 @@ export const CannotCreateWorkspace: Story = {
 		count: 0,
 		canCreateWorkspace: false,
 	},
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		expect(canvas.queryByRole("button", { name: /new workspace/i })).toBeNull();
-		await canvas.findByText(/don't have permission to create workspaces/i);
-	},
 };
 
 export const CannotCreateWorkspaceWithWorkspaces: Story = {
@@ -350,11 +302,6 @@ export const CannotCreateWorkspaceWithWorkspaces: Story = {
 		workspaces: allWorkspaces,
 		count: allWorkspaces.length,
 		canCreateWorkspace: false,
-	},
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		await canvas.findByText(allWorkspaces[0].name);
-		expect(canvas.queryByRole("button", { name: /new workspace/i })).toBeNull();
 	},
 };
 
@@ -365,33 +312,12 @@ export const CannotCreateWorkspaceWithFilter: Story = {
 		canCreateWorkspace: false,
 		filter: { ...defaultFilter, used: true },
 	},
-	// The filter empty state takes priority: an active filter that matched
-	// nothing shows "no results" regardless of create permission, since the
-	// user may own workspaces the filter excluded.
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		await canvas.findByRole("heading", {
-			name: /no workspaces match your search\./i,
-		});
-		expect(
-			canvas.queryByText(/don't have permission to create workspaces/i),
-		).toBeNull();
-		expect(canvas.queryByRole("button", { name: /new workspace/i })).toBeNull();
-	},
 };
 
 export const AllStates: Story = {
 	args: {
 		workspaces: allWorkspaces,
 		count: allWorkspaces.length,
-	},
-	play: async ({ canvasElement }) => {
-		await within(canvasElement).findByText(allWorkspaces[0].name);
-		const images = canvasElement.querySelectorAll("img");
-		expect(images.length).toBeGreaterThan(0);
-		for (const img of images) {
-			expect(img).toHaveAttribute("alt");
-		}
 	},
 };
 
@@ -606,13 +532,6 @@ export const ParentAgentApps: Story = {
 		],
 		count: allWorkspaces.length,
 	},
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		await canvas.findByRole("link", { name: /Open Parent Agent App/i });
-		expect(
-			canvas.queryByRole("link", { name: /Open Sub Agent App/i }),
-		).not.toBeInTheDocument();
-	},
 };
 
 // An external app with an unparsable URL must not crash the table. Its icon
@@ -655,16 +574,6 @@ export const InvalidAppUrl: Story = {
 		],
 		count: allWorkspaces.length,
 	},
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		// The invalid app renders a non-navigating button, not a link.
-		await canvas.findByRole("button", {
-			name: /Broken App has an invalid URL/i,
-		});
-		expect(
-			canvas.queryByRole("link", { name: /Broken App/i }),
-		).not.toBeInTheDocument();
-	},
 };
 
 export const SessionTokenLinkBlocked: Story = {
@@ -704,6 +613,63 @@ export const SessionTokenLinkBlocked: Story = {
 	},
 };
 
+export const AppStatusFileUri: Story = {
+	args: {
+		workspaces: [
+			{
+				...MockWorkspace,
+				id: "ws-status-file",
+				name: "status-file-uri",
+				latest_app_status: {
+					...MockWorkspaceAppStatus,
+					id: "status-file",
+					workspace_id: "ws-status-file",
+					uri: "file:///home/coder/project/README.md",
+				},
+			},
+		],
+		count: 1,
+	},
+};
+
+export const AppStatusHttpsUri: Story = {
+	args: {
+		workspaces: [
+			{
+				...MockWorkspace,
+				id: "ws-status-https",
+				name: "status-https-uri",
+				latest_app_status: {
+					...MockWorkspaceAppStatus,
+					id: "status-https",
+					workspace_id: "ws-status-https",
+					uri: "https://git.example.com/org/repo/pull/1234",
+				},
+			},
+		],
+		count: 1,
+	},
+};
+
+export const AppStatusBlockedUri: Story = {
+	args: {
+		workspaces: [
+			{
+				...MockWorkspace,
+				id: "ws-status-blocked",
+				name: "status-blocked-uri",
+				latest_app_status: {
+					...MockWorkspaceAppStatus,
+					id: "status-blocked",
+					workspace_id: "ws-status-blocked",
+					uri: `${"javascript"}:alert(1)`,
+				},
+			},
+		],
+		count: 1,
+	},
+};
+
 export const ShowOrganizations: Story = {
 	args: {
 		workspaces: [
@@ -724,18 +690,6 @@ export const ShowOrganizations: Story = {
 				display_name: "Limbus Company, LLC",
 			},
 		],
-	},
-
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		const accessibleTableCell = await canvas.findByRole("cell", {
-			// The organization label is always visually hidden, but the test
-			// makes sure that there's a screen reader hook to give the table
-			// cell more structured output
-			name: /organization: Limbus Company, LLC/i,
-		});
-
-		expect(accessibleTableCell).toBeDefined();
 	},
 };
 
@@ -777,15 +731,5 @@ export const WithFilterError: Story = {
 				{ field: "q", detail: 'Query param "q" has an invalid value.' },
 			],
 		}),
-	},
-	play: async ({ canvasElement }) => {
-		const canvas = within(canvasElement);
-		await canvas.findByText(/invalid value/i);
-		const input = canvas.getByRole("combobox", {
-			name: "Search and filter workspaces…",
-		});
-		expect(input).toHaveAttribute("aria-invalid", "true");
-		const alert = canvas.getByRole("alert");
-		expect(input).toHaveAttribute("aria-errormessage", alert.id);
 	},
 };

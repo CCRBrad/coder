@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, userEvent, within } from "storybook/test";
+import { expect, fn, screen, userEvent, within } from "storybook/test";
 import { reactRouterParameters } from "storybook-addon-remix-react-router";
+import type { AssignableRoles } from "#/api/typesGenerated";
 import {
 	assignableRole,
 	MockRole2WithOrgPermissions,
@@ -204,5 +205,70 @@ export const SubmitsNewRole: Story = {
 		);
 
 		await expect(args.onSubmit).toHaveBeenCalled();
+	},
+};
+
+const mockRoleWithNegatedAction: AssignableRoles = {
+	...MockRoleWithOrgPermissions,
+	name: "custom-negated-role",
+	display_name: "Custom Negated Role",
+	organization_permissions: [
+		{
+			negate: false,
+			resource_type: "workspace",
+			action: "*",
+		},
+		{
+			negate: true,
+			resource_type: "workspace",
+			action: "delete",
+		},
+	],
+};
+
+const mockRoleWithAllWorkspaceActionsDenied: AssignableRoles = {
+	...MockRoleWithOrgPermissions,
+	name: "custom-denied-resource-role",
+	display_name: "Custom Denied Resource Role",
+	organization_permissions: [
+		{
+			negate: true,
+			resource_type: "workspace",
+			action: "*",
+		},
+		{
+			negate: false,
+			resource_type: "audit_log",
+			action: "read",
+		},
+	],
+};
+
+export const WithNegatedPermission: Story = {
+	args: {
+		role: mockRoleWithNegatedAction,
+	},
+};
+
+export const WithNegatedPermissionTooltip: Story = {
+	args: {
+		role: mockRoleWithNegatedAction,
+	},
+	play: async ({ canvasElement }) => {
+		const user = userEvent.setup();
+		await user.click(
+			within(canvasElement).getByRole("button", {
+				name: "Why workspace:delete is disabled",
+			}),
+		);
+		await screen.findByRole("dialog", {
+			name: "Why workspace:delete is disabled",
+		});
+	},
+};
+
+export const WithAllResourceActionsDenied: Story = {
+	args: {
+		role: mockRoleWithAllWorkspaceActionsDenied,
 	},
 };

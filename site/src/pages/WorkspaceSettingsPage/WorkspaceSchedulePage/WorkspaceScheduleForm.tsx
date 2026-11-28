@@ -1,6 +1,7 @@
 import dayjs from "dayjs";
 import timezone from "dayjs/plugin/timezone";
 import { type FormikTouched, useFormik } from "formik";
+import { useId } from "react";
 import * as Yup from "yup";
 import type { Template } from "#/api/typesGenerated";
 import { Button } from "#/components/Button/Button";
@@ -163,6 +164,13 @@ export const WorkspaceScheduleForm: React.FC<WorkspaceScheduleFormProps> = ({
 	defaultTTL,
 	template,
 }) => {
+	const idPrefix = useId();
+	const autostartEnabledId = `${idPrefix}-autostartEnabled`;
+	const startTimeId = `${idPrefix}-startTime`;
+	const timezoneId = `${idPrefix}-timezone`;
+	const autostopEnabledId = `${idPrefix}-autostopEnabled`;
+	const ttlId = `${idPrefix}-ttl`;
+
 	const form = useFormik<WorkspaceScheduleFormValues>({
 		initialValues,
 		onSubmit,
@@ -234,20 +242,24 @@ export const WorkspaceScheduleForm: React.FC<WorkspaceScheduleFormProps> = ({
 				<FormFields>
 					<div className="flex items-center gap-3">
 						<Switch
-							id="autostartEnabled"
+							id={autostartEnabledId}
 							disabled={!template.allow_user_autostart}
 							checked={form.values.autostartEnabled}
 							onCheckedChange={(checked) => {
 								void form.setValues({
 									...form.values,
 									autostartEnabled: checked,
-									...(checked ? defaultSchedule() : emptySchedule),
+									...(checked
+										? defaultSchedule(
+												template.autostart_requirement.days_of_week,
+											)
+										: emptySchedule),
 								});
 							}}
 						/>
 						<div className="flex flex-col">
 							<Label
-								htmlFor="autostartEnabled"
+								htmlFor={autostartEnabledId}
 								className="font-medium cursor-pointer"
 							>
 								Enable Autostart
@@ -263,9 +275,9 @@ export const WorkspaceScheduleForm: React.FC<WorkspaceScheduleFormProps> = ({
 
 					<div className="flex gap-4">
 						<div className="flex flex-col gap-2 flex-1">
-							<Label htmlFor="startTime">Start time</Label>
+							<Label htmlFor={startTimeId}>Start time</Label>
 							<Input
-								id="startTime"
+								id={startTimeId}
 								name="startTime"
 								type="time"
 								disabled={autostartDisabled}
@@ -281,7 +293,7 @@ export const WorkspaceScheduleForm: React.FC<WorkspaceScheduleFormProps> = ({
 							)}
 						</div>
 						<div className="flex flex-col gap-2 flex-1">
-							<Label htmlFor="timezone">Timezone</Label>
+							<Label htmlFor={timezoneId}>Timezone</Label>
 							<Select
 								value={form.values.timezone}
 								onValueChange={(value) => {
@@ -289,7 +301,7 @@ export const WorkspaceScheduleForm: React.FC<WorkspaceScheduleFormProps> = ({
 								}}
 								disabled={autostartDisabled}
 							>
-								<SelectTrigger id="timezone">
+								<SelectTrigger id={timezoneId}>
 									<SelectValue />
 								</SelectTrigger>
 								<SelectContent>
@@ -317,7 +329,7 @@ export const WorkspaceScheduleForm: React.FC<WorkspaceScheduleFormProps> = ({
 							{checkboxes.map((checkbox) => (
 								<div key={checkbox.name} className="flex items-center gap-2">
 									<Checkbox
-										id={checkbox.name}
+										id={`${idPrefix}-${checkbox.name}`}
 										checked={checkbox.value}
 										disabled={
 											isLoading ||
@@ -331,7 +343,10 @@ export const WorkspaceScheduleForm: React.FC<WorkspaceScheduleFormProps> = ({
 											void form.setFieldValue(checkbox.name, Boolean(checked));
 										}}
 									/>
-									<Label htmlFor={checkbox.name} className="cursor-pointer">
+									<Label
+										htmlFor={`${idPrefix}-${checkbox.name}`}
+										className="cursor-pointer"
+									>
 										{checkbox.label}
 									</Label>
 								</div>
@@ -361,7 +376,7 @@ export const WorkspaceScheduleForm: React.FC<WorkspaceScheduleFormProps> = ({
 				<FormFields>
 					<div className="flex items-center gap-3">
 						<Switch
-							id="autostopEnabled"
+							id={autostopEnabledId}
 							checked={form.values.autostopEnabled}
 							onCheckedChange={(checked) => {
 								void form.setValues({
@@ -374,7 +389,7 @@ export const WorkspaceScheduleForm: React.FC<WorkspaceScheduleFormProps> = ({
 						/>
 						<div className="flex flex-col">
 							<Label
-								htmlFor="autostopEnabled"
+								htmlFor={autostopEnabledId}
 								className="font-medium cursor-pointer"
 							>
 								Enable Autostop
@@ -389,9 +404,9 @@ export const WorkspaceScheduleForm: React.FC<WorkspaceScheduleFormProps> = ({
 					</div>
 
 					<div className="flex flex-col gap-2">
-						<Label htmlFor="ttl">Time until shutdown (hours)</Label>
+						<Label htmlFor={ttlId}>Time until shutdown (hours)</Label>
 						<Input
-							id="ttl"
+							id={ttlId}
 							name="ttl"
 							type="number"
 							disabled={autostopDisabled}

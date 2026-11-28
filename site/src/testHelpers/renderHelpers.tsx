@@ -37,11 +37,14 @@ export function createTestQueryClient() {
 	});
 }
 
+type RenderWithRouterOptions = {
+	queryClient?: QueryClient;
+};
+
 export const renderWithRouter = (
 	router: ReturnType<typeof createMemoryRouter>,
+	{ queryClient = createTestQueryClient() }: RenderWithRouterOptions = {},
 ) => {
-	const queryClient = createTestQueryClient();
-
 	return {
 		...testingLibraryRender(
 			<AppProviders queryClient={queryClient}>
@@ -79,6 +82,7 @@ export type RenderWithAuthOptions = {
 	nonAuthenticatedRoutes?: RouteObject[];
 	// In case you want to render a layout inside of it
 	children?: RouteObject["children"];
+	queryClient?: QueryClient;
 
 	mockAuthProviders?: Readonly<{
 		DashboardProvider?: typeof DashboardProvider;
@@ -95,6 +99,7 @@ export function renderWithAuth(
 		nonAuthenticatedRoutes = [],
 		mockAuthProviders = {},
 		children,
+		queryClient,
 	}: RenderWithAuthOptions = {},
 ) {
 	const routes: RouteObject[] = [
@@ -107,6 +112,7 @@ export function renderWithAuth(
 
 	const renderResult = renderWithRouter(
 		createMemoryRouter(routes, { initialEntries: [route] }),
+		{ queryClient },
 	);
 
 	return {
@@ -122,6 +128,7 @@ export function renderWithTemplateSettingsLayout(
 		route = "/",
 		extraRoutes = [],
 		nonAuthenticatedRoutes = [],
+		queryClient,
 	}: RenderWithAuthOptions = {},
 ) {
 	const routes: RouteObject[] = [
@@ -144,6 +151,7 @@ export function renderWithTemplateSettingsLayout(
 
 	const renderResult = renderWithRouter(
 		createMemoryRouter(routes, { initialEntries: [route] }),
+		{ queryClient },
 	);
 
 	return {
@@ -159,6 +167,7 @@ export function renderWithWorkspaceSettingsLayout(
 		route = "/",
 		extraRoutes = [],
 		nonAuthenticatedRoutes = [],
+		queryClient,
 	}: RenderWithAuthOptions = {},
 ) {
 	const routes: RouteObject[] = [
@@ -181,6 +190,7 @@ export function renderWithWorkspaceSettingsLayout(
 
 	const renderResult = renderWithRouter(
 		createMemoryRouter(routes, { initialEntries: [route] }),
+		{ queryClient },
 	);
 
 	return {
@@ -196,6 +206,7 @@ export function renderWithOrganizationSettingsLayout(
 		route = "/",
 		extraRoutes = [],
 		nonAuthenticatedRoutes = [],
+		queryClient,
 	}: RenderWithAuthOptions = {},
 ) {
 	const routes: RouteObject[] = [
@@ -218,6 +229,7 @@ export function renderWithOrganizationSettingsLayout(
 
 	const renderResult = renderWithRouter(
 		createMemoryRouter(routes, { initialEntries: [route] }),
+		{ queryClient },
 	);
 
 	return {
