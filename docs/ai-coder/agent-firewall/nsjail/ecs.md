@@ -21,7 +21,7 @@ The following examples use **ECS with Self Managed Node Groups**, which use the 
 On **Amazon Linux** nodes with ECS, the default Docker seccomp profile enforced by ECS blocks the syscalls needed for Agent Firewall.
 Because it is difficult to disable or modify the seccomp profile on ECS, you must grant `SYS_ADMIN` (along with `NET_ADMIN`) so that Agent Firewall can create namespaces and run nsjail.
 
-**Task definition (Terraform) — `linuxParameters`:**
+**Task definition (Terraform) with `linuxParameters`:**
 
 ```tf
 container_definitions = jsonencode([{

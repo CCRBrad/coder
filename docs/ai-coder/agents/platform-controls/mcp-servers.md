@@ -69,7 +69,7 @@ Use this for servers that do not require authentication.
 Per-user authorization.
 The administrator configures the OAuth2 provider, and each user independently completes the authorization flow.
 
-**Manual configuration** — provide all three fields together:
+**Manual configuration:** provide all three fields together:
 
 | Field              | Description                 |
 |--------------------|-----------------------------|
@@ -98,9 +98,9 @@ Leave it empty for providers that reject the parameter, such as Microsoft Entra 
 leave `oauth2_client_id`, `oauth2_auth_url`, and `oauth2_token_url` empty.
 The server attempts discovery in this order:
 
-1. RFC 9728 — Protected Resource Metadata
-1. RFC 8414 — Authorization Server Metadata
-1. RFC 7591 — Dynamic Client Registration
+1. RFC 9728: Protected Resource Metadata
+1. RFC 8414: Authorization Server Metadata
+1. RFC 7591: Dynamic Client Registration
 
 Auto-discovery also records the provider's `revocation_endpoint` from the RFC 8414 metadata when advertised, and sets `oauth2_resource` to the Protected Resource Metadata `resource` that matches the MCP server URL.
 When none matches, it uses the server URL with the scheme and host lowercased and any user information or fragment removed.

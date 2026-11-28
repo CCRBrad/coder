@@ -10,9 +10,9 @@ In this guide, you add the `coder_external_auth` data source, connect your works
 This guide uses GitHub, and the same external-auth pattern works for other providers.
 
 > [!NOTE]
-> This guide assumes your Quickstart template is open for editing.
-> If it's not, you can edit the template from the web by finding the template, selecting the three dots menu, and selecting **Edit files**.
-> Refer to [Customize workspace startup](./index.md#open-the-template-for-editing) for more information.
+> This guide assumes the **Coder Quickstart** (`quickstart`) template is open for editing.
+> The minimal `my-docker-template` from [Launch your first workspace](../index.md) omits the **Git Repository (Optional)** (`git_repo`) parameter and `git-clone` module used in Step 3.
+> Refer to [Customize your template](./index.md#open-the-template-for-editing) to create or open `quickstart`.
 
 ## What you'll do
 

@@ -137,7 +137,7 @@ The metric prefixes have been renamed:
 **Both the old and new metric names are emitted simultaneously today.**
 Every series is exported under both prefixes from the same underlying collector, so existing dashboards, alerts, and recording rules keep working immediately after upgrade with no changes.
 
-The old prefixes are retained for backward compatibility with no planned removal date.
+The old prefixes are deprecated and retained for backward compatibility through v2.39, with no removal before v2.40.
 To keep your observability aligned with the new names:
 
 1. Update Grafana dashboards, Prometheus alerting rules, and recording rules to reference the new `coder_ai_gateway_*` and `coder_ai_gateway_proxy_*` names.

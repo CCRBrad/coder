@@ -51,26 +51,31 @@ For changes under `site/src/`, also read [FRONTEND_PATTERNS.md](.claude/docs/FRO
 
 ## Essential commands
 
-| Task              | Command                  |
-|-------------------|--------------------------|
-| Develop           | `./scripts/develop.sh`   |
-| Build             | `make build`             |
-| Build slim        | `make build-slim`        |
-| Test              | `make test`              |
-| Test one          | `make test RUN=TestName` |
-| Race test         | `make test-race`         |
-| Lint              | `make lint`              |
-| Generate          | `make gen`               |
-| Format            | `make fmt`               |
-| Pre-commit checks | `make pre-commit`        |
-| Pre-push checks   | `make pre-push`          |
+| Task                  | Command                                                            |
+|-----------------------|--------------------------------------------------------------------|
+| Setup hooks           | `git config core.hooksPath scripts/githooks`                       |
+| Develop               | `./scripts/develop.sh`                                             |
+| Build                 | `make build`                                                       |
+| Build slim            | `make build-slim`                                                  |
+| Build slim CLI        | `go build -tags slim ./cmd/coder`                                  |
+| Test                  | `make test`                                                        |
+| Test one              | `make test RUN=TestName`                                           |
+| Test Go package       | `go test -race -count=1 ./path/to/pkg`                             |
+| Race test             | `make test-race`                                                   |
+| Lint                  | `make lint`                                                        |
+| Check architecture    | `./scripts/check_architecture.sh`                                  |
+| Generate              | `make gen`                                                         |
+| Format                | `make fmt`                                                         |
+| Pre-commit checks     | `make pre-commit`                                                  |
+| Pre-push checks       | `make pre-push`                                                    |
+| Validate factory pack | `python3 -B docs/factory/_working/validate_pack.py --worktree .`   |
 
-Docs use `pnpm run format-docs` and `pnpm run lint-docs`. Frontend commands live in `site/AGENTS.md`.
+Targeted Go slim builds can pass `-o /tmp/coder-slim` (and `-buildvcs=false` when a linked worktree sits under an ancestor `.git` directory). On macOS, `./scripts/check_architecture.sh` requires GNU `getopt` and GNU `make` 4.0+ on `PATH`. Docs use `pnpm run format-docs` and `pnpm run lint-docs`. Frontend commands live in `site/AGENTS.md`.
 
 ## Repository guardrails
 
 - **Database changes:** edit `coderd/database/queries/*.sql`, run `make gen`, update `enterprise/audit/table.go` for audit errors, then run `make gen` again.
-- **New resources:** scope every new resource to an organization (`organization_id` column, organization-scoped RBAC and routes), never deployment-wide.
+- **New resources (ADR-0006):** Every new PostgreSQL table must define `organization_id UUID NOT NULL REFERENCES organizations(id)` (or a foreign-key chain to an org-scoped table) with org-scoped RBAC and routes, unless explicitly classified in `userPersonalTables` or the frozen `deploymentScopedTables` allowlist in `coderd/database/tenancy_scoping_test.go` (amending the deployment allowlist requires an ADR update).
 - **OAuth2:** return RFC-compliant errors with `httpapi.WriteOAuth2Error(...)`. Public endpoints that need system access use `dbauthz.AsSystemRestricted`.
 - **Chatd:** when a change affects the documented architecture, do not edit the architecture document yourself. Leave TODO items in the affected sections; the human PR author writes the actual updates.
   - When you review a PR, treat changes to that document as the owner's work. TODOs are notes for the author, so flag any that the PR adds to the architecture document.
@@ -94,3 +99,14 @@ Docs use `pnpm run format-docs` and `pnpm run lint-docs`. Frontend commands live
 ## Local configuration
 
 Read `AGENTS.local.md` when present. It may be gitignored and is not imported automatically.
+
+## Factory execution
+
+Autonomous tasks follow [constitution.md](docs/factory/04-engineering/constitution.md) and [factory AGENTS.md](docs/factory/06-factory/AGENTS.md):
+
+- **Strict `Owns` containment:** Modify only paths in your task's `Owns` list, `## Completion report` in your assigned `docs/factory/05-plan/tasks/T-####.md`, and optional rows in `docs/factory/05-plan/inbox.md`. Never edit `docs/factory/05-plan/backlog.yaml` from a worker worktree.
+- **Test-first execution:** Write failing tests first before fixing defects; refactors run only after upstream characterization tests are complete.
+- **No weakened tests:** Never delete, skip (`t.Skip`, `.skip`), `pixel.exclude`, or weaken tests to pass checks.
+- **Production build purity:** Never import `"testing"` in non-`_test.go` files, and never link `coderd/rbac` (`no_slim.go`) into `-tags slim` or `cmd/coder` binaries.
+- **Branch naming:** Use one isolated worktree per task on `task/t<NNNN>-<slug>` or `issue-<num>-t<NNNN>-<slug>` (no hyphen between `t` and digits, avoiding bare `<key>-<number>` Linear auto-links).
+- **Protected files & migrations (ADR-0007):** Never edit historical SQL migrations `000001..000638` or create/modify `.github/workflows/*` without explicit owner authorization. New migrations (`>= 000639`) must run in single-transaction `pgTxnDriver`, and `.down.sql` rollbacks must fail safe without privilege-widening grants (no `ARRAY['*:*']`, `'authenticated'`, `'public'`, `'all'`, or `GRANT ALL`).

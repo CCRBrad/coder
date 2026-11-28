@@ -20,6 +20,18 @@
 - Number must be unique and sequential
 - Always include both up and down migrations
 
+### Historical Immutability and Non-Widening Rollbacks (ADR-0007)
+
+Historical SQL migrations `000001` through `000638` are frozen and immutable. Never edit shipped migration files, as doing so breaks checksums for upgrading deployments. Fix schema or security defects by adding a forward corrective migration (`>= 000639`).
+
+Every new migration runs inside single-transaction `pgTxnDriver`. In addition, `.down.sql` rollbacks for migrations `>= 000639` must fail safe and never widen privileges:
+
+- Do not assign wildcard permissions such as `ARRAY['*:*']` or `'*:*'`.
+- Do not escalate scopes or sharing levels to `'authenticated'`, `'public'`, or `'all'` when downgrading rows or column defaults; narrow to `'owner'` or delete out-of-range rows instead.
+- Do not issue `GRANT ALL` statements.
+
+This policy is enforced automatically by `TestSchemaTenancyScoping` in `coderd/database/tenancy_scoping_test.go`.
+
 ### Helper Scripts
 
 | Script                                                              | Purpose                                 |
@@ -166,10 +178,14 @@ func TestDatabaseFunction(t *testing.T) {
 
 ### Schema Design
 
-1. **Match existing column types**: `text` for strings, `timestamp with time zone` for times (see `coderd/database/dump.sql`)
-2. **Add constraints**: NOT NULL, UNIQUE, FOREIGN KEY as appropriate
-3. **Create indexes**: For frequently queried columns
-4. **Consider performance**: Normalize appropriately but avoid over-normalization
+1. **Multi-tenant scoping (ADR-0006)**: Every new PostgreSQL table must belong to one of three tiers enforced by `TestSchemaTenancyScoping` in `coderd/database/tenancy_scoping_test.go`:
+   - **Organization-scoped (default)**: Define `organization_id UUID NOT NULL REFERENCES organizations(id)` directly, or establish a foreign-key chain to an organization-scoped parent table, paired with org-scoped RBAC and routes.
+   - **User-personal (`userPersonalTables`)**: Tables strictly owned by a single user identity (such as `user_secrets`, `gitsshkeys`, `api_keys`) with `user_id` scoping.
+   - **Deployment control-plane (`deploymentScopedTables`)**: A frozen allowlist for intentional deployment-wide tables (such as `ai_providers`, `ai_model_prices`, `ai_gateway_keys`, `site_configs`, `licenses`, `crypto_keys`, `workspace_proxies`). Expanding this allowlist requires an ADR-0006 amendment.
+2. **Match existing column types**: `text` for strings, `timestamp with time zone` for times (see `coderd/database/dump.sql`)
+3. **Add constraints**: NOT NULL, UNIQUE, FOREIGN KEY as appropriate
+4. **Create indexes**: For frequently queried columns
+5. **Consider performance**: Normalize appropriately but avoid over-normalization
 
 ### Query Writing
 

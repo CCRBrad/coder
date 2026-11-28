@@ -55,12 +55,12 @@ A good template description tells the agent:
 | General-purpose Go development environment with Go 1.23, Docker, and common CLI tools                              | Broad but descriptive, so the agent can match it to Go-related tasks |
 | Java microservices for the order-processing pipeline. Maven, Java Development Kit (JDK) 21, Kafka client libraries | Names the service domain and build tool                              |
 
-| Description        | Why it fails                                                            |
-|--------------------|-------------------------------------------------------------------------|
-| Team A template v2 | No information about what the template is for                           |
-| Dev environment    | Too generic — the agent cannot distinguish this from any other template |
-| k8s-prod-2024      | Internal shorthand that carries no meaning for the agent                |
-| Default            | Tells the agent nothing                                                 |
+| Description        | Why it fails                                                              |
+|--------------------|---------------------------------------------------------------------------|
+| Team A template v2 | No information about what the template is for                             |
+| Dev environment    | Too generic, so the agent cannot distinguish this from any other template |
+| k8s-prod-2024      | Internal shorthand that carries no meaning for the agent                  |
+| Default            | Tells the agent nothing                                                   |
 
 > [!TIP]
 > If many developers already use a template, the agent is more likely to select it, because organization popularity contributes to the affinity score that orders the shortlist.
@@ -125,8 +125,8 @@ This is a deliberate architectural advantage of running the agent loop in the co
 Because all AI functionality (large language model (LLM) inference, tool dispatch, chat state) lives in the control plane, agent workspaces do not need outbound access to any LLM provider.
 The workspace only needs to reach:
 
-- **The Coder control plane** — required for the workspace daemon to function.
-- **Your git provider** — required for push and pull operations.
+- **The Coder control plane:** required for the workspace daemon to function.
+- **Your git provider:** required for push and pull operations.
 
 Everything else can be blocked at the network level.
 

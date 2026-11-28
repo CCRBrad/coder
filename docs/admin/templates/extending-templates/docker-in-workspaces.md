@@ -412,7 +412,7 @@ resource "kubernetes_pod" "main" {
   count = data.coder_workspace.me.start_count
   metadata {
     name      = "coder-${data.coder_workspace.me.owner}-${data.coder_workspace.me.name}"
-    namespace = var.namespace
+    namespace = var.workspaces_namespace
   }
   spec {
     # Run a privileged dind (Docker in Docker) container

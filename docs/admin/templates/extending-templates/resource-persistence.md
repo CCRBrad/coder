@@ -65,7 +65,7 @@ data "coder_workspace" "me" {
 resource "docker_volume" "home_volume" {
   # This volume will survive until the Workspace is deleted or the template
   # admin changes this resource block.
-  name = "coder-${data.coder_workspace.id}-home"
+  name = "coder-${data.coder_workspace.me.id}-home"
 }
 ```
 

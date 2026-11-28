@@ -36,6 +36,8 @@ Use the TypeScript language server when available for definitions, references, t
 
 Some end-to-end tests require a license. The Storybook MCP at `http://localhost:6006/mcp` requires Storybook to be running.
 
+When working inside a linked worktree nested under an ancestor `pnpm-workspace.yaml`, `pnpm install` and workspace-aware commands discover the ancestor workspace unless `--ignore-workspace` is passed (for example, `pnpm --ignore-workspace --dir site run lint`). Script runners like `pnpm --dir site run format:check` and CI (which has no ancestor workspace file) work without `--ignore-workspace`.
+
 ## Components and styling
 
 - Use existing shadcn components and Tailwind CSS. MUI and Emotion have been removed; do not reintroduce them.

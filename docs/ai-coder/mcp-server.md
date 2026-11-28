@@ -87,8 +87,9 @@ The remote MCP server is an HTTP endpoint exposed by your Coder deployment at `/
 This enables MCP clients to connect to Coder without running the CLI locally.
 
 The endpoint implements the [Streamable HTTP transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports) in stateless mode: it supports MCP specification versions from `2024-11-05` through `2026-07-28`, does not issue `Mcp-Session-Id` headers, and answers `GET` and `DELETE` with `405 Method Not Allowed` (there is no standalone server-event stream or explicit session termination, both permitted by the specification).
-The server exposes tools only.
-MCP resources, prompts, structured tool output, elicitation, and the MCP Tasks extension are not implemented.
+With the default `standard` toolset, the server exposes tools and [prompts](#available-prompts).
+With `?toolset=chatgpt`, it exposes only the ChatGPT search and fetch tools without prompts.
+MCP resources, structured tool output, elicitation, and the MCP Tasks extension are not implemented.
 
 ### Prerequisites
 
@@ -206,7 +207,9 @@ The workspace file and command tools (`coder_workspace_read_file`, `coder_worksp
 
 ## Available Prompts
 
-The MCP server also exposes [prompts](https://modelcontextprotocol.io/specification/2026-07-28/server/prompts) for common Coder Agents chat workflows.
+Both the local stdio server and the remote HTTP server (with the default `standard` toolset) expose [prompts](https://modelcontextprotocol.io/specification/2026-07-28/server/prompts) for common Coder Agents chat workflows.
+In the local stdio server, prompts whose required tools are excluded by `--allowed-tools` are omitted.
+Remote HTTP requests using `?toolset=chatgpt` do not expose prompts.
 Clients that support prompts surface them for you to invoke, for example as slash commands:
 
 - `coder_agents_delegate`: delegate a coding task to a Coder Agents chat and monitor it to completion

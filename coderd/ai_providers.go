@@ -51,6 +51,9 @@ func aiProvidersHandler(api *API, middlewares ...func(http.Handler) http.Handler
 // @Produce json
 // @Tags AI Providers
 // @Success 200 {array} codersdk.AIProvider
+// @Failure 401 {object} codersdk.Response
+// @Failure 403 {object} codersdk.Response
+// @Failure 500 {object} codersdk.Response
 // @Router /api/v2/ai/providers [get]
 func (api *API) aiProvidersList(rw http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -107,6 +110,11 @@ func (api *API) aiProvidersList(rw http.ResponseWriter, r *http.Request) {
 // @Tags AI Providers
 // @Param idOrName path string true "Provider ID or name"
 // @Success 200 {object} codersdk.AIProvider
+// @Failure 400 {object} codersdk.Response
+// @Failure 401 {object} codersdk.Response
+// @Failure 403 {object} codersdk.Response
+// @Failure 404 {object} codersdk.Response
+// @Failure 500 {object} codersdk.Response
 // @Router /api/v2/ai/providers/{idOrName} [get]
 func (api *API) aiProvidersGet(rw http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -148,6 +156,11 @@ func (api *API) aiProvidersGet(rw http.ResponseWriter, r *http.Request) {
 // @Tags AI Providers
 // @Param request body codersdk.CreateAIProviderRequest true "Create AI provider request"
 // @Success 201 {object} codersdk.AIProvider
+// @Failure 400 {object} codersdk.Response
+// @Failure 401 {object} codersdk.Response
+// @Failure 403 {object} codersdk.Response
+// @Failure 409 {object} codersdk.Response
+// @Failure 500 {object} codersdk.Response
 // @Router /api/v2/ai/providers [post]
 func (api *API) aiProvidersCreate(rw http.ResponseWriter, r *http.Request) {
 	var (
@@ -289,6 +302,11 @@ func (api *API) aiProvidersCreate(rw http.ResponseWriter, r *http.Request) {
 // @Param idOrName path string true "Provider ID or name"
 // @Param request body codersdk.UpdateAIProviderRequest true "Update AI provider request"
 // @Success 200 {object} codersdk.AIProvider
+// @Failure 400 {object} codersdk.Response
+// @Failure 401 {object} codersdk.Response
+// @Failure 403 {object} codersdk.Response
+// @Failure 404 {object} codersdk.Response
+// @Failure 500 {object} codersdk.Response
 // @Router /api/v2/ai/providers/{idOrName} [patch]
 func (api *API) aiProvidersUpdate(rw http.ResponseWriter, r *http.Request) {
 	// keyOpsAudit attaches per-key add/remove/keep counts to the audit
@@ -509,6 +527,11 @@ func (api *API) aiProvidersUpdate(rw http.ResponseWriter, r *http.Request) {
 // @Tags AI Providers
 // @Param idOrName path string true "Provider ID or name"
 // @Success 204
+// @Failure 400 {object} codersdk.Response
+// @Failure 401 {object} codersdk.Response
+// @Failure 403 {object} codersdk.Response
+// @Failure 404 {object} codersdk.Response
+// @Failure 500 {object} codersdk.Response
 // @Router /api/v2/ai/providers/{idOrName} [delete]
 func (api *API) aiProvidersDelete(rw http.ResponseWriter, r *http.Request) {
 	var (

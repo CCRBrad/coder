@@ -192,7 +192,7 @@ For support, consult our knowledgeable and growing community on [Discord](https:
 Customers with a valid Coder license, can submit a support request or contact your [account team](https://coder.com/contact).
 
 We intend [Coder documentation](https://github.com/coder/coder/blob/main/contributing/documentation.md) to be the [single source of truth](https://en.wikipedia.org/wiki/Single_source_of_truth) and all features should have some form of complete documentation that outlines how to use or implement a feature.
-If you discover an error or if you have a suggestion that could improve the documentation, [submit a GitHub issue](https://github.com/coder/internal/issues/new?title=request%28docs%29%3A+request+title+here&labels=["customer-feedback","docs"]&body=please+enter+your+request+here).
+If you discover an error or if you have a suggestion that could improve the documentation, [submit a GitHub issue](https://github.com/coder/coder/issues/new/choose).
 
 Some GA features can be disabled for air-gapped deployments.
 Consult the feature's documentation or submit a support ticket for assistance.

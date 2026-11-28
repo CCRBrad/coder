@@ -36,7 +36,7 @@ Example configuration:
 
 ```tf
 module "claude-code" {
-  source              = "dev.registry.coder.com/coder/claude-code/coder"
+  source              = "registry.coder.com/coder/claude-code/coder"
   version             = "4.7.0"
   enable_boundary     = true
   use_boundary_directly = true
@@ -53,7 +53,7 @@ You need to explicitly set `boundary_version` in your Terraform configuration:
 
 ```tf
 module "claude-code" {
-  source              = "dev.registry.coder.com/coder/claude-code/coder"
+  source              = "registry.coder.com/coder/claude-code/coder"
   version             = "4.6.0"
   enable_boundary     = true
   boundary_version    = "0.6.0"
