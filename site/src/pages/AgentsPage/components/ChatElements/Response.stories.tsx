@@ -342,6 +342,33 @@ export const MermaidSyntaxError: Story = {
 	},
 };
 
+const BLOCKED_MARKDOWN_URI = `${"javascript"}:alert(1)`;
+
+export const UnsafeLinksSanitized: Story = {
+	args: {
+		children: [
+			"Allowed link: [External docs](https://docs.example.com/auth)",
+			"",
+			`Blocked link: [unsafe script](${BLOCKED_MARKDOWN_URI})`,
+		].join("\n"),
+	},
+};
+
+export const UnknownAndAliasCodeFenceLanguages: Story = {
+	args: {
+		children: [
+			"```py",
+			"def greet(name: str) -> str:",
+			'    return f"Hello, {name}"',
+			"```",
+			"",
+			"```unknownlang",
+			"fallback plain text block",
+			"```",
+		].join("\n"),
+	},
+};
+
 // While the fence is still open the diagram is not rendered, so the
 // viewer sees a stable placeholder instead of a stream of parse
 // errors from half-written source.

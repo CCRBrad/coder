@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { action } from "storybook/actions";
+import { screen, userEvent } from "storybook/test";
 import { MockUserMember, MockWorkspace } from "#/testHelpers/entities";
 import { BatchDeleteConfirmation } from "./BatchDeleteConfirmation";
 
@@ -36,3 +37,30 @@ type Story = StoryObj<typeof BatchDeleteConfirmation>;
 const Example: Story = {};
 
 export { Example as BatchDeleteConfirmation };
+
+export const WorkspacesStage: Story = {
+	play: async () => {
+		const user = userEvent.setup();
+		await user.click(
+			await screen.findByRole("button", {
+				name: /Review selected workspaces/,
+			}),
+		);
+	},
+};
+
+export const ResourcesStage: Story = {
+	play: async () => {
+		const user = userEvent.setup();
+		await user.click(
+			await screen.findByRole("button", {
+				name: /Review selected workspaces/,
+			}),
+		);
+		await user.click(
+			await screen.findByRole("button", {
+				name: /Confirm 3 workspaces/,
+			}),
+		);
+	},
+};
