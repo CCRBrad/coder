@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
+	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
 	"cdr.dev/slog/v3/sloggers/slogtest"
@@ -759,4 +760,84 @@ func TestSMTPSubjectHeader(t *testing.T) {
 			wg.Wait()
 		})
 	}
+}
+
+func TestSMTP_ConcurrentForceTLSStartTLSNoRace(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitShort)
+	logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}).Leveled(slog.LevelDebug)
+
+	backend := smtptest.NewBackend(smtptest.Config{AuthMechanisms: []string{}})
+	srv, listen, err := smtptest.CreateMockSMTPServer(backend, true)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		assert.ErrorIs(t, srv.Shutdown(ctx), smtp.ErrServerClosed)
+	})
+
+	var hp serpent.HostPort
+	require.NoError(t, hp.Set(listen.Addr().String()))
+
+	cfg := codersdk.NotificationsEmailConfig{
+		Hello:     serpent.String("localhost"),
+		From:      serpent.String("system@coder.com"),
+		Smarthost: serpent.String(hp.String()),
+		ForceTLS:  serpent.Bool(true),
+		TLS: codersdk.NotificationsEmailTLSConfig{
+			InsecureSkipVerify: serpent.Bool(true),
+			StartTLS:           serpent.Bool(true),
+		},
+	}
+
+	handler := dispatch.NewSMTPHandler(cfg, logger.Named("smtp"))
+
+	var srvWG sync.WaitGroup
+	srvWG.Go(func() {
+		assert.NoError(t, srv.Serve(listen))
+	})
+
+	require.Eventually(t, func() bool {
+		cl, err := smtptest.PingClient(listen, true, false)
+		if err != nil {
+			return false
+		}
+		_ = cl.Close()
+		return true
+	}, testutil.WaitShort, testutil.IntervalFast)
+
+	const workers = 8
+	var dispatchWG sync.WaitGroup
+	errs := make(chan error, workers)
+	for i := range workers {
+		dispatchWG.Add(1)
+		go func(idx int) {
+			defer dispatchWG.Done()
+			payload := types.MessagePayload{
+				Version:   "1.0",
+				UserEmail: fmt.Sprintf("user-%d@bob.com", idx),
+				Labels:    make(map[string]string),
+			}
+			dispatchFn, err := handler.Dispatcher(payload, "Subject", "Body", helpers())
+			if err != nil {
+				errs <- err
+				return
+			}
+			retryable, err := dispatchFn(ctx, uuid.New())
+			if err != nil {
+				errs <- err
+				return
+			}
+			if retryable {
+				errs <- xerrors.New("unexpected retryable=true")
+			}
+		}(i)
+	}
+	dispatchWG.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+
+	require.NoError(t, srv.Shutdown(ctx))
+	srvWG.Wait()
 }

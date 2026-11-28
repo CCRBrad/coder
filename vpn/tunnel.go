@@ -37,7 +37,7 @@ import (
 const netStatusInterval = 5 * time.Second
 
 type Tunnel struct {
-	speaker[*TunnelMessage, *ManagerMessage, ManagerMessage]
+	*speaker[*TunnelMessage, *ManagerMessage, ManagerMessage]
 	updater
 
 	ctx             context.Context
@@ -72,8 +72,7 @@ func NewTunnel(
 	}
 	uCtx, uCancel := context.WithCancel(ctx)
 	t := &Tunnel{
-		//nolint:govet // safe to copy the locks here because we haven't started the speaker
-		speaker:         *(s),
+		speaker:         s,
 		ctx:             ctx,
 		logger:          logger,
 		clientLogger:    logger,

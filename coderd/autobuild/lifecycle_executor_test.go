@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lib/pq"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
@@ -18,13 +19,17 @@ import (
 
 	"cdr.dev/slog/v3"
 	"cdr.dev/slog/v3/sloggers/slogtest"
+	"github.com/coder/coder/v2/coderd/audit"
 	"github.com/coder/coder/v2/coderd/autobuild"
 	"github.com/coder/coder/v2/coderd/coderdtest"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
+	"github.com/coder/coder/v2/coderd/database/dbtime"
+	"github.com/coder/coder/v2/coderd/database/provisionerjobs"
 	"github.com/coder/coder/v2/coderd/database/pubsub"
+	"github.com/coder/coder/v2/coderd/files"
 	"github.com/coder/coder/v2/coderd/notifications"
 	"github.com/coder/coder/v2/coderd/notifications/notificationstest"
 	"github.com/coder/coder/v2/coderd/provisionerdserver"
@@ -32,6 +37,7 @@ import (
 	"github.com/coder/coder/v2/coderd/schedule"
 	"github.com/coder/coder/v2/coderd/schedule/cron"
 	"github.com/coder/coder/v2/coderd/util/ptr"
+	"github.com/coder/coder/v2/coderd/wsbuilder"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/provisioner/echo"
 	"github.com/coder/coder/v2/provisionersdk/proto"
@@ -2359,4 +2365,437 @@ func TestExecutorAutostartSkipsWhenNoProvisionersAvailable(t *testing.T) {
 	stats = <-statsCh
 
 	assert.Len(t, stats.Transitions, 1, "should create builds when provisioners are available")
+}
+
+var errInjectedRollback = xerrors.New("injected serialization rollback")
+
+// serializationRetryStore wraps a database.Store to inject a PostgreSQL
+// serialization failure (40001) on the first armed lifecycle InTx attempt
+// after the closure runs completely (and rolls back the real DB transaction),
+// and forces TryAcquireLock to return false on attempt 2 (early no-op).
+type serializationRetryStore struct {
+	database.Store
+	armed     *atomic.Bool
+	attempts  *atomic.Int32
+	skipLock2 bool
+}
+
+func (s *serializationRetryStore) InTx(fn func(database.Store) error, opts *database.TxOptions) error {
+	if !s.armed.Load() || opts == nil || opts.TxIdentifier != "lifecycle" {
+		return s.Store.InTx(fn, opts)
+	}
+
+	attempt := s.attempts.Add(1)
+	if attempt == 1 {
+		err := s.Store.InTx(func(tx database.Store) error {
+			if fnErr := fn(&serializationRetryStore{
+				Store:    tx,
+				armed:    s.armed,
+				attempts: s.attempts,
+			}); fnErr != nil {
+				return fnErr
+			}
+			return errInjectedRollback
+		}, opts)
+		if errors.Is(err, errInjectedRollback) {
+			return &pq.Error{
+				Code:    pq.ErrorCode("40001"),
+				Message: "could not serialize access due to concurrent update",
+			}
+		}
+		return err
+	}
+
+	return s.Store.InTx(func(tx database.Store) error {
+		return fn(&serializationRetryStore{
+			Store:     tx,
+			armed:     s.armed,
+			attempts:  s.attempts,
+			skipLock2: true,
+		})
+	}, opts)
+}
+
+func (s *serializationRetryStore) TryAcquireLock(ctx context.Context, lockID int64) (bool, error) {
+	if s.skipLock2 {
+		return false, nil
+	}
+	return s.Store.TryAcquireLock(ctx, lockID)
+}
+
+func startTestExecutor(
+	t *testing.T,
+	db database.Store,
+	ps pubsub.Pubsub,
+	tss schedule.TemplateScheduleStore,
+	auditor audit.Auditor,
+	enq notifications.Enqueuer,
+) (chan<- time.Time, <-chan autobuild.Stats) {
+	t.Helper()
+
+	var (
+		tssPtr  atomic.Pointer[schedule.TemplateScheduleStore]
+		audPtr  atomic.Pointer[audit.Auditor]
+		acsPtr  atomic.Pointer[dbauthz.AccessControlStore]
+		bucPtr  atomic.Pointer[wsbuilder.UsageChecker]
+		tickCh  = make(chan time.Time)
+		statsCh = make(chan autobuild.Stats)
+	)
+	tssPtr.Store(&tss)
+	audPtr.Store(&auditor)
+	var acs dbauthz.AccessControlStore = dbauthz.AGPLTemplateAccessControlStore{}
+	acsPtr.Store(&acs)
+	var buc wsbuilder.UsageChecker = wsbuilder.NoopUsageChecker{}
+	bucPtr.Store(&buc)
+
+	reg := prometheus.NewRegistry()
+	auth := rbac.NewAuthorizer(reg)
+	authzDB := dbauthz.New(db, auth, slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}), &acsPtr)
+	bm, err := wsbuilder.NewMetrics(reg)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	exec := autobuild.NewExecutor(
+		ctx,
+		authzDB,
+		ps,
+		files.New(reg, auth),
+		reg,
+		&tssPtr,
+		&audPtr,
+		&acsPtr,
+		&bucPtr,
+		slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}),
+		tickCh,
+		enq,
+		codersdk.Experiments{},
+		bm,
+	).WithStatsChannel(statsCh)
+	exec.Run()
+	return tickCh, statsCh
+}
+
+func TestExecutor_SerializationRetryDropsRolledBackSideEffects(t *testing.T) {
+	t.Parallel()
+
+	realDB, ps := dbtestutil.NewDB(t)
+	armed := &atomic.Bool{}
+	attempts := &atomic.Int32{}
+	wrappedDB := &serializationRetryStore{
+		Store:    realDB,
+		armed:    armed,
+		attempts: attempts,
+	}
+
+	var (
+		notifyEnq      = &notificationstest.FakeEnqueuer{}
+		mockAuditor    = audit.NewMock()
+		timeTilDormant = time.Minute
+		tss            = schedule.MockTemplateScheduleStore{
+			GetFn: func(_ context.Context, _ database.Store, _ uuid.UUID) (schedule.TemplateScheduleOptions, error) {
+				return schedule.TemplateScheduleOptions{
+					UserAutostopEnabled: true,
+					TimeTilDormant:      timeTilDormant,
+				}, nil
+			},
+		}
+	)
+	tickCh, statsCh := startTestExecutor(t, wrappedDB, ps, tss, mockAuditor, notifyEnq)
+
+	ctx := dbauthz.AsSystemRestricted(testutil.Context(t, testutil.WaitShort))
+	org := dbgen.Organization(t, realDB, database.Organization{})
+	user := dbgen.User(t, realDB, database.User{})
+	dbgen.OrganizationMember(t, realDB, database.OrganizationMember{OrganizationID: org.ID, UserID: user.ID})
+	tarBytes, err := echo.Tar(nil)
+	require.NoError(t, err)
+	file := dbgen.File(t, realDB, database.File{CreatedBy: user.ID, Data: tarBytes})
+	tvJob := dbgen.ProvisionerJob(t, realDB, ps, database.ProvisionerJob{
+		OrganizationID: org.ID,
+		InitiatorID:    user.ID,
+		Type:           database.ProvisionerJobTypeTemplateVersionImport,
+		Provisioner:    database.ProvisionerTypeEcho,
+		FileID:         file.ID,
+		CompletedAt:    sql.NullTime{Time: dbtime.Now(), Valid: true},
+	})
+	tv := dbgen.TemplateVersion(t, realDB, database.TemplateVersion{
+		OrganizationID: org.ID,
+		CreatedBy:      user.ID,
+		JobID:          tvJob.ID,
+	})
+	tpl := dbgen.Template(t, realDB, database.Template{
+		OrganizationID:  org.ID,
+		CreatedBy:       user.ID,
+		ActiveVersionID: tv.ID,
+	})
+	require.NoError(t, realDB.UpdateTemplateVersionByID(ctx, database.UpdateTemplateVersionByIDParams{
+		ID:         tv.ID,
+		TemplateID: uuid.NullUUID{UUID: tpl.ID, Valid: true},
+		UpdatedAt:  dbtime.Now(),
+		Name:       tv.Name,
+		Message:    tv.Message,
+	}))
+	require.NoError(t, realDB.UpdateTemplateScheduleByID(ctx, database.UpdateTemplateScheduleByIDParams{
+		ID:                tpl.ID,
+		UpdatedAt:         dbtime.Now(),
+		AllowUserAutostop: true,
+		TimeTilDormant:    int64(timeTilDormant),
+	}))
+	lastUsedAt := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
+	ws := dbgen.Workspace(t, realDB, database.WorkspaceTable{
+		OrganizationID: org.ID,
+		OwnerID:        user.ID,
+		TemplateID:     tpl.ID,
+		LastUsedAt:     lastUsedAt,
+	})
+	buildJob := dbgen.ProvisionerJob(t, realDB, ps, database.ProvisionerJob{
+		OrganizationID: org.ID,
+		InitiatorID:    user.ID,
+		Type:           database.ProvisionerJobTypeWorkspaceBuild,
+		Provisioner:    database.ProvisionerTypeEcho,
+		FileID:         file.ID,
+		CompletedAt:    sql.NullTime{Time: dbtime.Now(), Valid: true},
+	})
+	dbgen.WorkspaceBuild(t, realDB, database.WorkspaceBuild{
+		WorkspaceID:       ws.ID,
+		TemplateVersionID: tv.ID,
+		JobID:             buildJob.ID,
+		InitiatorID:       user.ID,
+		BuildNumber:       1,
+		Transition:        database.WorkspaceTransitionStart,
+		Deadline:          lastUsedAt.Add(24 * time.Hour),
+	})
+	tickTime := lastUsedAt.Add(timeTilDormant * 3)
+	dbgen.ProvisionerDaemon(t, realDB, database.ProvisionerDaemon{
+		OrganizationID: org.ID,
+		LastSeenAt:     sql.NullTime{Time: tickTime, Valid: true},
+	})
+
+	var postedJobs atomic.Int32
+	cancelSub, err := ps.Subscribe(provisionerjobs.EventJobPosted, func(_ context.Context, _ []byte) {
+		postedJobs.Add(1)
+	})
+	require.NoError(t, err)
+	defer cancelSub()
+
+	mockAuditor.ResetLogs()
+	notifyEnq.Clear()
+	armed.Store(true)
+
+	go func() {
+		tickCh <- tickTime
+		close(tickCh)
+	}()
+
+	stats := testutil.TryReceive(testutil.Context(t, testutil.WaitShort), t, statsCh)
+	require.GreaterOrEqual(t, attempts.Load(), int32(2), "expected serialization retry attempt 2")
+	require.Empty(t, stats.Errors, "expected serialization retry to succeed cleanly")
+	require.Empty(t, stats.Transitions, "rolled-back attempt 1 transition must not leak")
+	require.Equal(t, int32(0), postedJobs.Load(), "rolled-back attempt 1 provisioner job must not be posted")
+	require.Empty(t, mockAuditor.AuditLogs(), "rolled-back attempt 1 audit log must not be emitted")
+	require.Empty(t, notifyEnq.Sent(), "rolled-back attempt 1 notifications must not be emitted")
+
+	gotWS, err := realDB.GetWorkspaceByID(ctx, ws.ID)
+	require.NoError(t, err)
+	require.False(t, gotWS.DormantAt.Valid, "rolled-back attempt 1 dormancy update must remain rolled back")
+}
+
+func TestExecutor_DormancyWithoutProvisioners(t *testing.T) {
+	t.Parallel()
+
+	realDB, ps := dbtestutil.NewDB(t)
+	var (
+		notifyEnq      = &notificationstest.FakeEnqueuer{}
+		mockAuditor    = audit.NewMock()
+		timeTilDormant = time.Minute
+		tss            = schedule.MockTemplateScheduleStore{
+			GetFn: func(_ context.Context, _ database.Store, _ uuid.UUID) (schedule.TemplateScheduleOptions, error) {
+				return schedule.TemplateScheduleOptions{
+					UserAutostopEnabled: true,
+					TimeTilDormant:      timeTilDormant,
+				}, nil
+			},
+		}
+	)
+	tickCh, statsCh := startTestExecutor(t, realDB, ps, tss, mockAuditor, notifyEnq)
+
+	ctx := dbauthz.AsSystemRestricted(testutil.Context(t, testutil.WaitShort))
+	org := dbgen.Organization(t, realDB, database.Organization{})
+	user := dbgen.User(t, realDB, database.User{})
+	dbgen.OrganizationMember(t, realDB, database.OrganizationMember{OrganizationID: org.ID, UserID: user.ID})
+	tvJob := dbgen.ProvisionerJob(t, realDB, ps, database.ProvisionerJob{
+		OrganizationID: org.ID,
+		InitiatorID:    user.ID,
+		Type:           database.ProvisionerJobTypeTemplateVersionImport,
+		JobStatus:      database.ProvisionerJobStatusSucceeded,
+	})
+	tv := dbgen.TemplateVersion(t, realDB, database.TemplateVersion{
+		OrganizationID: org.ID,
+		CreatedBy:      user.ID,
+		JobID:          tvJob.ID,
+	})
+	tpl := dbgen.Template(t, realDB, database.Template{
+		OrganizationID:  org.ID,
+		CreatedBy:       user.ID,
+		ActiveVersionID: tv.ID,
+	})
+	require.NoError(t, realDB.UpdateTemplateScheduleByID(ctx, database.UpdateTemplateScheduleByIDParams{
+		ID:                tpl.ID,
+		UpdatedAt:         dbtime.Now(),
+		AllowUserAutostop: true,
+		TimeTilDormant:    int64(timeTilDormant),
+	}))
+	lastUsedAt := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
+	ws := dbgen.Workspace(t, realDB, database.WorkspaceTable{
+		OrganizationID: org.ID,
+		OwnerID:        user.ID,
+		TemplateID:     tpl.ID,
+		LastUsedAt:     lastUsedAt,
+	})
+	buildJob := dbgen.ProvisionerJob(t, realDB, ps, database.ProvisionerJob{
+		OrganizationID: org.ID,
+		InitiatorID:    user.ID,
+		Type:           database.ProvisionerJobTypeWorkspaceBuild,
+		JobStatus:      database.ProvisionerJobStatusSucceeded,
+	})
+	dbgen.WorkspaceBuild(t, realDB, database.WorkspaceBuild{
+		WorkspaceID:       ws.ID,
+		TemplateVersionID: tv.ID,
+		JobID:             buildJob.ID,
+		InitiatorID:       user.ID,
+		BuildNumber:       1,
+		Transition:        database.WorkspaceTransitionStop,
+	})
+
+	// Zero provisioner daemons exist in this organization.
+	tickTime := lastUsedAt.Add(timeTilDormant * 3)
+	go func() {
+		tickCh <- tickTime
+		close(tickCh)
+	}()
+
+	stats := testutil.TryReceive(testutil.Context(t, testutil.WaitShort), t, statsCh)
+	require.Empty(t, stats.Errors)
+	require.Empty(t, stats.Transitions)
+
+	gotWS, err := realDB.GetWorkspaceByID(ctx, ws.ID)
+	require.NoError(t, err)
+	require.True(t, gotWS.DormantAt.Valid, "stopped workspace must transition to dormant with zero online provisioners")
+
+	sent := notifyEnq.Sent(notificationstest.WithTemplateID(notifications.TemplateWorkspaceDormant))
+	require.Len(t, sent, 1)
+}
+
+func TestExecutor_ProvisionerCheckUsesTargetTemplateVersionTags(t *testing.T) {
+	t.Parallel()
+
+	realDB, ps := dbtestutil.NewDB(t)
+	var (
+		v1Tags = database.StringMap{"pool": "v1"}
+		v2Tags = database.StringMap{"pool": "v2"}
+		tss    = schedule.NewAGPLTemplateScheduleStore()
+	)
+	tickCh, statsCh := startTestExecutor(t, realDB, ps, tss, audit.NewNop(), &notificationstest.FakeEnqueuer{})
+
+	org := dbgen.Organization(t, realDB, database.Organization{})
+	user := dbgen.User(t, realDB, database.User{})
+	dbgen.OrganizationMember(t, realDB, database.OrganizationMember{OrganizationID: org.ID, UserID: user.ID})
+	tarBytes, err := echo.Tar(nil)
+	require.NoError(t, err)
+	file := dbgen.File(t, realDB, database.File{CreatedBy: user.ID, Data: tarBytes})
+
+	tv1Job := dbgen.ProvisionerJob(t, realDB, ps, database.ProvisionerJob{
+		OrganizationID: org.ID,
+		InitiatorID:    user.ID,
+		Type:           database.ProvisionerJobTypeTemplateVersionImport,
+		Provisioner:    database.ProvisionerTypeEcho,
+		FileID:         file.ID,
+		Tags:           v1Tags,
+		CompletedAt:    sql.NullTime{Time: dbtime.Now(), Valid: true},
+	})
+	tv1 := dbgen.TemplateVersion(t, realDB, database.TemplateVersion{
+		OrganizationID: org.ID,
+		CreatedBy:      user.ID,
+		JobID:          tv1Job.ID,
+	})
+
+	tv2Job := dbgen.ProvisionerJob(t, realDB, ps, database.ProvisionerJob{
+		OrganizationID: org.ID,
+		InitiatorID:    user.ID,
+		Type:           database.ProvisionerJobTypeTemplateVersionImport,
+		Provisioner:    database.ProvisionerTypeEcho,
+		FileID:         file.ID,
+		Tags:           v2Tags,
+		CompletedAt:    sql.NullTime{Time: dbtime.Now(), Valid: true},
+	})
+	tv2 := dbgen.TemplateVersion(t, realDB, database.TemplateVersion{
+		OrganizationID: org.ID,
+		CreatedBy:      user.ID,
+		JobID:          tv2Job.ID,
+	})
+
+	tpl := dbgen.Template(t, realDB, database.Template{
+		OrganizationID:  org.ID,
+		CreatedBy:       user.ID,
+		ActiveVersionID: tv2.ID,
+	})
+	sysCtx := dbauthz.AsSystemRestricted(testutil.Context(t, testutil.WaitShort))
+	require.NoError(t, realDB.UpdateTemplateVersionByID(sysCtx, database.UpdateTemplateVersionByIDParams{
+		ID:         tv1.ID,
+		TemplateID: uuid.NullUUID{UUID: tpl.ID, Valid: true},
+		UpdatedAt:  dbtime.Now(),
+		Name:       tv1.Name,
+		Message:    tv1.Message,
+	}))
+	require.NoError(t, realDB.UpdateTemplateVersionByID(sysCtx, database.UpdateTemplateVersionByIDParams{
+		ID:         tv2.ID,
+		TemplateID: uuid.NullUUID{UUID: tpl.ID, Valid: true},
+		UpdatedAt:  dbtime.Now(),
+		Name:       tv2.Name,
+		Message:    tv2.Message,
+	}))
+	ws := dbgen.Workspace(t, realDB, database.WorkspaceTable{
+		OrganizationID: org.ID,
+		OwnerID:        user.ID,
+		TemplateID:     tpl.ID,
+	})
+	deadline := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
+	buildJob := dbgen.ProvisionerJob(t, realDB, ps, database.ProvisionerJob{
+		OrganizationID: org.ID,
+		InitiatorID:    user.ID,
+		Type:           database.ProvisionerJobTypeWorkspaceBuild,
+		Provisioner:    database.ProvisionerTypeEcho,
+		FileID:         file.ID,
+		Tags:           v1Tags,
+		CompletedAt:    sql.NullTime{Time: dbtime.Now(), Valid: true},
+	})
+	dbgen.WorkspaceBuild(t, realDB, database.WorkspaceBuild{
+		WorkspaceID:       ws.ID,
+		TemplateVersionID: tv1.ID,
+		JobID:             buildJob.ID,
+		InitiatorID:       user.ID,
+		BuildNumber:       1,
+		Transition:        database.WorkspaceTransitionStart,
+		Deadline:          deadline,
+	})
+
+	tickTime := deadline.Add(time.Minute)
+	// Only v1 provisioner is online; v2 provisioner is offline.
+	dbgen.ProvisionerDaemon(t, realDB, database.ProvisionerDaemon{
+		OrganizationID: org.ID,
+		Name:           "d-v1",
+		Tags:           v1Tags,
+		LastSeenAt:     sql.NullTime{Time: tickTime, Valid: true},
+	})
+
+	go func() {
+		tickCh <- tickTime
+		close(tickCh)
+	}()
+
+	stats := testutil.TryReceive(testutil.Context(t, testutil.WaitShort), t, statsCh)
+	require.Empty(t, stats.Errors)
+	require.Equal(t, database.WorkspaceTransitionStop, stats.Transitions[ws.ID],
+		"autostop must check latestBuild template version tags (v1) rather than activeTemplateVersion tags (v2)")
 }

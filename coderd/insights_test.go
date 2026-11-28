@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
 	"cdr.dev/slog/v3/sloggers/slogtest"
@@ -2565,4 +2566,48 @@ func TestGetUserStatusCounts(t *testing.T) {
 			tt.checkResponse(t, resp)
 		})
 	}
+}
+
+type failingInsightsDAUsStore struct {
+	database.Store
+	err error
+}
+
+func (s failingInsightsDAUsStore) GetTemplateInsightsByInterval(context.Context, database.GetTemplateInsightsByIntervalParams) ([]database.GetTemplateInsightsByIntervalRow, error) {
+	return nil, s.err
+}
+
+func TestInsightsDeploymentDAUsErrorReturnsWithoutTrailingBody(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitLong)
+	db, ps := dbtestutil.NewDB(t)
+	client := coderdtest.New(t, &coderdtest.Options{
+		Database: failingInsightsDAUsStore{
+			Store: db,
+			err:   xerrors.New("boom"),
+		},
+		Pubsub: ps,
+	})
+	_ = coderdtest.CreateFirstUser(t, client)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, client.URL.String()+"/api/v2/insights/daus?tz_offset=0", nil)
+	require.NoError(t, err)
+	req.Header.Set(codersdk.SessionTokenHeader, client.SessionToken())
+
+	resp, err := client.HTTPClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	require.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+	raw, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	var decoded codersdk.Response
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	require.NoError(t, dec.Decode(&decoded), "expected valid single JSON body, got %q", string(raw))
+	require.Equal(t, "Internal error fetching DAUs.", decoded.Message)
+	// Ensure no trailing second JSON object was written after the error response.
+	var trailing any
+	require.ErrorIs(t, dec.Decode(&trailing), io.EOF, "unexpected trailing JSON after error response: %q", string(raw))
 }

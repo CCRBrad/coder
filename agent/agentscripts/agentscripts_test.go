@@ -623,6 +623,44 @@ func TestStartCronDuringCloseDoesNotBlockClose(t *testing.T) {
 	require.NoError(t, testutil.RequireReceive(ctx, t, closed))
 }
 
+func TestRunnerClose_WhileCronRunning(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitShort)
+	fLogger := newFakeScriptLogger()
+	runner := setup(t, func(uuid.UUID) agentscripts.ScriptLogger { return fLogger })
+	aAPI := agenttest.NewFakeAgentAPI(t, testutil.Logger(t), nil, nil)
+
+	scriptCmd := "echo started && exec sleep 30"
+	if runtime.GOOS == "windows" {
+		scriptCmd = "echo started; Start-Sleep -Seconds 30"
+	}
+	script := codersdk.WorkspaceAgentScript{
+		ID:          uuid.New(),
+		LogSourceID: uuid.New(),
+		Script:      scriptCmd,
+		Cron:        "* * * * * *",
+	}
+	require.NoError(t, runner.Init([]codersdk.WorkspaceAgentScript{script}, aAPI.ScriptCompleted))
+	runner.StartCron()
+
+	require.Equal(t, "started", testutil.RequireReceive(ctx, t, fLogger.logs).Output)
+
+	closed := make(chan error, 1)
+	go func() {
+		closed <- runner.Close()
+	}()
+
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	select {
+	case err := <-closed:
+		require.NoError(t, err)
+	case <-timer.C:
+		t.Fatal("Runner.Close() did not return within 1s while cron script was running")
+	}
+}
+
 // recordingScriptLogs keeps every line per log source so a test can read a
 // script's output and its dependency lines together.
 type recordingScriptLogs struct {

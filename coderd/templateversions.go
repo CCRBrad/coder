@@ -46,6 +46,41 @@ import (
 	"github.com/coder/preview"
 )
 
+type txHTTPError struct {
+	status int
+	resp   codersdk.Response
+	cause  error
+}
+
+func (e *txHTTPError) Error() string {
+	if e.cause != nil {
+		return e.cause.Error()
+	}
+	return e.resp.Message
+}
+
+func (e *txHTTPError) Unwrap() error {
+	return e.cause
+}
+
+func writeSingleProvisionerJobFetchError(ctx context.Context, rw http.ResponseWriter, jobs []database.GetProvisionerJobsByIDsWithQueuePositionRow, err error) bool {
+	if err != nil {
+		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
+			Message: "Internal error fetching provisioner job.",
+			Detail:  err.Error(),
+		})
+		return true
+	}
+	if len(jobs) == 0 {
+		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
+			Message: "Internal error fetching provisioner job.",
+			Detail:  "no provisioner job returned",
+		})
+		return true
+	}
+	return false
+}
+
 // @Summary Get template version by ID
 // @ID get-template-version-by-id
 // @Security CoderSessionToken
@@ -62,11 +97,7 @@ func (api *API) templateVersion(rw http.ResponseWriter, r *http.Request) {
 		IDs:             []uuid.UUID{templateVersion.JobID},
 		StaleIntervalMS: provisionerdserver.StaleInterval.Milliseconds(),
 	})
-	if err != nil || len(jobs) == 0 {
-		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
-			Message: "Internal error fetching provisioner job.",
-			Detail:  err.Error(),
-		})
+	if writeSingleProvisionerJobFetchError(ctx, rw, jobs, err) {
 		return
 	}
 
@@ -194,11 +225,7 @@ func (api *API) patchTemplateVersion(rw http.ResponseWriter, r *http.Request) {
 		IDs:             []uuid.UUID{templateVersion.JobID},
 		StaleIntervalMS: provisionerdserver.StaleInterval.Milliseconds(),
 	})
-	if err != nil || len(jobs) == 0 {
-		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
-			Message: "Internal error fetching provisioner job.",
-			Detail:  err.Error(),
-		})
+	if writeSingleProvisionerJobFetchError(ctx, rw, jobs, err) {
 		return
 	}
 
@@ -793,11 +820,7 @@ func (api *API) fetchTemplateVersionDryRunJob(rw http.ResponseWriter, r *http.Re
 		})
 		return database.GetProvisionerJobsByIDsWithQueuePositionRow{}, false
 	}
-	if err != nil || len(jobs) == 0 {
-		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
-			Message: "Internal error fetching provisioner job.",
-			Detail:  err.Error(),
-		})
+	if writeSingleProvisionerJobFetchError(ctx, rw, jobs, err) {
 		return database.GetProvisionerJobsByIDsWithQueuePositionRow{}, false
 	}
 	job := jobs[0]
@@ -871,16 +894,22 @@ func (api *API) templateVersionsByTemplate(rw http.ResponseWriter, r *http.Reque
 			// query will not work.
 			_, err := store.GetTemplateVersionByID(ctx, paginationParams.AfterID)
 			if err != nil && xerrors.Is(err, sql.ErrNoRows) {
-				httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
-					Message: fmt.Sprintf("Record at \"after_id\" (%q) does not exists.", paginationParams.AfterID.String()),
-				})
-				return err
+				return &txHTTPError{
+					status: http.StatusBadRequest,
+					resp: codersdk.Response{
+						Message: fmt.Sprintf("Record at \"after_id\" (%q) does not exists.", paginationParams.AfterID.String()),
+					},
+					cause: err,
+				}
 			} else if err != nil {
-				httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
-					Message: "Internal error fetching template version at after_id.",
-					Detail:  err.Error(),
-				})
-				return err
+				return &txHTTPError{
+					status: http.StatusInternalServerError,
+					resp: codersdk.Response{
+						Message: "Internal error fetching template version at after_id.",
+						Detail:  err.Error(),
+					},
+					cause: err,
+				}
 			}
 		}
 
@@ -903,15 +932,17 @@ func (api *API) templateVersionsByTemplate(rw http.ResponseWriter, r *http.Reque
 			Archived:  archiveFilter,
 		})
 		if errors.Is(err, sql.ErrNoRows) {
-			httpapi.Write(ctx, rw, http.StatusOK, apiVersions)
-			return err
+			return nil
 		}
 		if err != nil {
-			httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
-				Message: "Internal error fetching template versions.",
-				Detail:  err.Error(),
-			})
-			return err
+			return &txHTTPError{
+				status: http.StatusInternalServerError,
+				resp: codersdk.Response{
+					Message: "Internal error fetching template versions.",
+					Detail:  err.Error(),
+				},
+				cause: err,
+			}
 		}
 
 		jobIDs := make([]uuid.UUID, 0, len(versions))
@@ -923,11 +954,14 @@ func (api *API) templateVersionsByTemplate(rw http.ResponseWriter, r *http.Reque
 			StaleIntervalMS: provisionerdserver.StaleInterval.Milliseconds(),
 		})
 		if err != nil {
-			httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
-				Message: "Internal error fetching provisioner job.",
-				Detail:  err.Error(),
-			})
-			return err
+			return &txHTTPError{
+				status: http.StatusInternalServerError,
+				resp: codersdk.Response{
+					Message: "Internal error fetching provisioner job.",
+					Detail:  err.Error(),
+				},
+				cause: err,
+			}
 		}
 		jobByID := map[string]database.GetProvisionerJobsByIDsWithQueuePositionRow{}
 		for _, job := range jobs {
@@ -937,10 +971,12 @@ func (api *API) templateVersionsByTemplate(rw http.ResponseWriter, r *http.Reque
 		for _, version := range versions {
 			job, exists := jobByID[version.JobID.String()]
 			if !exists {
-				httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
-					Message: fmt.Sprintf("Job %q doesn't exist for version %q.", version.JobID, version.ID),
-				})
-				return err
+				return &txHTTPError{
+					status: http.StatusInternalServerError,
+					resp: codersdk.Response{
+						Message: fmt.Sprintf("Job %q doesn't exist for version %q.", version.JobID, version.ID),
+					},
+				}
 			}
 
 			apiVersions = append(apiVersions, convertTemplateVersion(version, convertProvisionerJob(job), nil, nil))
@@ -949,6 +985,15 @@ func (api *API) templateVersionsByTemplate(rw http.ResponseWriter, r *http.Reque
 		return nil
 	}, nil)
 	if err != nil {
+		var httpErr *txHTTPError
+		if errors.As(err, &httpErr) {
+			httpapi.Write(ctx, rw, httpErr.status, httpErr.resp)
+			return
+		}
+		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
+			Message: "Internal error fetching template versions.",
+			Detail:  err.Error(),
+		})
 		return
 	}
 
@@ -993,11 +1038,7 @@ func (api *API) templateVersionByName(rw http.ResponseWriter, r *http.Request) {
 		IDs:             []uuid.UUID{templateVersion.JobID},
 		StaleIntervalMS: provisionerdserver.StaleInterval.Milliseconds(),
 	})
-	if err != nil || len(jobs) == 0 {
-		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
-			Message: "Internal error fetching provisioner job.",
-			Detail:  err.Error(),
-		})
+	if writeSingleProvisionerJobFetchError(ctx, rw, jobs, err) {
 		return
 	}
 	var matchedProvisioners *codersdk.MatchedProvisioners
@@ -1076,11 +1117,7 @@ func (api *API) templateVersionByOrganizationTemplateAndName(rw http.ResponseWri
 		IDs:             []uuid.UUID{templateVersion.JobID},
 		StaleIntervalMS: provisionerdserver.StaleInterval.Milliseconds(),
 	})
-	if err != nil || len(jobs) == 0 {
-		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
-			Message: "Internal error fetching provisioner job.",
-			Detail:  err.Error(),
-		})
+	if writeSingleProvisionerJobFetchError(ctx, rw, jobs, err) {
 		return
 	}
 
@@ -1180,11 +1217,7 @@ func (api *API) previousTemplateVersionByOrganizationTemplateAndName(rw http.Res
 		IDs:             []uuid.UUID{previousTemplateVersion.JobID},
 		StaleIntervalMS: provisionerdserver.StaleInterval.Milliseconds(),
 	})
-	if err != nil || len(jobs) == 0 {
-		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
-			Message: "Internal error fetching provisioner job.",
-			Detail:  err.Error(),
-		})
+	if writeSingleProvisionerJobFetchError(ctx, rw, jobs, err) {
 		return
 	}
 
@@ -1657,19 +1690,25 @@ func (api *API) postTemplateVersionsByOrganization(rw http.ResponseWriter, r *ht
 			UserVariableValues: req.UserVariableValues,
 		})
 		if err != nil {
-			httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
-				Message: "Internal error creating template version.",
-				Detail:  xerrors.Errorf("marshal job input: %w", err).Error(),
-			})
-			return err
+			return &txHTTPError{
+				status: http.StatusInternalServerError,
+				resp: codersdk.Response{
+					Message: "Internal error creating template version.",
+					Detail:  xerrors.Errorf("marshal job input: %w", err).Error(),
+				},
+				cause: err,
+			}
 		}
 		traceMetadataRaw, err := json.Marshal(tracing.MetadataFromContext(ctx))
 		if err != nil {
-			httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
-				Message: "Internal error creating template version.",
-				Detail:  xerrors.Errorf("marshal job metadata: %w", err).Error(),
-			})
-			return err
+			return &txHTTPError{
+				status: http.StatusInternalServerError,
+				resp: codersdk.Response{
+					Message: "Internal error creating template version.",
+					Detail:  xerrors.Errorf("marshal job metadata: %w", err).Error(),
+				},
+				cause: err,
+			}
 		}
 
 		provisionerJob, err = tx.InsertProvisionerJob(ctx, database.InsertProvisionerJobParams{
@@ -1691,11 +1730,14 @@ func (api *API) postTemplateVersionsByOrganization(rw http.ResponseWriter, r *ht
 			LogsOverflowed: false,
 		})
 		if err != nil {
-			httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
-				Message: "Internal error creating template version.",
-				Detail:  xerrors.Errorf("insert provisioner job: %w", err).Error(),
-			})
-			return err
+			return &txHTTPError{
+				status: http.StatusInternalServerError,
+				resp: codersdk.Response{
+					Message: "Internal error creating template version.",
+					Detail:  xerrors.Errorf("insert provisioner job: %w", err).Error(),
+				},
+				cause: err,
+			}
 		}
 
 		// Check for eligible provisioners. This allows us to return a warning to the user if they
@@ -1758,35 +1800,52 @@ func (api *API) postTemplateVersionsByOrganization(rw http.ResponseWriter, r *ht
 		})
 		if err != nil {
 			if database.IsUniqueViolation(err, database.UniqueTemplateVersionsTemplateIDNameKey) {
-				httpapi.Write(ctx, rw, http.StatusConflict, codersdk.Response{
-					Message: fmt.Sprintf("A template version with name %q already exists for this template.", req.Name),
-					Validations: []codersdk.ValidationError{{
-						Field:  "name",
-						Detail: "This value is already in use and should be unique.",
-					}},
-				})
-				return err
+				return &txHTTPError{
+					status: http.StatusConflict,
+					resp: codersdk.Response{
+						Message: fmt.Sprintf("A template version with name %q already exists for this template.", req.Name),
+						Validations: []codersdk.ValidationError{{
+							Field:  "name",
+							Detail: "This value is already in use and should be unique.",
+						}},
+					},
+					cause: err,
+				}
 			}
-			httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
-				Message: "Internal error creating template version.",
-				Detail:  xerrors.Errorf("insert template version: %w", err).Error(),
-			})
-			return err
+			return &txHTTPError{
+				status: http.StatusInternalServerError,
+				resp: codersdk.Response{
+					Message: "Internal error creating template version.",
+					Detail:  xerrors.Errorf("insert template version: %w", err).Error(),
+				},
+				cause: err,
+			}
 		}
 
 		templateVersion, err = tx.GetTemplateVersionByID(ctx, templateVersionID)
 		if err != nil {
-			httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
-				Message: "Internal error creating template version.",
-				Detail:  xerrors.Errorf("fetched inserted template version: %w", err).Error(),
-			})
-			return err
+			return &txHTTPError{
+				status: http.StatusInternalServerError,
+				resp: codersdk.Response{
+					Message: "Internal error creating template version.",
+					Detail:  xerrors.Errorf("fetched inserted template version: %w", err).Error(),
+				},
+				cause: err,
+			}
 		}
 
 		return nil
 	}, nil)
 	if err != nil {
-		// Each failure case in the tx should have already written a response.
+		var httpErr *txHTTPError
+		if errors.As(err, &httpErr) {
+			httpapi.Write(ctx, rw, httpErr.status, httpErr.resp)
+			return
+		}
+		httpapi.Write(ctx, rw, http.StatusInternalServerError, codersdk.Response{
+			Message: "Internal error creating template version.",
+			Detail:  err.Error(),
+		})
 		return
 	}
 	aReq.New = templateVersion
@@ -1807,7 +1866,8 @@ func (api *API) postTemplateVersionsByOrganization(rw http.ResponseWriter, r *ht
 }
 
 func (api *API) dynamicTemplateVersionTags(ctx context.Context, rw http.ResponseWriter, orgID uuid.UUID, owner uuid.UUID, file database.File, templateVariables []codersdk.VariableValue) (map[string]string, bool) {
-	ownerData, err := dynamicparameters.WorkspaceOwner(ctx, api.Database, orgID, owner)
+	//nolint:gocritic // Caller's template/organization authorization was already verified on the handler; scoped template-authoring tokens may lack user:read.
+	ownerData, err := dynamicparameters.WorkspaceOwner(dbauthz.AsSystemRestricted(ctx), api.Database, orgID, owner)
 	if err != nil {
 		if httpapi.Is404Error(err) {
 			httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{

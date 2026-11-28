@@ -23,11 +23,8 @@ func init() {
 }
 
 func envName(env string) string {
-	parts := strings.SplitN(env, "=", 1)
-	if len(parts) > 0 {
-		return parts[0]
-	}
-	return ""
+	key, _, _ := strings.Cut(env, "=")
+	return key
 }
 
 func isCanarySet(env []string) bool {

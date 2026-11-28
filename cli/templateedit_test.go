@@ -368,6 +368,13 @@ func TestTemplateEdit(t *testing.T) {
 						"--autostart-requirement-weekdays", "monday",
 					},
 				},
+				{
+					name: "AutostartDaysAllAllowed",
+					flags: []string{
+						"--autostart-requirement-weekdays", "all",
+					},
+					ok: true,
+				},
 			}
 
 			for _, c := range cases {
@@ -483,6 +490,13 @@ func TestTemplateEdit(t *testing.T) {
 					flags: []string{
 						"--autostop-requirement-weeks", "1",
 					},
+				},
+				{
+					name: "AutostartDaysAllAllowed",
+					flags: []string{
+						"--autostart-requirement-weekdays", "all",
+					},
+					ok: true,
 				},
 			}
 
@@ -946,5 +960,95 @@ func TestTemplateEdit(t *testing.T) {
 		assert.Equal(t, template.DisplayName, updated.DisplayName)
 		assert.Equal(t, template.Description, updated.Description)
 		assert.Equal(t, template.DeprecationMessage, updated.DeprecationMessage)
+	})
+
+	t.Run("PrivateFlag", func(t *testing.T) {
+		t.Parallel()
+		client := coderdtest.New(t, &coderdtest.Options{IncludeProvisionerDaemon: true})
+		owner := coderdtest.CreateFirstUser(t, client)
+		templateAdmin, _ := coderdtest.CreateAnotherUser(t, client, owner.OrganizationID, rbac.RoleTemplateAdmin())
+		version := coderdtest.CreateTemplateVersion(t, client, owner.OrganizationID, nil)
+		_ = coderdtest.AwaitTemplateVersionJobCompleted(t, client, version.ID)
+		template := coderdtest.CreateTemplate(t, client, owner.OrganizationID, version.ID)
+
+		for _, tc := range []struct {
+			name         string
+			flags        []string
+			wantPresent  bool
+			wantDisabled bool
+		}{
+			{
+				name:        "Omitted",
+				flags:       []string{"--display-name", "Updated"},
+				wantPresent: false,
+			},
+			{
+				name:         "ExplicitTrue",
+				flags:        []string{"--private=true"},
+				wantPresent:  true,
+				wantDisabled: true,
+			},
+			{
+				name:         "ExplicitFalse",
+				flags:        []string{"--private=false"},
+				wantPresent:  true,
+				wantDisabled: false,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				capturedBodies := make(chan []byte, 1)
+				proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/v2/templates/") {
+						body, err := io.ReadAll(r.Body)
+						_ = r.Body.Close()
+						assert.NoError(t, err)
+						capturedBodies <- body
+						r.Body = io.NopCloser(bytes.NewReader(body))
+					}
+					rp := httputil.NewSingleHostReverseProxy(client.URL)
+					tp := &http.Transport{}
+					defer tp.CloseIdleConnections()
+					rp.Transport = tp
+					rp.ServeHTTP(w, r)
+				}))
+				t.Cleanup(proxy.Close)
+
+				proxyURL, err := url.Parse(proxy.URL)
+				require.NoError(t, err)
+				proxyClient := codersdk.New(proxyURL, codersdk.WithHTTPClient(coderdtest.NewIsolatedHTTPClient(proxyURL)))
+				proxyClient.SetSessionToken(templateAdmin.SessionToken())
+				t.Cleanup(proxyClient.HTTPClient.CloseIdleConnections)
+
+				cmdArgs := append([]string{"templates", "edit", template.Name}, tc.flags...)
+				inv, root := clitest.New(t, cmdArgs...)
+				clitest.SetupConfig(t, proxyClient, root)
+
+				ctx := testutil.Context(t, testutil.WaitLong)
+				require.NoError(t, inv.WithContext(ctx).Run())
+
+				var body []byte
+				select {
+				case body = <-capturedBodies:
+				case <-ctx.Done():
+					t.Fatal("timed out waiting for UpdateTemplateMeta request")
+				}
+
+				var raw map[string]any
+				require.NoError(t, json.Unmarshal(body, &raw))
+				var req codersdk.UpdateTemplateMeta
+				require.NoError(t, json.Unmarshal(body, &req))
+
+				_, hasKey := raw["disable_everyone_group_access"]
+				if !tc.wantPresent {
+					assert.False(t, hasKey, "disable_everyone_group_access must be omitted when --private is not passed")
+					assert.Nil(t, req.DisableEveryoneGroupAccess)
+				} else {
+					assert.True(t, hasKey, "disable_everyone_group_access must be present when --private is passed")
+					require.NotNil(t, req.DisableEveryoneGroupAccess)
+					assert.Equal(t, tc.wantDisabled, *req.DisableEveryoneGroupAccess)
+				}
+			})
+		}
 	})
 }

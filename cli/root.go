@@ -1143,6 +1143,15 @@ func (o *OrganizationContext) Selected(inv *serpent.Invocation, client *codersdk
 	// Fetch the set of organizations the user is a member of.
 	orgs, err := client.OrganizationsByUser(inv.Context(), codersdk.Me)
 	if err != nil {
+		var sdkErr *codersdk.Error
+		if o.FlagSelect != "" && errors.As(err, &sdkErr) &&
+			(sdkErr.StatusCode() == http.StatusUnauthorized || sdkErr.StatusCode() == http.StatusForbidden) {
+			org, orgErr := client.OrganizationByName(inv.Context(), o.FlagSelect)
+			if orgErr != nil {
+				return codersdk.Organization{}, xerrors.Errorf("get organization %q: %w", o.FlagSelect, orgErr)
+			}
+			return org, nil
+		}
 		return codersdk.Organization{}, xerrors.Errorf("get organizations: %w", err)
 	}
 

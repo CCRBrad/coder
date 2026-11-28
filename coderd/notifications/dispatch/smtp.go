@@ -297,17 +297,12 @@ func (s *SMTPHandler) client(ctx context.Context, host string, port string) (*sm
 	}
 
 	smarthost := fmt.Sprintf("%s:%s", host, port)
-	useTLS := false
-
 	// Use TLS if known TLS port(s) are used or TLS is forced.
-	if port == "465" || s.cfg.ForceTLS {
-		useTLS = true
-
-		// STARTTLS is only used on plain connections to upgrade.
-		if s.cfg.TLS.StartTLS {
-			s.log.Warn(ctx, "STARTTLS is not allowed on TLS connections; disabling STARTTLS")
-			s.cfg.TLS.StartTLS = false
-		}
+	useTLS := port == "465" || s.cfg.ForceTLS.Value()
+	// STARTTLS is only used on plain connections to upgrade.
+	useStartTLS := s.cfg.TLS.StartTLS.Value() && !useTLS
+	if useTLS && s.cfg.TLS.StartTLS.Value() {
+		s.log.Warn(ctx, "STARTTLS is not allowed on TLS connections; disabling STARTTLS")
 	}
 
 	// Dial a TLS or plain connection to the smarthost.
@@ -324,7 +319,7 @@ func (s *SMTPHandler) client(ctx context.Context, host string, port string) (*sm
 	}
 
 	// If the connection is plain, and STARTTLS is configured, try to upgrade the connection.
-	if s.cfg.TLS.StartTLS {
+	if useStartTLS {
 		c, err = smtp.NewClientStartTLS(conn, tlsCfg)
 		if err != nil {
 			return nil, xerrors.Errorf("upgrade connection with STARTTLS: %w", err)

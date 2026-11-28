@@ -1,11 +1,13 @@
 package cachecompress
 
 import (
+	"bufio"
 	"bytes"
 	"compress/flate"
 	"compress/gzip"
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,7 +16,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
+	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/coder/coder/v2/testutil"
 )
 
@@ -258,4 +262,66 @@ func TestCompressorHeadings(t *testing.T) {
 	files, err := os.ReadDir(srcDir)
 	require.NoError(t, err)
 	require.Len(t, files, 1)
+}
+
+type writeHeaderCountingResponseWriter struct {
+	http.ResponseWriter
+	writeHeaderCalls int
+}
+
+func (w *writeHeaderCountingResponseWriter) WriteHeader(statusCode int) {
+	w.writeHeaderCalls++
+	w.ResponseWriter.WriteHeader(statusCode)
+}
+
+func (w *writeHeaderCountingResponseWriter) Flush() {
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (w *writeHeaderCountingResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if hijacker, ok := w.ResponseWriter.(http.Hijacker); ok {
+		return hijacker.Hijack()
+	}
+	return nil, nil, xerrors.New("underlying ResponseWriter does not implement http.Hijacker")
+}
+
+func TestServeRef_FallbackOnMissingCacheFile(t *testing.T) {
+	t.Parallel()
+
+	logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true})
+	tempDir := t.TempDir()
+	cacheDir := filepath.Join(tempDir, "cache")
+	require.NoError(t, os.MkdirAll(cacheDir, 0o700))
+	srcDir := filepath.Join(tempDir, "src")
+	require.NoError(t, os.MkdirAll(srcDir, 0o700))
+
+	const payload = "uncompressed payload"
+	require.NoError(t, os.WriteFile(filepath.Join(srcDir, "file.html"), []byte(payload), 0o600))
+
+	compressor := NewCompressor(logger, 5, cacheDir, http.FS(os.DirFS(srcDir)))
+
+	cref := ref{
+		key: cacheKey{
+			encoding: "gzip",
+			urlPath:  "/file.html",
+		},
+		done: make(chan struct{}),
+		err:  make(chan error),
+	}
+	close(cref.done)
+
+	ctx := testutil.Context(t, testutil.WaitShort)
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/file.html", nil)
+	rec := httptest.NewRecorder()
+	rw := &writeHeaderCountingResponseWriter{ResponseWriter: rec}
+
+	compressor.serveRef(rw, req, http.Header{}, cref)
+
+	require.Equal(t, 1, rw.writeHeaderCalls)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, payload, rec.Body.String())
+	require.Empty(t, rec.Header().Get("Content-Encoding"))
+	require.Empty(t, rec.Header().Values("Vary"))
 }

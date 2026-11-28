@@ -3,7 +3,6 @@ package connectionlog
 import (
 	"context"
 	"sync"
-	"testing"
 
 	"github.com/google/uuid"
 
@@ -54,7 +53,10 @@ func (m *FakeConnectionLogger) Upsert(_ context.Context, clog database.UpsertCon
 	return nil
 }
 
-func (m *FakeConnectionLogger) Contains(t testing.TB, expected database.UpsertConnectionLogParams) bool {
+func (m *FakeConnectionLogger) Contains(t interface {
+	Logf(format string, args ...any)
+}, expected database.UpsertConnectionLogParams,
+) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for idx, cl := range m.upsertions {

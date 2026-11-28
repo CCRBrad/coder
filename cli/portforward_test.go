@@ -20,6 +20,7 @@ import (
 	"github.com/coder/coder/v2/agent"
 	"github.com/coder/coder/v2/agent/agenttest"
 	agentproto "github.com/coder/coder/v2/agent/proto"
+	"github.com/coder/coder/v2/cli"
 	"github.com/coder/coder/v2/cli/clitest"
 	"github.com/coder/coder/v2/coderd/coderdtest"
 	"github.com/coder/coder/v2/coderd/database"
@@ -30,6 +31,56 @@ import (
 	"github.com/coder/coder/v2/testutil"
 	"github.com/coder/coder/v2/testutil/expecter"
 )
+
+func TestParsePortRange_65535(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		start string
+		end   string
+		want  []uint16
+	}{
+		{
+			name:  "RangeEndingAt65535",
+			start: "65534",
+			end:   "65535",
+			want:  []uint16{65534, 65535},
+		},
+		{
+			name:  "SinglePort65535",
+			start: "65535",
+			end:   "65535",
+			want:  []uint16{65535},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			type result struct {
+				ports []uint16
+				err   error
+			}
+			done := make(chan result, 1)
+			go func() {
+				ports, err := cli.ParsePortRange(tc.start, tc.end)
+				done <- result{ports: ports, err: err}
+			}()
+
+			timer := time.NewTimer(time.Second)
+			defer timer.Stop()
+			select {
+			case res := <-done:
+				require.NoError(t, res.err)
+				require.Equal(t, tc.want, res.ports)
+			case <-timer.C:
+				t.Fatalf("ParsePortRange(%q, %q) did not finish within 1s", tc.start, tc.end)
+			}
+		})
+	}
+}
 
 func TestPortForward_None(t *testing.T) {
 	t.Parallel()

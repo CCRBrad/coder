@@ -455,13 +455,13 @@ func parseSrcDestPorts(in string) ([]portForwardSpec, error) {
 		localAddr = parsedAddr
 	}
 
-	local, err := parsePortRange(groups[3], groups[5])
+	local, err := ParsePortRange(groups[3], groups[5])
 	if err != nil {
 		return nil, xerrors.Errorf("parse local port range from %q: %w", in, err)
 	}
 	remote := local
 	if groups[7] != "" {
-		remote, err = parsePortRange(groups[7], groups[9])
+		remote, err = ParsePortRange(groups[7], groups[9])
 		if err != nil {
 			return nil, xerrors.Errorf("parse remote port range from %q: %w", in, err)
 		}
@@ -480,7 +480,8 @@ func parseSrcDestPorts(in string) ([]portForwardSpec, error) {
 	return out, nil
 }
 
-func parsePortRange(s, e string) ([]uint16, error) {
+// ParsePortRange parses a start and optional end port string into an inclusive range of ports.
+func ParsePortRange(s, e string) ([]uint16, error) {
 	start, err := parsePort(s)
 	if err != nil {
 		return nil, xerrors.Errorf("parse range start port from %q: %w", s, err)
@@ -495,9 +496,12 @@ func parsePortRange(s, e string) ([]uint16, error) {
 	if end < start {
 		return nil, xerrors.Errorf("range end port %v is less than start port %v", end, start)
 	}
-	var ports []uint16
-	for i := start; i <= end; i++ {
-		ports = append(ports, i)
+	ports := make([]uint16, 0, int(end)-int(start)+1)
+	for p := start; ; p++ {
+		ports = append(ports, p)
+		if p == end {
+			break
+		}
 	}
 	return ports, nil
 }

@@ -1557,6 +1557,95 @@ cli_overrides_file_var: from-file`)
 			require.Equal(t, "from-cli-override", varMap["cli_overrides_file_var"])
 		})
 	})
+
+	t.Run("WithoutUserReadScope", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := testutil.Context(t, testutil.WaitLong)
+		client := coderdtest.New(t, &coderdtest.Options{IncludeProvisionerDaemon: true})
+		owner := coderdtest.CreateFirstUser(t, client)
+		templateAdmin, _ := coderdtest.CreateAnotherUser(t, client, owner.OrganizationID, rbac.RoleTemplateAdmin())
+
+		org, err := client.Organization(ctx, owner.OrganizationID)
+		require.NoError(t, err)
+
+		tok, err := templateAdmin.CreateToken(ctx, codersdk.Me, codersdk.CreateTokenRequest{
+			Lifetime: time.Hour,
+			Scopes: []codersdk.APIKeyScope{
+				codersdk.APIKeyScopeOrganizationRead,
+				codersdk.APIKeyScopeCoderTemplatesAuthor,
+				codersdk.APIKeyScopeCoderTemplatesBuild,
+			},
+		})
+		require.NoError(t, err)
+
+		scopedClient := codersdk.New(client.URL, codersdk.WithHTTPClient(coderdtest.NewIsolatedHTTPClient(client.URL)))
+		scopedClient.SetSessionToken(tok.Key)
+		t.Cleanup(scopedClient.HTTPClient.CloseIdleConnections)
+
+		_, err = scopedClient.OrganizationsByUser(ctx, codersdk.Me)
+		require.Error(t, err, "scoped token without user:read must fail OrganizationsByUser")
+
+		source := clitest.CreateTemplateVersionSource(t, &echo.Responses{
+			Parse:          echo.ParseComplete,
+			ProvisionApply: echo.ApplyComplete,
+		})
+
+		t.Run("SingleOrgWithoutFlag", func(t *testing.T) {
+			t.Parallel()
+			v := coderdtest.CreateTemplateVersion(t, client, owner.OrganizationID, nil)
+			_ = coderdtest.AwaitTemplateVersionJobCompleted(t, client, v.ID)
+			tpl := coderdtest.CreateTemplate(t, client, owner.OrganizationID, v.ID, func(req *codersdk.CreateTemplateRequest) {
+				req.Name = "scoped-no-org"
+				req.UseClassicParameterFlow = new(true)
+			})
+
+			inv, root := clitest.New(t, "templates", "push", tpl.Name,
+				"--yes",
+				"--directory", source,
+				"--test.provisioner", string(database.ProvisionerTypeEcho),
+				"--name", "v2",
+			)
+			clitest.SetupConfig(t, scopedClient, root)
+			subCtx := testutil.Context(t, testutil.WaitLong)
+			require.NoError(t, inv.WithContext(subCtx).Run())
+
+			versions, err := client.TemplateVersionsByTemplate(subCtx, codersdk.TemplateVersionsByTemplateRequest{
+				TemplateID: tpl.ID,
+			})
+			require.NoError(t, err)
+			require.Len(t, versions, 2)
+			assert.Equal(t, "v2", versions[1].Name)
+		})
+
+		t.Run("WithOrgFlag", func(t *testing.T) {
+			t.Parallel()
+			v := coderdtest.CreateTemplateVersion(t, client, owner.OrganizationID, nil)
+			_ = coderdtest.AwaitTemplateVersionJobCompleted(t, client, v.ID)
+			tpl := coderdtest.CreateTemplate(t, client, owner.OrganizationID, v.ID, func(req *codersdk.CreateTemplateRequest) {
+				req.Name = "scoped-with-org"
+				req.UseClassicParameterFlow = new(true)
+			})
+
+			inv, root := clitest.New(t, "templates", "push", tpl.Name,
+				"--yes",
+				"--org", org.Name,
+				"--directory", source,
+				"--test.provisioner", string(database.ProvisionerTypeEcho),
+				"--name", "v2",
+			)
+			clitest.SetupConfig(t, scopedClient, root)
+			subCtx := testutil.Context(t, testutil.WaitLong)
+			require.NoError(t, inv.WithContext(subCtx).Run())
+
+			versions, err := client.TemplateVersionsByTemplate(subCtx, codersdk.TemplateVersionsByTemplateRequest{
+				TemplateID: tpl.ID,
+			})
+			require.NoError(t, err)
+			require.Len(t, versions, 2)
+			assert.Equal(t, "v2", versions[1].Name)
+		})
+	})
 }
 
 func createEchoResponsesWithTemplateVariables(templateVariables []*proto.TemplateVariable) *echo.Responses {

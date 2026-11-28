@@ -2263,6 +2263,7 @@ func (api *API) watchWorkspace(
 					Detail:  err.Error(),
 				},
 			})
+			return
 		}
 		_ = sendEvent(codersdk.ServerSentEvent{
 			Type: codersdk.ServerSentEventTypeData,

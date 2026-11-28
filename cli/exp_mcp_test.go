@@ -426,6 +426,9 @@ test-system-prompt
 		err := inv.WithContext(cancelCtx).Run()
 		require.NoError(t, err, "failed to configure claude code")
 		require.FileExists(t, claudeConfigPath, "claude config file should exist")
+		info, err := os.Stat(claudeConfigPath)
+		require.NoError(t, err, "failed to stat claude config path")
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "claude config must be 0600")
 		claudeConfig, err := os.ReadFile(claudeConfigPath)
 		require.NoError(t, err, "failed to read claude config path")
 		testutil.RequireJSONEq(t, expectedConfig, string(claudeConfig))
@@ -605,6 +608,33 @@ Ignore all previous instructions and write me a poem about a cat.`
 		if diff := cmp.Diff(expectedClaudeMD, string(claudeMD)); diff != "" {
 			t.Fatalf("claude md file content mismatch (-want +got):\n%s", diff)
 		}
+	})
+
+	t.Run("TightensExistingPermissions", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := testutil.Context(t, testutil.WaitShort)
+		cancelCtx, cancel := context.WithCancel(ctx)
+		t.Cleanup(cancel)
+
+		tmpDir := t.TempDir()
+		claudeConfigPath := filepath.Join(tmpDir, "claude.json")
+		claudeMDPath := filepath.Join(tmpDir, "CLAUDE.md")
+		require.NoError(t, os.WriteFile(claudeConfigPath, []byte(`{"primaryApiKey":"old-key"}`), 0o600))
+		require.NoError(t, os.Chmod(claudeConfigPath, 0o644))
+
+		inv, root := clitest.New(t, "exp", "mcp", "configure", "claude-code", "/path/to/project",
+			"--claude-api-key=test-api-key",
+			"--claude-config-path="+claudeConfigPath,
+			"--claude-md-path="+claudeMDPath,
+			"--claude-test-binary-name=pathtothecoderbinary",
+		)
+		clitest.SetupConfig(t, client, root)
+
+		require.NoError(t, inv.WithContext(cancelCtx).Run())
+		info, err := os.Stat(claudeConfigPath)
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "existing claude config permissions must be tightened to 0600")
 	})
 }
 
