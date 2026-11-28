@@ -70,20 +70,3 @@ export const RadixOutsideBox: StoryObj = {
 		</Tabs>
 	),
 };
-
-export const RadixCompact: StoryObj = {
-	render: () => (
-		<Tabs defaultValue="a">
-			<TabsList variant="outsideBox" size="compact">
-				<TabsTrigger value="a">Alpha</TabsTrigger>
-				<TabsTrigger value="b">Beta</TabsTrigger>
-			</TabsList>
-			<TabsContent value="a" className="p-4">
-				Panel A
-			</TabsContent>
-			<TabsContent value="b" className="p-4">
-				Panel B
-			</TabsContent>
-		</Tabs>
-	),
-};

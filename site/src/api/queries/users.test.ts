@@ -5,7 +5,13 @@ import type {
 	UserAppearanceSettings,
 } from "#/api/typesGenerated";
 import { defaultMetadataManager } from "#/hooks/useEmbeddedMetadata";
-import { logout, myAppearanceKey, updateAppearanceSettings } from "./users";
+import {
+	logout,
+	myAppearanceKey,
+	updateAppearanceSettings,
+	validatePassword,
+	validatePasswordKey,
+} from "./users";
 
 const appearanceSettings = (
 	overrides: Partial<UserAppearanceSettings> = {},
@@ -143,5 +149,17 @@ describe("logout", () => {
 
 		expect(clearMetadataByKey).toHaveBeenCalledWith("user");
 		expect(clearMetadataByKey).toHaveBeenCalledWith("experiments");
+	});
+});
+
+describe("validatePassword", () => {
+	it("hashes passwords in query keys alongside validatePasswordKey", () => {
+		const secret = "My$ecretP@ss99";
+		const options = validatePassword("salt-1", secret);
+
+		expect(options.queryKey).toEqual(validatePasswordKey("salt-1", secret));
+		expect(JSON.stringify(options.queryKey)).not.toContain(secret);
+		expect(options.enabled).toBe(true);
+		expect(options.gcTime).toBe(0);
 	});
 });

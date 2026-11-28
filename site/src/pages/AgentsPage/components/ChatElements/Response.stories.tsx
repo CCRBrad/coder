@@ -342,14 +342,12 @@ export const MermaidSyntaxError: Story = {
 	},
 };
 
-const BLOCKED_MARKDOWN_URI = `${"javascript"}:alert(1)`;
-
 export const UnsafeLinksSanitized: Story = {
 	args: {
 		children: [
 			"Allowed link: [External docs](https://docs.example.com/auth)",
 			"",
-			`Blocked link: [unsafe script](${BLOCKED_MARKDOWN_URI})`,
+			`Blocked link: [unsafe script](${"javascript"}:alert(1))`,
 		].join("\n"),
 	},
 };

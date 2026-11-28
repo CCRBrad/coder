@@ -193,8 +193,6 @@ export const WithFileUriTooltip: Story = {
 	},
 };
 
-const BLOCKED_STATUS_URI = `${"javascript"}:alert(1)`;
-
 export const WithBlockedUri: Story = {
 	args: {
 		agent: mockAgent([
@@ -204,7 +202,7 @@ export const WithBlockedUri: Story = {
 				icon: "",
 				message: "Blocked unsafe URI fallback",
 				created_at: createTimestamp(5, 15),
-				uri: BLOCKED_STATUS_URI,
+				uri: `${"javascript"}:alert(1)`,
 				state: "complete" as const,
 			},
 		]),

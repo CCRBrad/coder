@@ -613,8 +613,6 @@ export const SessionTokenLinkBlocked: Story = {
 	},
 };
 
-const BLOCKED_STATUS_URI = `${"javascript"}:alert(1)`;
-
 export const AppStatusFileUri: Story = {
 	args: {
 		workspaces: [
@@ -664,7 +662,7 @@ export const AppStatusBlockedUri: Story = {
 					...MockWorkspaceAppStatus,
 					id: "status-blocked",
 					workspace_id: "ws-status-blocked",
-					uri: BLOCKED_STATUS_URI,
+					uri: `${"javascript"}:alert(1)`,
 				},
 			},
 		],

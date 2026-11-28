@@ -186,16 +186,15 @@ export const DisableInvalidTemplate: Story = {
 	},
 };
 
-export const PartiallyDisabledGroup: Story = {
+export const AllDisabledGroup: Story = {
 	parameters: {
 		queries: [
 			{
 				key: userNotificationPreferencesKey(MockUserOwner.id),
-				data: MockNotificationPreferences.map((pref) =>
-					pref.id === "381df2a9-c0c0-4749-420f-80a9280c66f9"
-						? { ...pref, disabled: true }
-						: { ...pref, disabled: false },
-				),
+				data: MockNotificationPreferences.map((pref) => ({
+					...pref,
+					disabled: true,
+				})),
 			},
 			{
 				key: systemNotificationTemplatesKey,

@@ -40,15 +40,9 @@ const tabsListVariants = cva("flex flex-wrap items-center", {
 				"[&_[data-slot=tabs-trigger]]:px-1",
 			),
 		},
-		size: {
-			default: "",
-			compact:
-				"[&_[data-slot=tabs-trigger]]:py-1.5 [&_[data-slot=tabs-trigger]]:text-xs",
-		},
 	},
 	defaultVariants: {
 		variant: "outsideBox",
-		size: "default",
 	},
 });
 type TabsListProps = React.ComponentProps<typeof TabsPrimitive.List> &
@@ -59,7 +53,6 @@ type TabsListProps = React.ComponentProps<typeof TabsPrimitive.List> &
 export const TabsList = ({
 	className,
 	variant,
-	size,
 	overflowKebabMenu = false,
 	ref,
 	...props
@@ -69,7 +62,7 @@ export const TabsList = ({
 			ref={ref}
 			data-slot="tabs-list"
 			className={cn(
-				tabsListVariants({ variant, size }),
+				tabsListVariants({ variant }),
 				overflowKebabMenu && "min-w-0 w-full max-w-full flex-nowrap",
 				className,
 			)}

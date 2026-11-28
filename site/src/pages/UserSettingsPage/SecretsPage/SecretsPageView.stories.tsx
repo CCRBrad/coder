@@ -187,7 +187,7 @@ export const EditDialogOpened: Story = {
 };
 
 export const EditSecretNewValueRevealed: Story = {
-	// Replaces the saved secret value and reveals it to verify edit-mode masking toggle.
+	// Reveals a replacement secret value so the screenshot captures plaintext mode in the edit dialog.
 	play: async ({ canvasElement }) => {
 		const { user, dialog } = await openEditDialog(
 			canvasElement,

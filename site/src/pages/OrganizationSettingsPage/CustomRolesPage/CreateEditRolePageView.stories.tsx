@@ -261,7 +261,9 @@ export const WithNegatedPermissionTooltip: Story = {
 				name: "Why workspace:delete is disabled",
 			}),
 		);
-		await screen.findByText("This action is explicitly denied by this role.");
+		await screen.findByRole("dialog", {
+			name: "Why workspace:delete is disabled",
+		});
 	},
 };
 

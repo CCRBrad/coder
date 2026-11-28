@@ -174,7 +174,7 @@ describe("WorkspaceNotifications", () => {
 
 		renderWorkspaceNotifications(mockSafeTroubleshootingWorkspace);
 
-		await user.click(screen.getByTestId("warning-notifications"));
+		await user.click(screen.getByRole("button", { name: "1 notification" }));
 		await user.click(
 			await screen.findByRole("button", { name: "Troubleshooting" }),
 		);
@@ -192,7 +192,7 @@ describe("WorkspaceNotifications", () => {
 
 		renderWorkspaceNotifications(mockBlockedTroubleshootingWorkspace);
 
-		await user.click(screen.getByTestId("warning-notifications"));
+		await user.click(screen.getByRole("button", { name: "1 notification" }));
 		await screen.findByText("A startup script has failed");
 
 		expect(
@@ -207,7 +207,7 @@ describe("WorkspaceNotifications", () => {
 
 		renderWorkspaceNotifications(mockMixedAgentsWorkspace);
 
-		await user.click(screen.getByTestId("warning-notifications"));
+		await user.click(screen.getByRole("button", { name: "1 notification" }));
 		await user.click(
 			await screen.findByRole("button", { name: "Troubleshooting" }),
 		);

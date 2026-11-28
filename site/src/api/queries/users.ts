@@ -103,7 +103,7 @@ const hashPasswordCacheKey = (salt: string, password: string): string => {
 	return `${salt}-${(hash >>> 0).toString(16)}-${password.length.toString(16)}`;
 };
 
-const validatePasswordKey = (cacheSalt: string, password: string) =>
+export const validatePasswordKey = (cacheSalt: string, password: string) =>
 	["validatePassword", hashPasswordCacheKey(cacheSalt, password)] as const;
 
 export const validatePassword = (

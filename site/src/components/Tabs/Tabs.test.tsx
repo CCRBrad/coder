@@ -1,5 +1,4 @@
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import {
 	LinkTabs,
@@ -68,26 +67,5 @@ describe("Tabs (Radix)", () => {
 			"data-state",
 			"active",
 		);
-	});
-
-	it("switches active panel when clicking tabs in a compact TabsList", async () => {
-		const user = userEvent.setup();
-		render(
-			<Tabs defaultValue="a">
-				<TabsList variant="outsideBox" size="compact" aria-label="Compact">
-					<TabsTrigger value="a" className="font-medium">
-						Alpha
-					</TabsTrigger>
-					<TabsTrigger value="b" className="font-medium">
-						Beta
-					</TabsTrigger>
-				</TabsList>
-				<TabsContent value="a">Panel A</TabsContent>
-				<TabsContent value="b">Panel B</TabsContent>
-			</Tabs>,
-		);
-
-		await user.click(screen.getByRole("tab", { name: "Beta" }));
-		expect(screen.getByRole("tabpanel")).toHaveTextContent("Panel B");
 	});
 });
