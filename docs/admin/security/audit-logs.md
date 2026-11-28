@@ -1086,7 +1086,7 @@ You may choose to run a `VACUUM` or `VACUUM FULL` operation on the audit logs ta
 After the vacuum completes, scale coderd back up:
 
 ```sh
-kubectl scale deployment coder --replicas= -n coder
+kubectl scale deployment coder --replicas=1 -n coder
 ```
 
 ### Backup/Archive
