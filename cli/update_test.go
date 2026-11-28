@@ -356,6 +356,84 @@ func TestUpdate(t *testing.T) {
 			require.Contains(t, buildParams, codersdk.WorkspaceBuildParameter{Name: "region", Value: "eu-west"})
 		})
 	})
+
+	t.Run("UpToDateWithParameterFlag", func(t *testing.T) {
+		t.Parallel()
+
+		client := coderdtest.New(t, &coderdtest.Options{IncludeProvisionerDaemon: true})
+		owner := coderdtest.CreateFirstUser(t, client)
+		member, _ := coderdtest.CreateAnotherUser(t, client, owner.OrganizationID)
+		version := coderdtest.CreateTemplateVersion(t, client, owner.OrganizationID,
+			prepareEchoResponses([]*proto.RichParameter{
+				{Name: "mutable_param", Type: "string", Mutable: true, DefaultValue: "initial"},
+			}))
+		coderdtest.AwaitTemplateVersionJobCompleted(t, client, version.ID)
+		template := coderdtest.CreateTemplate(t, client, owner.OrganizationID, version.ID)
+
+		ws := coderdtest.CreateWorkspace(t, member, template.ID, func(cwr *codersdk.CreateWorkspaceRequest) {
+			cwr.Name = "my-workspace"
+			cwr.RichParameterValues = []codersdk.WorkspaceBuildParameter{
+				{Name: "mutable_param", Value: "initial"},
+			}
+		})
+		coderdtest.AwaitWorkspaceBuildJobCompleted(t, client, ws.LatestBuild.ID)
+		require.False(t, ws.Outdated)
+
+		ctx := testutil.Context(t, testutil.WaitLong)
+		inv, root := clitest.New(t, "update", ws.Name, "--parameter", "mutable_param=updated", "-y")
+		clitest.SetupConfig(t, member, root)
+		require.NoError(t, inv.WithContext(ctx).Run())
+
+		ws, err := member.WorkspaceByOwnerAndName(ctx, codersdk.Me, ws.Name, codersdk.WorkspaceOptions{})
+		require.NoError(t, err)
+		require.Equal(t, int32(3), ws.LatestBuild.BuildNumber)
+		buildParams, err := member.WorkspaceBuildParameters(ctx, ws.LatestBuild.ID)
+		require.NoError(t, err)
+		require.Contains(t, buildParams, codersdk.WorkspaceBuildParameter{Name: "mutable_param", Value: "updated"})
+	})
+
+	t.Run("UpToDateWithRichParameterFile", func(t *testing.T) {
+		t.Parallel()
+
+		client := coderdtest.New(t, &coderdtest.Options{IncludeProvisionerDaemon: true})
+		owner := coderdtest.CreateFirstUser(t, client)
+		member, _ := coderdtest.CreateAnotherUser(t, client, owner.OrganizationID)
+		version := coderdtest.CreateTemplateVersion(t, client, owner.OrganizationID,
+			prepareEchoResponses([]*proto.RichParameter{
+				{Name: "mutable_param", Type: "string", Mutable: true, DefaultValue: "initial"},
+			}))
+		coderdtest.AwaitTemplateVersionJobCompleted(t, client, version.ID)
+		template := coderdtest.CreateTemplate(t, client, owner.OrganizationID, version.ID)
+
+		ws := coderdtest.CreateWorkspace(t, member, template.ID, func(cwr *codersdk.CreateWorkspaceRequest) {
+			cwr.Name = "my-workspace"
+			cwr.RichParameterValues = []codersdk.WorkspaceBuildParameter{
+				{Name: "mutable_param", Value: "initial"},
+			}
+		})
+		coderdtest.AwaitWorkspaceBuildJobCompleted(t, client, ws.LatestBuild.ID)
+		require.False(t, ws.Outdated)
+
+		tempDir := t.TempDir()
+		removeTmpDirUntilSuccessAfterTest(t, tempDir)
+		parameterFile, err := os.CreateTemp(tempDir, "testParameterFile*.yaml")
+		require.NoError(t, err)
+		_, err = parameterFile.WriteString("mutable_param: from-file\n")
+		require.NoError(t, err)
+		require.NoError(t, parameterFile.Close())
+
+		ctx := testutil.Context(t, testutil.WaitLong)
+		inv, root := clitest.New(t, "update", ws.Name, "--rich-parameter-file", parameterFile.Name(), "-y")
+		clitest.SetupConfig(t, member, root)
+		require.NoError(t, inv.WithContext(ctx).Run())
+
+		ws, err = member.WorkspaceByOwnerAndName(ctx, codersdk.Me, ws.Name, codersdk.WorkspaceOptions{})
+		require.NoError(t, err)
+		require.Equal(t, int32(3), ws.LatestBuild.BuildNumber)
+		buildParams, err := member.WorkspaceBuildParameters(ctx, ws.LatestBuild.ID)
+		require.NoError(t, err)
+		require.Contains(t, buildParams, codersdk.WorkspaceBuildParameter{Name: "mutable_param", Value: "from-file"})
+	})
 }
 
 func TestUpdateWithRichParameters(t *testing.T) {

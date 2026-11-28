@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
@@ -1313,16 +1314,22 @@ func preToolUseConsumer(t *testing.T, response func(agenthooks.PreToolUseData) s
 	t.Helper()
 	consumer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request agenthooks.Request
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
-		if request.Type != agenthooks.EventPreToolUse {
-			_, err := w.Write([]byte(`{}`))
-			require.NoError(t, err)
+		if err := json.NewDecoder(r.Body).Decode(&request); !assert.NoError(t, err) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		data := decodeHookData[agenthooks.PreToolUseData](t, request)
-		var err error
+		if request.Type != agenthooks.EventPreToolUse {
+			_, err := w.Write([]byte(`{}`))
+			assert.NoError(t, err)
+			return
+		}
+		data, err := decodeHookDataErr[agenthooks.PreToolUseData](request)
+		if !assert.NoError(t, err) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		_, err = w.Write([]byte(response(data)))
-		require.NoError(t, err)
+		assert.NoError(t, err)
 	}))
 	t.Cleanup(consumer.Close)
 	return consumer

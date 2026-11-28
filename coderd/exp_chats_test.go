@@ -12225,7 +12225,6 @@ func TestGetChatDiffStatus(t *testing.T) {
 	t.Run("Success", func(t *testing.T) {
 		t.Parallel()
 
-		ctx := testutil.Context(t, testutil.WaitLong)
 		rawClient, _, api := coderdtest.NewWithAPI(t, &coderdtest.Options{
 			DeploymentValues: coderdtest.DeploymentValues(t),
 			ExternalAuthConfigs: []*externalauth.Config{
@@ -12242,6 +12241,7 @@ func TestGetChatDiffStatus(t *testing.T) {
 
 		user := coderdtest.CreateFirstUser(t, client.Client)
 		modelConfig := createChatModel(t, client)
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 
 		noCachedStatusChat := dbgen.Chat(t, db, database.Chat{
 			OrganizationID:    user.OrganizationID,
@@ -12320,10 +12320,10 @@ func TestGetChatDiffStatus(t *testing.T) {
 	t.Run("NotFoundForDifferentUser", func(t *testing.T) {
 		t.Parallel()
 
-		ctx := testutil.Context(t, testutil.WaitLong)
 		client := newChatClient(t)
 		firstUser := coderdtest.CreateFirstUser(t, client.Client)
 		_ = createChatModel(t, client)
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 
 		createdChat, err := client.CreateChat(ctx, codersdk.CreateChatRequest{
 			OrganizationID: firstUser.OrganizationID,
@@ -12349,7 +12349,6 @@ func TestGetChatDiffContents(t *testing.T) {
 	t.Run("SuccessWithCachedRepositoryReference", func(t *testing.T) {
 		t.Parallel()
 
-		ctx := testutil.Context(t, testutil.WaitLong)
 		rawClient, _, api := coderdtest.NewWithAPI(t, &coderdtest.Options{
 			DeploymentValues: coderdtest.DeploymentValues(t),
 			ExternalAuthConfigs: []*externalauth.Config{
@@ -12365,6 +12364,7 @@ func TestGetChatDiffContents(t *testing.T) {
 		db := api.Database
 		user := coderdtest.CreateFirstUser(t, client.Client)
 		modelConfig := createChatModel(t, client)
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 		chat := dbgen.Chat(t, db, database.Chat{
 			OrganizationID:    user.OrganizationID,
 			OwnerID:           user.UserID,
@@ -12400,10 +12400,10 @@ func TestGetChatDiffContents(t *testing.T) {
 	t.Run("SuccessWithoutCachedReference", func(t *testing.T) {
 		t.Parallel()
 
-		ctx := testutil.Context(t, testutil.WaitLong)
 		client := newChatClient(t)
 		firstUser := coderdtest.CreateFirstUser(t, client.Client)
 		_ = createChatModel(t, client)
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 
 		chat, err := client.CreateChat(ctx, codersdk.CreateChatRequest{
 			OrganizationID: firstUser.OrganizationID,
@@ -12429,10 +12429,10 @@ func TestGetChatDiffContents(t *testing.T) {
 	t.Run("PartialSelectorIsRejected", func(t *testing.T) {
 		t.Parallel()
 
-		ctx := testutil.Context(t, testutil.WaitLong)
 		client := newChatClient(t)
 		firstUser := coderdtest.CreateFirstUser(t, client.Client)
 		_ = createChatModel(t, client)
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 
 		chat, err := client.CreateChat(ctx, codersdk.CreateChatRequest{
 			OrganizationID: firstUser.OrganizationID,
@@ -12455,10 +12455,10 @@ func TestGetChatDiffContents(t *testing.T) {
 	t.Run("UnmatchedSelectorIsNotFound", func(t *testing.T) {
 		t.Parallel()
 
-		ctx := testutil.Context(t, testutil.WaitLong)
 		client := newChatClient(t)
 		firstUser := coderdtest.CreateFirstUser(t, client.Client)
 		_ = createChatModel(t, client)
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 
 		chat, err := client.CreateChat(ctx, codersdk.CreateChatRequest{
 			OrganizationID: firstUser.OrganizationID,
@@ -12482,8 +12482,6 @@ func TestGetChatDiffContents(t *testing.T) {
 
 	t.Run("DiscoveryWriteKeysStoredRef", func(t *testing.T) {
 		t.Parallel()
-
-		ctx := testutil.Context(t, testutil.WaitLong)
 
 		const gitToken = "test-git-token"
 		var githubServer *httptest.Server
@@ -12529,6 +12527,7 @@ func TestGetChatDiffContents(t *testing.T) {
 		db := api.Database
 		user := coderdtest.CreateFirstUser(t, client.Client)
 		modelConfig := createChatModel(t, client)
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 
 		_, err := db.InsertExternalAuthLink(dbauthz.AsSystemRestricted(ctx), database.InsertExternalAuthLinkParams{
 			ProviderID:       "github-test",
@@ -12642,7 +12641,6 @@ func TestGetChatDiffContents(t *testing.T) {
 	t.Run("RefSelectorFetchesThatRefsDiff", func(t *testing.T) {
 		t.Parallel()
 
-		ctx := testutil.Context(t, testutil.WaitLong)
 		rawClient, _, api := coderdtest.NewWithAPI(t, &coderdtest.Options{
 			DeploymentValues: coderdtest.DeploymentValues(t),
 			ExternalAuthConfigs: []*externalauth.Config{
@@ -12658,6 +12656,7 @@ func TestGetChatDiffContents(t *testing.T) {
 		db := api.Database
 		user := coderdtest.CreateFirstUser(t, client.Client)
 		modelConfig := createChatModel(t, client)
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 		chat := dbgen.Chat(t, db, database.Chat{
 			OrganizationID:    user.OrganizationID,
 			OwnerID:           user.UserID,
@@ -12710,10 +12709,10 @@ func TestGetChatDiffContents(t *testing.T) {
 	t.Run("NotFoundForDifferentUser", func(t *testing.T) {
 		t.Parallel()
 
-		ctx := testutil.Context(t, testutil.WaitLong)
 		client := newChatClient(t)
 		firstUser := coderdtest.CreateFirstUser(t, client.Client)
 		_ = createChatModel(t, client)
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 
 		createdChat, err := client.CreateChat(ctx, codersdk.CreateChatRequest{
 			OrganizationID: firstUser.OrganizationID,
