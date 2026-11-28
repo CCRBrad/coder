@@ -60,14 +60,9 @@ const LoginOauthDevicePageWithState: React.FC<{ state: string }> = ({
 		refetchOnWindowFocus: false,
 	});
 
-	const rawRedirectUrl = exchangeExternalAuthDeviceQuery.data?.redirect_url;
-	// Guard against non-leading-slash paths returned by sanitizeRedirect for schemes like javascript:.
-	const candidateRedirect = rawRedirectUrl
-		? sanitizeRedirect(rawRedirectUrl)
-		: "/";
-	const safeRedirectUrl = candidateRedirect.startsWith("/")
-		? candidateRedirect
-		: "/";
+	const safeRedirectUrl = sanitizeRedirect(
+		exchangeExternalAuthDeviceQuery.data?.redirect_url,
+	);
 
 	useEffect(() => {
 		if (!exchangeExternalAuthDeviceQuery.isSuccess) {
