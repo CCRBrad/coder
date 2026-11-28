@@ -604,11 +604,12 @@ func validateResponse(eventType agenthooks.EventType, response agenthooks.Respon
 		if len(inputOverride) == 0 || bytes.Equal(inputOverride, []byte("null")) {
 			return xerrors.New("allow decision requires input_override")
 		}
-		if eventType == agenthooks.EventUserPromptSubmit {
+		switch eventType {
+		case agenthooks.EventUserPromptSubmit:
 			if err := validateUserPromptSubmitOverride(inputOverride); err != nil {
 				return err
 			}
-		} else if eventType == agenthooks.EventPreToolUse {
+		case agenthooks.EventPreToolUse:
 			if err := validatePreToolUseOverride(inputOverride); err != nil {
 				return err
 			}

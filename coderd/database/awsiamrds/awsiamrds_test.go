@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
+	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/cli"
 	"github.com/coder/coder/v2/coderd/database"
@@ -94,12 +95,12 @@ type mockDialer struct {
 
 func (m *mockDialer) Dial(_, _ string) (net.Conn, error) {
 	m.called = true
-	return nil, errors.New("mock dial failed")
+	return nil, xerrors.New("mock dial failed")
 }
 
 func (m *mockDialer) DialTimeout(_, _ string, _ time.Duration) (net.Conn, error) {
 	m.called = true
-	return nil, errors.New("mock dial timeout failed")
+	return nil, xerrors.New("mock dial timeout failed")
 }
 
 func setMockAWSEnv(t *testing.T) {
@@ -119,7 +120,7 @@ func TestDriver_OpenRedactsToken(t *testing.T) {
 	sql.Register(parentName, &mockRDSParentDriver{
 		onOpen: func(dsn string) (driver.Conn, error) {
 			capturedDSN = dsn
-			return nil, errors.New("dial failed")
+			return nil, xerrors.New("dial failed")
 		},
 	})
 
@@ -157,7 +158,7 @@ func TestDriver_OpenNilUserNoPanic(t *testing.T) {
 	sql.Register(parentName, &mockRDSParentDriver{
 		onOpen: func(string) (driver.Conn, error) {
 			parentCalled = true
-			return nil, errors.New("should not be reached")
+			return nil, xerrors.New("should not be reached")
 		},
 	})
 
@@ -189,7 +190,7 @@ func TestConnector_PropagatesContext(t *testing.T) {
 	parentName := "mock-awsiamrds-ctx-" + t.Name()
 	sql.Register(parentName, &mockRDSParentDriver{
 		onOpen: func(string) (driver.Conn, error) {
-			return nil, errors.New("not used")
+			return nil, xerrors.New("not used")
 		},
 	})
 
@@ -229,7 +230,7 @@ func TestRegister_ClosesTempDB(t *testing.T) {
 	parentName := "mock-awsiamrds-closedb-" + t.Name()
 	sql.Register(parentName, &mockRDSParentDriver{
 		onOpen: func(string) (driver.Conn, error) {
-			return nil, errors.New("not used")
+			return nil, xerrors.New("not used")
 		},
 	})
 

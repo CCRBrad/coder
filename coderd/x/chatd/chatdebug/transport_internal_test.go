@@ -1491,7 +1491,7 @@ type closeFailReadCloser struct {
 
 func (c *closeFailReadCloser) Read(p []byte) (int, error) {
 	if c.closed {
-		return 0, errors.New("http: read on closed response body")
+		return 0, xerrors.New("http: read on closed response body")
 	}
 	return c.inner.Read(p)
 }

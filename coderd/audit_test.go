@@ -3,7 +3,6 @@ package coderd_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strconv"
 	"sync/atomic"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/coder/coder/v2/coderd/audit"
@@ -742,7 +742,7 @@ func (s *auditQueryCounterStore) GetWorkspaces(ctx context.Context, arg database
 func (s *auditQueryCounterStore) GetWorkspaceBuildByID(ctx context.Context, id uuid.UUID) (database.WorkspaceBuild, error) {
 	s.recordConvertQuery()
 	if s.failBuildLookupID != uuid.Nil && id == s.failBuildLookupID {
-		return database.WorkspaceBuild{}, errors.New("injected build lookup failure")
+		return database.WorkspaceBuild{}, xerrors.New("injected build lookup failure")
 	}
 	return s.Store.GetWorkspaceBuildByID(ctx, id)
 }
