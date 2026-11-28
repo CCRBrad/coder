@@ -14,7 +14,7 @@ Pack version: 1 | Generated: 2026-11-22T13:45:00-05:00 | Source: https://github.
 - OUTPUT_DIR: `docs/factory/` on branch `factory/plan-20261119` in worktree `/Users/bradstrawbridge/.agents/workspaces/coder-factory-plan-20261119`
 
 ## Current Step
-- Step: ALL PHASES + WAVE 2 + WAVE 3 COMPLETE (`PH-0`..`PH-4`: `31 / 31` tasks `done`, Wave 2: `12 / 12` `P2` resolved, Wave 3: `28 / 28` `P3` resolved, `cli/tokens.go` admin cross-user lookup fixed, `frontend-deep-review` clean, `0` remaining `NEW` or `DEFERRED` rows in `05-plan/inbox.md`). Running final parity checks, refreshing 7 stacked PRs, generating `Q-003` patch/PR artifacts, and opening 7 draft PRs on `CCRBrad/coder`.
+- Step: ALL PHASES + WAVE 2 + WAVE 3 + FORK CI REMEDIATION COMPLETE (`PH-0`..`PH-4`: `31 / 31` tasks `done`, Wave 2: `12 / 12` `P2` resolved, Wave 3: `28 / 28` `P3` resolved, `0` remaining `NEW` or `DEFERRED` rows in `05-plan/inbox.md`, CI lint/fmt/lint-docs/offlinedocs/Storybook/check-build/macos-latest/sqlc-vet/test-js fixes verified on `CCRBrad/coder`). Keeping PRs `#1`..`#7` open as drafts for human `Q-003` (`ARCHITECTURE.md`) application.
 
 ## Completed Items
 - [x] A0 Bootstrap, A1 Census (`13,258` files, `80` modules), A2 Intent Layer (`27` docs + deleted `.github/CODEOWNERS`, `80` claims), A3 Deep Read (`13,258 / 13,258` files `VERIFIED`, `1,864,032` FULL lines), A4 Cross-Cutting, A5 Git History, A6 Sandbox Reality Check, A7 Test Assessment, A8 Synthesis.
@@ -41,23 +41,27 @@ Pack version: 1 | Generated: 2026-11-22T13:45:00-05:00 | Source: https://github.
   - `cli/tokens.go` fix (`2cf3c266e6`): added `resolveTokenByNameOrID` fallback to `client.Tokens(..., IncludeAll: true, IncludeExpired: true)` on 404 for cross-user admin token management while keeping `coderd/apikey.go` `{user}` ownership 404 enforcement (`TestTokens` and `TestAPIKey` pass).
   - Wave 3B merged (`cad0ffe4ee`) after independent `VERIFIER_APPROVED` reviews (`9c9ee797`, `5f55391d`): `W3-3` (`9b14436451`: `11` unit Vitest files, `103` tests) and `W3-4` (`bde552413b`: `11` Chromium Storybook story files, `189` stories), followed by 8-role `frontend-deep-review` + 4-role re-review (`DF`, `CD`, `SD`, `TS` `PASS` with `0` findings) committed at `ec3b4c7b6a`. `05-plan/inbox.md` now holds `0` `NEW` and `0` `DEFERRED` rows (`43 / 43` `PROMOTED`).
 
+- [x] `CCRBrad/coder` Fork CI Remediation & Verification (`factory/exec-ph0` @ `3a46cf5fca`, `2026-11-28`):
+  - Initial `ci.yaml` run `46118901510` (`d6d6a69407`) identified real fixable failures in `lint-docs` (`AGENTS.md` table formatting), `fmt` (`TemplateVersionEditorPage.test.tsx` import order and `gofumpt`/`gci` formatting), `lint` (`36` `golangci-lint` issues across `22` files), `test-go-pg (macos-latest)` (`cli.TestTemplatePush/WithoutUserReadScope` shared parent 25s context timeout), and `test-js` (`WorkspaceScheduleForm.test.tsx` `A11Y-005` 5000ms worker-contention timeout).
+  - Resolved all real findings locally (`7720921f4a`, `3a46cf5fca`), propagated cleanly without force-push across `pr1`..`pr7` (`PARITY_DIFF_EMPTY=True`, `FORBIDDEN_DIFF_EMPTY=True`, `DOCS_FACTORY_ABSENT=True`), and verified across runs `46124104901` (`cc6c9fb71f`: `changes`, `sqlc-vet`, `lint-docs`, and full `test-js` `5524` tests `success`) and `46127142673` (`24a72beb20`: `changes`, `fmt`, `lint`, `lint-docs`, `offlinedocs`, `Storybook`, `check-build`, and full `test-go-pg (macos-latest)` `success`). Local `go test -race -count=1 ./coderd/agentapi` passed in `18.802s`. Remaining non-green CI jobs on `46127142673` are fork-infra / runner limits (`gen` 8m stock 4-vCPU timeout with terraform fixture check passing, `test-go-pg (windows-2022)` disk space, `test-go-pg-17`/`test-go-pg (ubuntu-latest)`/`test-go-race-pg` 35m timeouts, single intermittent 5000ms contention timeout in untouched `AgentsPageLayout.test.tsx`, and pre-existing base-branch `http2ClientConn` `goleak` in untouched `agent/agent_test.go`).
+
 ## Ledger Totals (Verified)
 - Total files: `13,258` (`100.0%` `VERIFIED`: `9,074` `FULL` / `1,864,032` lines + `93` `STRUCTURED` + `4,091` `CATALOG`, `0` `PENDING`)
 
 ## In-Flight Items
-- None (`31 / 31` backlog tasks `done`, `12 / 12` Wave 2 `P2` items resolved, `28 / 28` Wave 3 `P3` items resolved, `Q-005` approved).
+- None (`31 / 31` backlog tasks `done`, `12 / 12` Wave 2 `P2` items resolved, `28 / 28` Wave 3 `P3` items resolved, `Q-005` approved, fork CI fixes verified).
 
 ## Next Concrete Action
-- Enable GitHub Actions once in the `CCRBrad/coder` web UI (`https://github.com/CCRBrad/coder/actions`) so public fork workflows trigger across draft PRs `#1`..`#7`, and review/apply the companion `Q-003` patch artifact to `coderd/x/chatd/ARCHITECTURE.md` before merging PR `#3`.
+- Operator reviews draft PRs `#1`..`#7` (`https://github.com/CCRBrad/coder/pulls`), applies the companion `Q-003` patch artifact to `coderd/x/chatd/ARCHITECTURE.md` on `pr3-chatd-agenthooks-agentapi` before merging PR `#3`, and optionally configures `PIXEL_KEY` / Docker Desktop for Pixel Storybook visual snapshots and Docker-backed `gen/golden-files`.
 
 ## Draft Stacked PRs Published (`CCRBrad/coder`, `2026-11-28`)
-- PR `#1`: `https://github.com/CCRBrad/coder/pull/1` (`pr1-db-migration-000639-dbauthz` -> `base/factory-9839406ff7`, SHA `8b3b5834aa`, `33` files)
-- PR `#2`: `https://github.com/CCRBrad/coder/pull/2` (`pr2-auth-oidc-oauth2-rbac-entitlements` -> `pr1-db-migration-000639-dbauthz`, SHA `754b1e0b86`, `49` files)
-- PR `#3`: `https://github.com/CCRBrad/coder/pull/3` (`pr3-chatd-agenthooks-agentapi` -> `pr2-auth-oidc-oauth2-rbac-entitlements`, SHA `0ad46ec338`, `57` files)
-- PR `#4`: `https://github.com/CCRBrad/coder/pull/4` (`pr4-aibridge-aibridged-boundaryusage` -> `pr3-chatd-agenthooks-agentapi`, SHA `2bd0feb38a`, `26` files)
-- PR `#5`: `https://github.com/CCRBrad/coder/pull/5` (`pr5-runtime-autobuild-audit-cli-gpg` -> `pr4-aibridge-aibridged-boundaryusage`, SHA `0851477444`, `50` files)
-- PR `#6`: `https://github.com/CCRBrad/coder/pull/6` (`pr6-frontend-security-workflows-a11y` -> `pr5-runtime-autobuild-audit-cli-gpg`, SHA `7961608ef8`, `108` files)
-- PR `#7`: `https://github.com/CCRBrad/coder/pull/7` (`pr7-codegen-swagger-proto-docs` -> `pr6-frontend-security-workflows-a11y`, SHA `d6d6a69407`, `50` files)
+- PR `#1`: `https://github.com/CCRBrad/coder/pull/1` (`pr1-db-migration-000639-dbauthz` -> `base/factory-9839406ff7`, SHA `0f253c3cac`, Draft)
+- PR `#2`: `https://github.com/CCRBrad/coder/pull/2` (`pr2-auth-oidc-oauth2-rbac-entitlements` -> `pr1-db-migration-000639-dbauthz`, SHA `2de5c68129`, Draft)
+- PR `#3`: `https://github.com/CCRBrad/coder/pull/3` (`pr3-chatd-agenthooks-agentapi` -> `pr2-auth-oidc-oauth2-rbac-entitlements`, SHA `ae78157f02`, Draft)
+- PR `#4`: `https://github.com/CCRBrad/coder/pull/4` (`pr4-aibridge-aibridged-boundaryusage` -> `pr3-chatd-agenthooks-agentapi`, SHA `2967737417`, Draft)
+- PR `#5`: `https://github.com/CCRBrad/coder/pull/5` (`pr5-runtime-autobuild-audit-cli-gpg` -> `pr4-aibridge-aibridged-boundaryusage`, SHA `96a03fb5ee`, Draft)
+- PR `#6`: `https://github.com/CCRBrad/coder/pull/6` (`pr6-frontend-security-workflows-a11y` -> `pr5-runtime-autobuild-audit-cli-gpg`, SHA `9c21c06987`, Draft)
+- PR `#7`: `https://github.com/CCRBrad/coder/pull/7` (`pr7-codegen-swagger-proto-docs` -> `pr6-frontend-security-workflows-a11y`, SHA `24a72beb20`, Draft)
 
 ## Blockers
-- Human release checkpoints only (`Q-003` human prose update in `coderd/x/chatd/ARCHITECTURE.md` and CI Pixel visual review; `Q-005` approved `2026-11-27`).
+- Human release checkpoints only (`Q-003` human prose update in `coderd/x/chatd/ARCHITECTURE.md` before merging PR `#3`; `Q-005` approved `2026-11-27`; `PIXEL_KEY` secret and Docker `gen/golden-files` optional).
