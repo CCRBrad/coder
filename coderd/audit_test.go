@@ -772,8 +772,6 @@ func (s *auditQueryCounterStore) GetMCPServerConfigByID(ctx context.Context, id 
 	return s.Store.GetMCPServerConfigByID(ctx, id)
 }
 
-func (s *auditQueryCounterStore) GetAuthorizedAuditLogsOffsetForCounting(ctx context.Context) {}
-
 // countOnAuditFetchStore activates query counting right as GetAuthorizedAuditLogsOffset
 // completes (immediately before convertAuditLogs executes).
 type countOnAuditFetchStore struct {
