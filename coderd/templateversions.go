@@ -1866,7 +1866,8 @@ func (api *API) postTemplateVersionsByOrganization(rw http.ResponseWriter, r *ht
 }
 
 func (api *API) dynamicTemplateVersionTags(ctx context.Context, rw http.ResponseWriter, orgID uuid.UUID, owner uuid.UUID, file database.File, templateVariables []codersdk.VariableValue) (map[string]string, bool) {
-	ownerData, err := dynamicparameters.WorkspaceOwner(ctx, api.Database, orgID, owner)
+	//nolint:gocritic // Caller's template/organization authorization was already verified on the handler; scoped template-authoring tokens may lack user:read.
+	ownerData, err := dynamicparameters.WorkspaceOwner(dbauthz.AsSystemRestricted(ctx), api.Database, orgID, owner)
 	if err != nil {
 		if httpapi.Is404Error(err) {
 			httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{

@@ -47,11 +47,14 @@ func (BatchSizeExceededError) Is(target error) bool {
 }
 
 type BoundaryLogsAPI struct {
-	Log                  slog.Logger
-	Database             database.Store
-	AgentID              uuid.UUID
-	WorkspaceID          uuid.UUID
-	OwnerID              uuid.UUID
+	Log         slog.Logger
+	Database    database.Store
+	AgentID     uuid.UUID
+	WorkspaceID uuid.UUID
+	OwnerID     uuid.UUID
+	// OwnerIDFn overrides OwnerID when set so long-lived agent connections
+	// observe workspace owner changes (such as prebuild claims).
+	OwnerIDFn            func() uuid.UUID
 	TemplateID           uuid.UUID
 	TemplateVersionID    uuid.UUID
 	BoundaryUsageTracker *boundaryusage.Tracker
@@ -64,6 +67,13 @@ type BoundaryLogsAPI struct {
 	ensuredSessions     map[uuid.UUID]struct{}
 	ensuredSessionRing  []uuid.UUID
 	ensuredSessionIndex int
+}
+
+func (a *BoundaryLogsAPI) ownerID() uuid.UUID {
+	if a.OwnerIDFn != nil {
+		return a.OwnerIDFn()
+	}
+	return a.OwnerID
 }
 
 func (a *BoundaryLogsAPI) ReportBoundaryLogs(ctx context.Context, req *agentproto.ReportBoundaryLogsRequest) (*agentproto.ReportBoundaryLogsResponse, error) {
@@ -103,11 +113,13 @@ func (a *BoundaryLogsAPI) ReportBoundaryLogs(ctx context.Context, req *agentprot
 		}
 	}
 
+	ownerID := a.ownerID()
+
 	if persistEnabled && !a.sessionEnsured(sessionID) {
 		// Lazy-create the boundary session on first log arrival.
 		// Ownership mismatches fail closed; transient DB errors allow
 		// log persistence to continue and retry session creation later.
-		if sessionErr := a.ensureSession(ctx, sessionID, req.GetConfinedProcessName(), now); sessionErr != nil {
+		if sessionErr := a.ensureSession(ctx, sessionID, ownerID, req.GetConfinedProcessName(), now); sessionErr != nil {
 			if errors.Is(sessionErr, errBoundarySessionAgentMismatch) {
 				return nil, sessionErr
 			}
@@ -122,7 +134,7 @@ func (a *BoundaryLogsAPI) ReportBoundaryLogs(ctx context.Context, req *agentprot
 	// Collect batch insert params while iterating.
 	batch := database.InsertBoundaryLogsParams{
 		SessionID:      sessionID,
-		OwnerID:        a.OwnerID,
+		OwnerID:        ownerID,
 		ID:             nil,
 		SequenceNumber: nil,
 		CapturedAt:     nil,
@@ -199,7 +211,7 @@ func (a *BoundaryLogsAPI) ReportBoundaryLogs(ctx context.Context, req *agentprot
 	}
 
 	if a.BoundaryUsageTracker != nil && (allowed > 0 || denied > 0) {
-		a.BoundaryUsageTracker.Track(a.WorkspaceID, a.OwnerID, allowed, denied)
+		a.BoundaryUsageTracker.Track(a.WorkspaceID, ownerID, allowed, denied)
 	}
 
 	return &agentproto.ReportBoundaryLogsResponse{}, nil
@@ -238,7 +250,7 @@ func (a *BoundaryLogsAPI) markSessionEnsured(sessionID uuid.UUID) {
 
 // ensureSession creates the boundary_sessions row if it does not
 // already exist, or verifies that an existing row belongs to this agent.
-func (a *BoundaryLogsAPI) ensureSession(ctx context.Context, sessionID uuid.UUID, confinedProcess string, now time.Time) error {
+func (a *BoundaryLogsAPI) ensureSession(ctx context.Context, sessionID, ownerID uuid.UUID, confinedProcess string, now time.Time) error {
 	if a.Database == nil {
 		return nil
 	}
@@ -246,7 +258,7 @@ func (a *BoundaryLogsAPI) ensureSession(ctx context.Context, sessionID uuid.UUID
 	_, err := a.Database.InsertBoundarySession(ctx, database.InsertBoundarySessionParams{
 		ID:                  sessionID,
 		WorkspaceAgentID:    a.AgentID,
-		OwnerID:             uuid.NullUUID{UUID: a.OwnerID, Valid: true},
+		OwnerID:             uuid.NullUUID{UUID: ownerID, Valid: true},
 		ConfinedProcessName: confinedProcess,
 		StartedAt:           now,
 		UpdatedAt:           now,

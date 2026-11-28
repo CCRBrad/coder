@@ -46,7 +46,7 @@ func TestSyntheticAPIKeyLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, user.LoginType, first.LoginType)
 	require.Equal(t, GatewayTokenName(user.ID), first.TokenName)
-	require.Equal(t, database.APIKeyScopes{database.ApiKeyScopeApiKeyRead}, first.Scopes)
+	require.Equal(t, database.APIKeyScopes{database.ApiKeyScopeAibridgeInterceptionCreate}, first.Scopes)
 	require.True(t, first.ExpiresAt.Equal(clock.Now().Add(syntheticAPIKeyLifetime)))
 
 	clock.Advance(syntheticAPIKeyLifetime - syntheticAPIKeyRenewMargin - time.Second).MustWait(t.Context())

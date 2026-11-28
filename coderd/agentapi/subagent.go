@@ -31,7 +31,10 @@ import (
 const sessionTokenPlaceholder = "$SESSION_TOKEN"
 
 type SubAgentAPI struct {
-	OwnerID        uuid.UUID
+	OwnerID uuid.UUID
+	// OwnerIDFn overrides OwnerID when set so long-lived agent connections
+	// observe workspace owner changes (such as prebuild claims).
+	OwnerIDFn      func() uuid.UUID
 	OrganizationID uuid.UUID
 	AgentFn        func(context.Context) (database.WorkspaceAgent, error)
 
@@ -41,9 +44,16 @@ type SubAgentAPI struct {
 	PortSharer *atomic.Pointer[portsharing.PortSharer]
 }
 
+func (a *SubAgentAPI) ownerID() uuid.UUID {
+	if a.OwnerIDFn != nil {
+		return a.OwnerIDFn()
+	}
+	return a.OwnerID
+}
+
 func (a *SubAgentAPI) CreateSubAgent(ctx context.Context, req *agentproto.CreateSubAgentRequest) (*agentproto.CreateSubAgentResponse, error) {
 	//nolint:gocritic // This gives us only the permissions required to do the job.
-	ctx = dbauthz.AsSubAgentAPI(ctx, a.OrganizationID, a.OwnerID)
+	ctx = dbauthz.AsSubAgentAPI(ctx, a.OrganizationID, a.ownerID())
 
 	createdAt := a.Clock.Now()
 
@@ -358,7 +368,7 @@ func (a *SubAgentAPI) CreateSubAgent(ctx context.Context, req *agentproto.Create
 
 func (a *SubAgentAPI) DeleteSubAgent(ctx context.Context, req *agentproto.DeleteSubAgentRequest) (*agentproto.DeleteSubAgentResponse, error) {
 	//nolint:gocritic // This gives us only the permissions required to do the job.
-	ctx = dbauthz.AsSubAgentAPI(ctx, a.OrganizationID, a.OwnerID)
+	ctx = dbauthz.AsSubAgentAPI(ctx, a.OrganizationID, a.ownerID())
 
 	parentAgent, err := a.AgentFn(ctx)
 	if err != nil {
@@ -387,7 +397,7 @@ func (a *SubAgentAPI) DeleteSubAgent(ctx context.Context, req *agentproto.Delete
 
 func (a *SubAgentAPI) ListSubAgents(ctx context.Context, _ *agentproto.ListSubAgentsRequest) (*agentproto.ListSubAgentsResponse, error) {
 	//nolint:gocritic // This gives us only the permissions required to do the job.
-	ctx = dbauthz.AsSubAgentAPI(ctx, a.OrganizationID, a.OwnerID)
+	ctx = dbauthz.AsSubAgentAPI(ctx, a.OrganizationID, a.ownerID())
 
 	parentAgent, err := a.AgentFn(ctx)
 	if err != nil {
