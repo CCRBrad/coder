@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
 	"go.uber.org/mock/gomock"
+	"tailscale.com/tailcfg"
 
 	"cdr.dev/slog/v3"
 	"cdr.dev/slog/v3/sloggers/slogtest"
@@ -58,7 +59,6 @@ import (
 	"github.com/coder/coder/v2/testutil"
 	"github.com/coder/retry"
 	"github.com/coder/serpent"
-	"tailscale.com/tailcfg"
 )
 
 func TestMain(m *testing.M) {
