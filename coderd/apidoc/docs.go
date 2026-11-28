@@ -30876,6 +30876,7 @@ const docTemplate = `{
         "codersdk.RBACAction": {
             "type": "string",
             "enum": [
+                "*",
                 "application_connect",
                 "assign",
                 "create",
@@ -30897,6 +30898,7 @@ const docTemplate = `{
                 "stop"
             ],
             "x-enum-varnames": [
+                "ActionWildcard",
                 "ActionApplicationConnect",
                 "ActionAssign",
                 "ActionCreate",

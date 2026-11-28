@@ -48,6 +48,7 @@ export const UserEngagementChart: React.FC<UserEngagementChartProps> = ({
 	data,
 }) => {
 	const titleId = useId();
+	const fillUsersId = useId();
 
 	return (
 		<section className="border border-solid rounded">
@@ -162,7 +163,13 @@ export const UserEngagementChart: React.FC<UserEngagementChartProps> = ({
 										}
 									/>
 									<defs>
-										<linearGradient id="fillUsers" x1="0" y1="0" x2="0" y2="1">
+										<linearGradient
+											id={fillUsersId}
+											x1="0"
+											y1="0"
+											x2="0"
+											y2="1"
+										>
 											<stop
 												offset="5%"
 												stopColor="var(--color-users)"
@@ -180,7 +187,7 @@ export const UserEngagementChart: React.FC<UserEngagementChartProps> = ({
 										isAnimationActive={false}
 										dataKey="users"
 										type="linear"
-										fill="url(#fillUsers)"
+										fill={`url(#${fillUsersId})`}
 										fillOpacity={0.4}
 										stroke="var(--color-users)"
 										stackId="a"

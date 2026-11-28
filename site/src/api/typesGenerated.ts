@@ -9054,6 +9054,7 @@ export type RBACAction =
 	| "update_personal"
 	| "use"
 	| "view_insights"
+	| "*"
 	| "start"
 	| "stop";
 
@@ -9075,6 +9076,7 @@ export const RBACActions: RBACAction[] = [
 	"update_personal",
 	"use",
 	"view_insights",
+	"*",
 	"start",
 	"stop",
 ];

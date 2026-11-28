@@ -40,9 +40,15 @@ const tabsListVariants = cva("flex flex-wrap items-center", {
 				"[&_[data-slot=tabs-trigger]]:px-1",
 			),
 		},
+		size: {
+			default: "",
+			compact:
+				"[&_[data-slot=tabs-trigger]]:py-1.5 [&_[data-slot=tabs-trigger]]:text-xs",
+		},
 	},
 	defaultVariants: {
 		variant: "outsideBox",
+		size: "default",
 	},
 });
 type TabsListProps = React.ComponentProps<typeof TabsPrimitive.List> &
@@ -53,6 +59,7 @@ type TabsListProps = React.ComponentProps<typeof TabsPrimitive.List> &
 export const TabsList = ({
 	className,
 	variant,
+	size,
 	overflowKebabMenu = false,
 	ref,
 	...props
@@ -62,7 +69,7 @@ export const TabsList = ({
 			ref={ref}
 			data-slot="tabs-list"
 			className={cn(
-				tabsListVariants({ variant }),
+				tabsListVariants({ variant, size }),
 				overflowKebabMenu && "min-w-0 w-full max-w-full flex-nowrap",
 				className,
 			)}
@@ -75,6 +82,7 @@ type TabsTriggerProps = React.ComponentProps<typeof TabsPrimitive.Trigger>;
 
 export const TabsTrigger = ({
 	type: triggerType = "button",
+	className,
 	...props
 }: TabsTriggerProps) => {
 	const type = props.asChild ? undefined : triggerType;
@@ -90,6 +98,7 @@ export const TabsTrigger = ({
 				"cursor-pointer",
 				"transition-colors duration-150 ease-linear",
 				"-mb-px",
+				className,
 			)}
 			{...props}
 		/>

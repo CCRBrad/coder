@@ -1,7 +1,7 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { AssignableRoles, RBACAction } from "#/api/typesGenerated";
+import type { AssignableRoles } from "#/api/typesGenerated";
 import {
 	MockOrganization,
 	MockRoleWithOrgPermissions,
@@ -26,8 +26,6 @@ const mockRoleWithNegatedPermission: AssignableRoles = {
 		},
 	],
 };
-
-const wildcardAction = "*" as RBACAction;
 
 describe("CreateEditRolePageView", () => {
 	it("does not check negated permissions and preserves negate: true when toggling other permissions", async () => {
@@ -239,7 +237,7 @@ describe("CreateEditRolePageView", () => {
 						{
 							negate: true,
 							resource_type: "audit_log",
-							action: wildcardAction,
+							action: "*",
 						},
 					],
 				}}
@@ -286,7 +284,7 @@ describe("CreateEditRolePageView", () => {
 			{
 				negate: true,
 				resource_type: "audit_log",
-				action: wildcardAction,
+				action: "*",
 			},
 		]);
 	});
@@ -303,7 +301,7 @@ describe("CreateEditRolePageView", () => {
 						{
 							negate: false,
 							resource_type: "workspace",
-							action: wildcardAction,
+							action: "*",
 						},
 						{
 							negate: true,
@@ -372,7 +370,7 @@ describe("CreateEditRolePageView", () => {
 				expect.objectContaining({
 					negate: false,
 					resource_type: "workspace",
-					action: wildcardAction,
+					action: "*",
 				}),
 			]),
 		);

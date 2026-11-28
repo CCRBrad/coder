@@ -1,8 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { QueryClient } from "react-query";
-import { createMemoryRouter, RouterProvider } from "react-router";
-import { AppProviders } from "#/App";
+import { createMemoryRouter } from "react-router";
 import { templateLayoutKey } from "#/api/queries/templates";
 import { RequireAuth } from "#/contexts/auth/RequireAuth";
 import {
@@ -10,6 +9,7 @@ import {
 	MockTemplateVersion,
 	MockWorkspaceResource,
 } from "#/testHelpers/entities";
+import { renderWithRouter } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";
 import { TemplateLayout } from "../TemplateLayout";
 import TemplateResourcesPage from "./TemplateResourcesPage";
@@ -63,35 +63,32 @@ describe("TemplateResourcesPage", () => {
 			},
 		});
 		const renderResources = () =>
-			render(
-				<AppProviders queryClient={sharedQueryClient}>
-					<RouterProvider
-						router={createMemoryRouter(
-							[
+			renderWithRouter(
+				createMemoryRouter(
+					[
+						{
+							element: <RequireAuth />,
+							children: [
 								{
-									element: <RequireAuth />,
+									path: "/templates/:organization/:template",
+									element: <TemplateLayout />,
 									children: [
 										{
-											path: "/templates/:organization/:template",
-											element: <TemplateLayout />,
-											children: [
-												{
-													path: "resources",
-													element: <TemplateResourcesPage />,
-												},
-											],
+											path: "resources",
+											element: <TemplateResourcesPage />,
 										},
 									],
 								},
 							],
-							{
-								initialEntries: [
-									`/templates/${MockTemplate.organization_name}/${MockTemplate.name}/resources`,
-								],
-							},
-						)}
-					/>
-				</AppProviders>,
+						},
+					],
+					{
+						initialEntries: [
+							`/templates/${MockTemplate.organization_name}/${MockTemplate.name}/resources`,
+						],
+					},
+				),
+				{ queryClient: sharedQueryClient },
 			);
 
 		const firstRender = renderResources();
