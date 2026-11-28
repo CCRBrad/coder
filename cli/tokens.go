@@ -1,12 +1,16 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/cli/cliui"
@@ -305,17 +309,12 @@ func (r *RootCmd) viewToken() *serpent.Command {
 				return err
 			}
 
-			tokenName := inv.Args[0]
-			token, err := client.APIKeyByName(inv.Context(), codersdk.Me, tokenName)
+			token, ownerUsername, err := resolveTokenByNameOrID(inv.Context(), client, inv.Args[0])
 			if err != nil {
-				maybeID := strings.Split(tokenName, "-")[0]
-				token, err = client.APIKeyByID(inv.Context(), codersdk.Me, maybeID)
-				if err != nil {
-					return xerrors.Errorf("fetch api key by name or id: %w", err)
-				}
+				return xerrors.Errorf("fetch api key by name or id: %w", err)
 			}
 
-			row := tokenListRowFromKey(*token, "")
+			row := tokenListRowFromKey(token, ownerUsername)
 			out, err := formatter.Format(inv.Context(), []tokenListRow{row})
 			if err != nil {
 				return err
@@ -346,18 +345,18 @@ func (r *RootCmd) removeToken() *serpent.Command {
 				return err
 			}
 
-			token, err := client.APIKeyByName(inv.Context(), codersdk.Me, inv.Args[0])
+			token, _, err := resolveTokenByNameOrID(inv.Context(), client, inv.Args[0])
 			if err != nil {
-				// If it's a token, we need to extract the ID.
-				maybeID := strings.Split(inv.Args[0], "-")[0]
-				token, err = client.APIKeyByID(inv.Context(), codersdk.Me, maybeID)
-				if err != nil {
-					return xerrors.Errorf("fetch api key by name or id: %w", err)
-				}
+				return xerrors.Errorf("fetch api key by name or id: %w", err)
+			}
+
+			targetUser := codersdk.Me
+			if token.UserID != uuid.Nil {
+				targetUser = token.UserID.String()
 			}
 
 			if deleteToken {
-				err = client.DeleteAPIKey(inv.Context(), codersdk.Me, token.ID)
+				err = client.DeleteAPIKey(inv.Context(), targetUser, token.ID)
 				if err != nil {
 					return xerrors.Errorf("delete api key: %w", err)
 				}
@@ -365,7 +364,7 @@ func (r *RootCmd) removeToken() *serpent.Command {
 				return nil
 			}
 
-			err = client.ExpireAPIKey(inv.Context(), codersdk.Me, token.ID)
+			err = client.ExpireAPIKey(inv.Context(), targetUser, token.ID)
 			if err != nil {
 				return xerrors.Errorf("expire api key: %w", err)
 			}
@@ -383,4 +382,37 @@ func (r *RootCmd) removeToken() *serpent.Command {
 	}
 
 	return cmd
+}
+
+// resolveTokenByNameOrID looks up a token by name or ID for the current user,
+// falling back to all accessible tokens when an admin acts on another user's token ID.
+func resolveTokenByNameOrID(ctx context.Context, client *codersdk.Client, arg string) (codersdk.APIKey, string, error) {
+	token, err := client.APIKeyByName(ctx, codersdk.Me, arg)
+	if err == nil {
+		return *token, "", nil
+	}
+
+	// If it's a full token secret, extract the ID prefix before "-".
+	maybeID := strings.Split(arg, "-")[0]
+	token, err = client.APIKeyByID(ctx, codersdk.Me, maybeID)
+	if err == nil {
+		return *token, "", nil
+	}
+
+	var sdkErr *codersdk.Error
+	if errors.As(err, &sdkErr) && sdkErr.StatusCode() == http.StatusNotFound {
+		allTokens, listErr := client.Tokens(ctx, codersdk.Me, codersdk.TokensFilter{
+			IncludeAll:     true,
+			IncludeExpired: true,
+		})
+		if listErr == nil {
+			for _, candidate := range allTokens {
+				if candidate.ID == maybeID {
+					return candidate.APIKey, candidate.Username, nil
+				}
+			}
+		}
+	}
+
+	return codersdk.APIKey{}, "", err
 }
