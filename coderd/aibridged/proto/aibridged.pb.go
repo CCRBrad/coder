@@ -1176,7 +1176,11 @@ type IsAuthorizedRequest struct {
 	// ID, not the secret. When set, the server validates only that the key
 	// exists, has not expired, and belongs to a non-deleted non-system user.
 	// Mutually exclusive with key.
-	KeyId         string `protobuf:"bytes,2,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
+	KeyId string `protobuf:"bytes,2,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
+	// chat_id is the optional UUID of the chat on whose behalf a request is
+	// made. Empty when not tied to a chat (for example, direct workspace or API
+	// token requests). Mutually exclusive with workspace attribution.
+	ChatId        string `protobuf:"bytes,3,opt,name=chat_id,json=chatId,proto3" json:"chat_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1221,6 +1225,13 @@ func (x *IsAuthorizedRequest) GetKey() string {
 func (x *IsAuthorizedRequest) GetKeyId() string {
 	if x != nil {
 		return x.KeyId
+	}
+	return ""
+}
+
+func (x *IsAuthorizedRequest) GetChatId() string {
+	if x != nil {
+		return x.ChatId
 	}
 	return ""
 }
@@ -1988,10 +1999,11 @@ const file_coderd_aibridged_proto_aibridged_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a9\n" +
 	"\vErrorsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\">\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"W\n" +
 	"\x13IsAuthorizedRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x15\n" +
-	"\x06key_id\x18\x02 \x01(\tR\x05keyId\"\xfe\x01\n" +
+	"\x06key_id\x18\x02 \x01(\tR\x05keyId\x12\x17\n" +
+	"\achat_id\x18\x03 \x01(\tR\x06chatId\"\xfe\x01\n" +
 	"\x14IsAuthorizedResponse\x12\x19\n" +
 	"\bowner_id\x18\x01 \x01(\tR\aownerId\x12\x1c\n" +
 	"\n" +

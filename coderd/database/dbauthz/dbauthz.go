@@ -726,8 +726,10 @@ var (
 					rbac.ResourceAiModelPrice.Type:         {policy.ActionRead, policy.ActionUpdate}, // Read: per-interception cost lookup. Update: startup price seeder.
 					rbac.ResourceAiSeat.Type:               {policy.ActionCreate},                    // Required for UpsertAISeatState.
 					rbac.ResourceAIProvider.Type:           {policy.ActionRead},                      // Required to load the provider snapshot (and per-provider keys) at startup.
+					rbac.ResourceChat.Type:                 {policy.ActionRead},                      // Required to resolve the organization of a chat.
 					rbac.ResourceGroup.Type:                {policy.ActionRead},                      // Required to read the effective group.
 					rbac.ResourceOrganization.Type:         {policy.ActionRead},                      // Required to name the organization in budget notification links and to check org membership.
+					rbac.ResourceOrganizationMember.Type:   {policy.ActionRead},                      // Required to scope budget notifications to organization admins.
 					rbac.ResourceWorkspace.Type:            {policy.ActionRead},                      // Required to resolve the organization of a workspace session token.
 				}),
 				User:    []rbac.Permission{},

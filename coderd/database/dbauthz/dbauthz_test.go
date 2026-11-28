@@ -8479,6 +8479,43 @@ func TestAsChatd(t *testing.T) {
 	})
 }
 
+func TestAsAIBridged(t *testing.T) {
+	t.Parallel()
+
+	ctx := dbauthz.AsAIBridged(context.Background())
+	actor, ok := dbauthz.ActorFromContext(ctx)
+	require.True(t, ok, "actor must be present")
+	require.Equal(t, rbac.SubjectAibridged, actor.Type)
+
+	auth := rbac.NewStrictCachingAuthorizer(prometheus.NewRegistry())
+
+	t.Run("AllowedActions", func(t *testing.T) {
+		t.Parallel()
+
+		orgID := uuid.New()
+		chatRes := rbac.ResourceChat.WithID(uuid.New()).InOrg(orgID).WithOwner(uuid.NewString())
+		require.NoError(t, auth.Authorize(ctx, actor, policy.ActionRead, chatRes), "chat read should be allowed")
+
+		orgMemberRes := rbac.ResourceOrganizationMember.WithID(uuid.New()).InOrg(orgID)
+		require.NoError(t, auth.Authorize(ctx, actor, policy.ActionRead, orgMemberRes), "organization member read should be allowed")
+	})
+
+	t.Run("DeniedActions", func(t *testing.T) {
+		t.Parallel()
+
+		orgID := uuid.New()
+		chatRes := rbac.ResourceChat.WithID(uuid.New()).InOrg(orgID).WithOwner(uuid.NewString())
+		for _, action := range []policy.Action{policy.ActionCreate, policy.ActionUpdate, policy.ActionDelete, policy.ActionShare} {
+			require.Error(t, auth.Authorize(ctx, actor, action, chatRes), "chat %s should be denied", action)
+		}
+
+		orgMemberRes := rbac.ResourceOrganizationMember.WithID(uuid.New()).InOrg(orgID)
+		for _, action := range []policy.Action{policy.ActionCreate, policy.ActionUpdate, policy.ActionDelete} {
+			require.Error(t, auth.Authorize(ctx, actor, action, orgMemberRes), "organization member %s should be denied", action)
+		}
+	})
+}
+
 func TestAsWorkspaceSecretManager(t *testing.T) {
 	t.Parallel()
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -159,7 +160,7 @@ func (s *Server) notifyBudgetThresholdCrossings(ctx context.Context, crossings [
 	if err != nil {
 		return xerrors.Errorf("look up user %q: %w", userID, err)
 	}
-	admins, err := s.budgetNotificationAdmins(ctx, userID)
+	admins, err := s.budgetNotificationAdmins(ctx, org.ID, userID)
 	if err != nil {
 		return xerrors.Errorf("look up budget notification admins: %w", err)
 	}
@@ -201,9 +202,10 @@ func (s *Server) notifyBudgetThresholdCrossings(ctx context.Context, crossings [
 }
 
 // budgetNotificationAdmins returns the users who should receive admin budget
-// notifications: deployment owners and user admins, excluding the affected
-// user, who receives the user-facing notification instead.
-func (s *Server) budgetNotificationAdmins(ctx context.Context, excludeUserID uuid.UUID) ([]database.GetUsersRow, error) {
+// notifications for organizationID: deployment owners and user admins who
+// belong to organizationID, excluding the affected user, who receives the
+// user-facing notification instead.
+func (s *Server) budgetNotificationAdmins(ctx context.Context, organizationID, excludeUserID uuid.UUID) ([]database.GetUsersRow, error) {
 	admins, err := s.store.GetUsers(ctx, database.GetUsersParams{
 		RbacRole: []string{codersdk.RoleOwner, codersdk.RoleUserAdmin},
 	})
@@ -211,12 +213,45 @@ func (s *Server) budgetNotificationAdmins(ctx context.Context, excludeUserID uui
 		return nil, err
 	}
 
+	needsOrgLookup := false
+	for _, admin := range admins {
+		if admin.ID == excludeUserID {
+			continue
+		}
+		if !slices.Contains(admin.RBACRoles, codersdk.RoleOwner) && slices.Contains(admin.RBACRoles, codersdk.RoleUserAdmin) {
+			needsOrgLookup = true
+			break
+		}
+	}
+
+	var orgMemberIDs map[uuid.UUID]struct{}
+	if needsOrgLookup {
+		members, err := s.store.OrganizationMembers(ctx, database.OrganizationMembersParams{
+			OrganizationID: organizationID,
+		})
+		if err != nil {
+			return nil, err
+		}
+		orgMemberIDs = make(map[uuid.UUID]struct{}, len(members))
+		for _, member := range members {
+			orgMemberIDs[member.OrganizationMember.UserID] = struct{}{}
+		}
+	}
+
 	recipients := make([]database.GetUsersRow, 0, len(admins))
 	for _, admin := range admins {
 		if admin.ID == excludeUserID {
 			continue
 		}
-		recipients = append(recipients, admin)
+		if slices.Contains(admin.RBACRoles, codersdk.RoleOwner) {
+			recipients = append(recipients, admin)
+			continue
+		}
+		if slices.Contains(admin.RBACRoles, codersdk.RoleUserAdmin) {
+			if _, ok := orgMemberIDs[admin.ID]; ok {
+				recipients = append(recipients, admin)
+			}
+		}
 	}
 	return recipients, nil
 }
