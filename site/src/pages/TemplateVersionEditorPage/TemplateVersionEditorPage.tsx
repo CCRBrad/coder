@@ -215,15 +215,18 @@ const TemplateVersionEditorPage: React.FC = () => {
 					isPromptingMissingVariables={isMissingVariablesDialogOpen}
 					missingVariables={missingVariables}
 					onSubmitMissingVariableValues={async (values) => {
-						if (!uploadFileMutation.data) {
+						const fileId =
+							uploadFileMutation.data?.hash ??
+							activeTemplateVersion.job.file_id;
+						if (!fileId) {
 							return;
 						}
 						const newVersion = await createTemplateVersionMutation.mutateAsync({
 							provisioner: "terraform",
 							storage_method: "file",
-							tags: {},
+							tags: provisionerTags,
 							template_id: templateQuery.data.id,
-							file_id: uploadFileMutation.data.hash,
+							file_id: fileId,
 							user_variable_values: values,
 						});
 						onBuildEnds(newVersion);

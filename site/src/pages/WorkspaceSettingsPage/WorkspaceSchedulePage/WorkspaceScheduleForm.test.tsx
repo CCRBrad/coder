@@ -1,8 +1,10 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { API } from "#/api/api";
 import { defaultSchedule } from "#/pages/WorkspaceSettingsPage/WorkspaceSchedulePage/schedule";
 import { MockTemplate } from "#/testHelpers/entities";
 import { render } from "#/testHelpers/renderHelpers";
+import { sortedDays } from "#/utils/schedule";
 import { timeZones } from "#/utils/timeZones";
 import {
 	ttlShutdownAt,
@@ -268,7 +270,7 @@ const defaultFormProps: WorkspaceScheduleFormProps = {
 		allow_user_autostop: true,
 		autostart_requirement: {
 			...MockTemplate.autostart_requirement,
-			days_of_week: autoStartDayLabels,
+			days_of_week: sortedDays,
 		},
 	},
 };
@@ -439,4 +441,158 @@ test("form should be disabled when both auto stop and auto start features are di
 		name: /save/i,
 	});
 	expect(submitButton).toBeDisabled();
+});
+
+describe("BUG-019: autostart day intersection", () => {
+	it("leaves disabled Mon-Fri checkboxes unchecked when toggling autostart on a weekend-only template", async () => {
+		const user = userEvent.setup();
+		render(
+			<WorkspaceScheduleForm
+				{...defaultFormProps}
+				initialValues={{
+					...defaultFormProps.initialValues,
+					autostartEnabled: false,
+					sunday: false,
+					monday: false,
+					tuesday: false,
+					wednesday: false,
+					thursday: false,
+					friday: false,
+					saturday: false,
+					startTime: "",
+					timezone: "",
+				}}
+				template={{
+					...defaultFormProps.template,
+					autostart_requirement: {
+						days_of_week: ["saturday", "sunday"],
+					},
+				}}
+			/>,
+		);
+
+		await user.click(screen.getByRole("switch", { name: /Enable Autostart/i }));
+
+		for (const label of ["Mon", "Tue", "Wed", "Thu", "Fri"]) {
+			const checkbox = screen.getByRole("checkbox", { name: label });
+			expect(checkbox).toBeDisabled();
+			expect(checkbox).not.toBeChecked();
+		}
+		expect(screen.getByRole("checkbox", { name: "Sat" })).toBeEnabled();
+		expect(screen.getByRole("checkbox", { name: "Sun" })).toBeEnabled();
+	});
+
+	it("checks only allowed weekdays when toggling autostart on a partial-weekday template", async () => {
+		const user = userEvent.setup();
+		const onSubmit = vi.fn();
+		render(
+			<WorkspaceScheduleForm
+				{...defaultFormProps}
+				onSubmit={onSubmit}
+				initialValues={{
+					...defaultFormProps.initialValues,
+					autostartEnabled: false,
+					sunday: false,
+					monday: false,
+					tuesday: false,
+					wednesday: false,
+					thursday: false,
+					friday: false,
+					saturday: false,
+					startTime: "",
+					timezone: "",
+				}}
+				template={{
+					...defaultFormProps.template,
+					autostart_requirement: {
+						days_of_week: ["monday", "wednesday", "saturday"],
+					},
+				}}
+			/>,
+		);
+
+		await user.click(screen.getByRole("switch", { name: /Enable Autostart/i }));
+		await user.click(screen.getByRole("button", { name: /save/i }));
+
+		await waitFor(() => {
+			expect(onSubmit).toHaveBeenCalledWith(
+				expect.objectContaining({
+					autostartEnabled: true,
+					monday: true,
+					tuesday: false,
+					wednesday: true,
+					thursday: false,
+					friday: false,
+					saturday: false,
+					sunday: false,
+				}),
+				expect.anything(),
+			);
+		});
+	});
+});
+
+describe("A11Y-005: unique form control IDs", () => {
+	it("routes label interactions and submissions independently across two WorkspaceScheduleForm instances", async () => {
+		const user = userEvent.setup();
+		const onSubmitFirst = vi.fn();
+		const onSubmitSecond = vi.fn();
+
+		render(
+			<>
+				<section aria-label="First schedule form">
+					<WorkspaceScheduleForm
+						{...defaultFormProps}
+						onSubmit={onSubmitFirst}
+						initialValues={{
+							...defaultFormProps.initialValues,
+							ttl: 8,
+						}}
+					/>
+				</section>
+				<section aria-label="Second schedule form">
+					<WorkspaceScheduleForm
+						{...defaultFormProps}
+						onSubmit={onSubmitSecond}
+						initialValues={{
+							...defaultFormProps.initialValues,
+							ttl: 16,
+						}}
+					/>
+				</section>
+			</>,
+		);
+
+		const firstRegion = screen.getByRole("region", {
+			name: "First schedule form",
+		});
+		const secondRegion = screen.getByRole("region", {
+			name: "Second schedule form",
+		});
+
+		await user.click(within(secondRegion).getByText("Mon"));
+		const secondTtl = within(secondRegion).getByLabelText(
+			"Time until shutdown (hours)",
+		);
+		await user.clear(secondTtl);
+		await user.type(secondTtl, "12");
+
+		await user.click(
+			within(firstRegion).getByRole("button", { name: /save/i }),
+		);
+		await user.click(
+			within(secondRegion).getByRole("button", { name: /save/i }),
+		);
+
+		await waitFor(() => {
+			expect(onSubmitFirst).toHaveBeenCalledWith(
+				expect.objectContaining({ monday: true, ttl: 8 }),
+				expect.anything(),
+			);
+			expect(onSubmitSecond).toHaveBeenCalledWith(
+				expect.objectContaining({ monday: false, ttl: 12 }),
+				expect.anything(),
+			);
+		});
+	}, 15_000);
 });

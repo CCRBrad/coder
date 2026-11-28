@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import {
 	type ChartConfig,
@@ -20,6 +21,7 @@ type ActiveUserChartProps = {
 };
 
 export const ActiveUserChart: React.FC<ActiveUserChartProps> = ({ data }) => {
+	const fillAmountId = useId();
 	return (
 		<ChartContainer config={chartConfig} className="aspect-auto h-full">
 			<AreaChart
@@ -85,7 +87,7 @@ export const ActiveUserChart: React.FC<ActiveUserChartProps> = ({ data }) => {
 					}
 				/>
 				<defs>
-					<linearGradient id="fillAmount" x1="0" y1="0" x2="0" y2="1">
+					<linearGradient id={fillAmountId} x1="0" y1="0" x2="0" y2="1">
 						<stop
 							offset="5%"
 							stopColor="var(--color-amount)"
@@ -103,7 +105,7 @@ export const ActiveUserChart: React.FC<ActiveUserChartProps> = ({ data }) => {
 					isAnimationActive={false}
 					dataKey="amount"
 					type="linear"
-					fill="url(#fillAmount)"
+					fill={`url(#${fillAmountId})`}
 					fillOpacity={0.4}
 					stroke="var(--color-amount)"
 					stackId="a"

@@ -1,5 +1,7 @@
 import { cn } from "cn";
 import { ExternalLinkIcon, GlobeIcon } from "lucide-react";
+import { SafeExternalLink } from "#/components/SafeExternalLink/SafeExternalLink";
+import { parseSafeHttpUrl } from "#/utils/safeExternalUrl";
 import type { SourceLink } from "../../ChatConversation/types";
 import { ToolCall } from "./ToolCall";
 
@@ -55,30 +57,26 @@ const WebSearchSources: React.FC<WebSearchSourcesProps> = ({ sources }) => {
  */
 const getSourcePillDisplay = (
 	source: SourceLink,
-): { label: string; href: string | undefined; hostname: string } => {
-	let url: URL | undefined;
-	try {
-		url = new URL(source.url);
-	} catch {
-		url = undefined;
+): { label: string; href: string | undefined } => {
+	const safeHref = parseSafeHttpUrl(source.url) ?? undefined;
+	let label = source.title;
+	if (!label && safeHref) {
+		const url = new URL(safeHref);
+		label = `${url.hostname}${url.pathname !== "/" ? url.pathname : ""}`;
 	}
-	const isWebUrl = url?.protocol === "http:" || url?.protocol === "https:";
-	const hostname = url?.hostname ?? "";
-	const path = url && url.pathname !== "/" ? url.pathname : "";
 	return {
-		label: source.title || (hostname ? `${hostname}${path}` : source.url),
-		href: isWebUrl ? source.url : undefined,
-		hostname,
+		label: label || source.url,
+		href: safeHref,
 	};
 };
 
 /**
- * A source URL pill with a favicon from Google's S2 service and a
- * truncated label from getSourcePillDisplay. URLs without an http or https
- * scheme render as text instead of a link.
+ * A source URL pill with a local globe icon and a truncated label from
+ * getSourcePillDisplay. URLs without an http or https scheme render as text
+ * instead of a link.
  */
 export const SourcePill: React.FC<{ source: SourceLink }> = ({ source }) => {
-	const { label, href, hostname } = getSourcePillDisplay(source);
+	const { label, href } = getSourcePillDisplay(source);
 	const className = cn(
 		"inline-flex items-center gap-1.5 rounded-full",
 		"border border-solid border-border bg-surface-secondary",
@@ -95,10 +93,8 @@ export const SourcePill: React.FC<{ source: SourceLink }> = ({ source }) => {
 	}
 
 	return (
-		<a
+		<SafeExternalLink
 			href={href}
-			target="_blank"
-			rel="noopener noreferrer"
 			title={source.title || source.url}
 			className={cn(
 				className,
@@ -107,22 +103,10 @@ export const SourcePill: React.FC<{ source: SourceLink }> = ({ source }) => {
 				"hover:border-border-secondary",
 			)}
 		>
-			{hostname && (
-				<img
-					src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(hostname)}&sz=16`}
-					alt=""
-					width={14}
-					height={14}
-					className="shrink-0 rounded-sm"
-					// Hide the broken-image icon if the favicon fails to load.
-					onError={(e) => {
-						e.currentTarget.style.display = "none";
-					}}
-				/>
-			)}
+			<GlobeIcon aria-hidden className="size-3.5 shrink-0" />
 			<span className="truncate">{label}</span>
 			<ExternalLinkIcon className="size-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
-		</a>
+		</SafeExternalLink>
 	);
 };
 

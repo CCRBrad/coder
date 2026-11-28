@@ -1,6 +1,14 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Outlet, useLocation } from "react-router";
-import { expect, fn, spyOn, userEvent, waitFor, within } from "storybook/test";
+import {
+	expect,
+	fn,
+	screen,
+	spyOn,
+	userEvent,
+	waitFor,
+	within,
+} from "storybook/test";
 import { reactRouterParameters } from "storybook-addon-remix-react-router";
 import { API } from "#/api/api";
 import { getAuthorizationKey } from "#/api/queries/authCheck";
@@ -261,6 +269,23 @@ export const WithClosedPR: Story = {
 	},
 };
 
+const BLOCKED_PR_URI = `${"javascript"}:alert(1)`;
+
+export const WithBlockedPRUrl: Story = {
+	args: {
+		chat: {
+			...MockChat,
+			diff_statuses: [
+				{
+					...MockChatDiffStatus,
+					url: BLOCKED_PR_URI,
+					pull_request_title: "fix: unsafe URI rendered as text",
+				},
+			],
+		},
+	},
+};
+
 // ---------------------------------------------------------------
 // Mobile viewport stories — constrain width to 390px so the
 // responsive md: breakpoint triggers the compact PR number.
@@ -392,6 +417,27 @@ export const WithMultiplePRs: Story = {
 		// Open the menu so the screenshot captures it.
 		await userEvent.click(canvas.getByRole("button", { name: /2 PRs/ }));
 		await within(document.body).findByRole("menu");
+	},
+};
+
+export const WithMultiplePRsIncludingBlocked: Story = {
+	args: {
+		chat: {
+			...MockChat,
+			diff_statuses: [
+				mockPRStatuses[0],
+				{
+					...mockPRStatuses[1],
+					url: BLOCKED_PR_URI,
+					pull_request_title: "fix: blocked unsafe URI",
+				},
+			],
+		},
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		await userEvent.click(canvas.getByRole("button", { name: /2 PRs/ }));
+		await screen.findByRole("menu");
 	},
 };
 

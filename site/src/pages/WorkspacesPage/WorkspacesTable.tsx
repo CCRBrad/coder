@@ -16,6 +16,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "react-query";
 import { Link, useNavigate } from "react-router";
 import { API } from "#/api/api";
+import { getErrorDetail, getErrorMessage } from "#/api/errors";
 import { templateVersion } from "#/api/queries/templates";
 import {
 	cancelBuild,
@@ -38,6 +39,7 @@ import { Button } from "#/components/Button/Button";
 import { Checkbox } from "#/components/Checkbox/Checkbox";
 import { ConfirmDialog } from "#/components/Dialog/ConfirmDialog/ConfirmDialog";
 import { ExternalImage } from "#/components/ExternalImage/ExternalImage";
+import { SafeExternalLink } from "#/components/SafeExternalLink/SafeExternalLink";
 import { Skeleton } from "#/components/Skeleton/Skeleton";
 import { Spinner } from "#/components/Spinner/Spinner";
 import {
@@ -52,6 +54,7 @@ import {
 	TableLoaderSkeleton,
 	TableRowSkeleton,
 } from "#/components/TableLoader/TableLoader";
+import { toast } from "#/components/Toaster/toast";
 import {
 	Tooltip,
 	TooltipContent,
@@ -78,6 +81,7 @@ import {
 	useWorkspaceUpdate,
 	WorkspaceUpdateDialogs,
 } from "#/modules/workspaces/WorkspaceUpdateDialogs";
+import { parseSafeHttpUrl } from "#/utils/safeExternalUrl";
 import { getDisplayWorkspaceTemplateName } from "#/utils/workspace";
 import { WorkspaceSharingIndicator } from "./WorkspaceSharingIndicator";
 import { WorkspacesEmpty } from "./WorkspacesEmpty";
@@ -825,6 +829,7 @@ const WorkspaceAppStatusLinks: React.FC<WorkspaceAppStatusLinksProps> = ({
 	const appWithAgent = status
 		? findWorkspaceAppWithAgent(workspace, status.agent_id, status.app_id)
 		: undefined;
+	const safeStatusUri = parseSafeHttpUrl(status?.uri);
 
 	return (
 		<>
@@ -836,14 +841,34 @@ const WorkspaceAppStatusLinks: React.FC<WorkspaceAppStatusLinksProps> = ({
 				/>
 			)}
 
-			{status?.uri && status?.uri !== "n/a" && (
-				<BaseIconLink label={status.uri} href={status.uri} target="_blank">
-					{status.uri.startsWith("file://") ? (
-						<FileIcon />
-					) : (
-						<ExternalLinkIcon />
-					)}
-				</BaseIconLink>
+			{status?.uri?.toLowerCase().startsWith("file://") ? (
+				<TooltipProvider>
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Badge
+								variant="outline"
+								svgSize="lg"
+								role="img"
+								aria-label={status.uri}
+								tabIndex={0}
+								className="size-10 justify-center px-2 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-content-link"
+							>
+								<FileIcon aria-hidden />
+							</Badge>
+						</TooltipTrigger>
+						<TooltipContent>{status.uri}</TooltipContent>
+					</Tooltip>
+				</TooltipProvider>
+			) : (
+				safeStatusUri && (
+					<BaseIconLink
+						label={safeStatusUri}
+						href={safeStatusUri}
+						target="_blank"
+					>
+						<ExternalLinkIcon aria-hidden />
+					</BaseIconLink>
+				)
 			)}
 		</>
 	);
@@ -920,8 +945,9 @@ const VSCodeIconLink: React.FC<VSCodeIconLinkProps> = ({
 	folder,
 }) => {
 	const generateKeyMutation = useMutation({
-		mutationFn: () => API.getApiKey(),
-		onSuccess: ({ key }) => {
+		gcTime: 0,
+		mutationFn: async (): Promise<void> => {
+			const { key } = await API.getApiKey();
 			// We use a `location.href` here instead of a `navigate` because
 			// these are protocol-specific links.
 			location.href = getVSCodeHref(variant, {
@@ -931,6 +957,20 @@ const VSCodeIconLink: React.FC<VSCodeIconLinkProps> = ({
 				agent,
 				folder,
 			});
+		},
+		onError: (error) => {
+			toast.error(
+				getErrorMessage(
+					error,
+					`Failed to open ${variant === "vscode" ? "VS Code" : "VS Code Insiders"}.`,
+				),
+				{
+					description: getErrorDetail(error),
+				},
+			);
+		},
+		onSettled: () => {
+			generateKeyMutation.reset();
 		},
 	});
 
@@ -979,47 +1019,64 @@ const BaseIconLink: React.FC<BaseIconLinkProps> = ({
 	...rest
 }) => {
 	const loadingClass = isLoading ? "animate-pulse" : "";
+	const content = (
+		<>
+			{children}
+			<span className="sr-only">{label}</span>
+		</>
+	);
+
+	let trigger: React.ReactNode;
+	if (rest.href !== undefined) {
+		const { href, target, onClick } = rest;
+		const handleAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+			e.stopPropagation();
+			onClick?.(e);
+		};
+		trigger = (
+			<Button variant="outline" size="icon-lg" asChild disabled={isLoading}>
+				{target === "_blank" ? (
+					<SafeExternalLink
+						className={loadingClass}
+						href={href}
+						onClick={handleAnchorClick}
+					>
+						{content}
+					</SafeExternalLink>
+				) : (
+					<a
+						target={target}
+						className={loadingClass}
+						href={href}
+						onClick={handleAnchorClick}
+					>
+						{content}
+					</a>
+				)}
+			</Button>
+		);
+	} else {
+		const { onClick } = rest;
+		trigger = (
+			<Button
+				variant="outline"
+				size="icon-lg"
+				className={loadingClass}
+				onClick={(e) => {
+					e.stopPropagation();
+					onClick(e);
+				}}
+				disabled={isLoading}
+			>
+				{content}
+			</Button>
+		);
+	}
 
 	return (
 		<TooltipProvider>
 			<Tooltip>
-				<TooltipTrigger asChild>
-					{rest.href !== undefined ? (
-						<Button
-							variant="outline"
-							size="icon-lg"
-							asChild
-							disabled={isLoading}
-						>
-							<a
-								target={rest.target}
-								className={loadingClass}
-								href={rest.href}
-								onClick={(e) => {
-									e.stopPropagation();
-									rest.onClick?.(e);
-								}}
-							>
-								{children}
-								<span className="sr-only">{label}</span>
-							</a>
-						</Button>
-					) : (
-						<Button
-							variant="outline"
-							size="icon-lg"
-							className={loadingClass}
-							onClick={(e) => {
-								e.stopPropagation();
-								rest.onClick(e);
-							}}
-							disabled={isLoading}
-						>
-							{children}
-							<span className="sr-only">{label}</span>
-						</Button>
-					)}
-				</TooltipTrigger>
+				<TooltipTrigger asChild>{trigger}</TooltipTrigger>
 				<TooltipContent>{label}</TooltipContent>
 			</Tooltip>
 		</TooltipProvider>

@@ -1,15 +1,26 @@
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render } from "#/testHelpers/renderHelpers";
 import { Response } from "./Response";
 
+const mockFileViewerSpy = vi.hoisted(() => vi.fn());
+
 // jsdom's stylesheet parser throws on the real FileViewer's shadow-DOM styles.
 vi.mock("@pierre/diffs/react", () => ({
-	File: ({ file }: { file: { contents: string } }) => (
-		<pre>{file.contents}</pre>
-	),
+	File: ({
+		file,
+	}: {
+		file: { name: string; lang?: string; contents: string };
+	}) => {
+		mockFileViewerSpy(file);
+		return <pre>{file.contents}</pre>;
+	},
 }));
+
+afterEach(() => {
+	mockFileViewerSpy.mockClear();
+});
 
 const sampleFileCode = `package auth
 
@@ -35,4 +46,27 @@ describe("Response", () => {
 
 		expect(writeText).toHaveBeenCalledWith(sampleFileCode);
 	});
+
+	it.each([
+		{ fenceLang: "unknownlang", expectedLang: "text" },
+		{ fenceLang: "nonexistent-syntax-xyz", expectedLang: "text" },
+		{ fenceLang: "text", expectedLang: "text" },
+		{ fenceLang: "bash", expectedLang: "bash" },
+		{ fenceLang: "TERRAFORM", expectedLang: "terraform" },
+		{ fenceLang: "py", expectedLang: "py" },
+	])(
+		"resolves fenced code block language '$fenceLang' to '$expectedLang'",
+		async ({ fenceLang, expectedLang }) => {
+			render(<Response>{`\`\`\`${fenceLang}\necho hello\n\`\`\`\n`}</Response>);
+
+			await screen.findByText("echo hello");
+
+			expect(mockFileViewerSpy).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					lang: expectedLang,
+					name: `block.${expectedLang}`,
+				}),
+			);
+		},
+	);
 });

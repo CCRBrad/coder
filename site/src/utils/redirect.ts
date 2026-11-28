@@ -32,11 +32,17 @@ export const retrieveRedirect = (search: string): string => {
  * against our own origin and rejected if it would resolve anywhere else.
  * See Cure53 CDM-02-001 (coder/security-disclosures#164).
  */
-export const sanitizeRedirect = (redirectTo: string): string => {
+export const sanitizeRedirect = (redirectTo?: string | null): string => {
 	const fallbackRedirect = "/";
+	if (!redirectTo) {
+		return fallbackRedirect;
+	}
 	try {
 		const url = new URL(redirectTo, location.origin);
 		const candidate = url.pathname + url.search;
+		if (!candidate.startsWith("/")) {
+			return fallbackRedirect;
+		}
 		const resolved = new URL(candidate, location.origin);
 		if (resolved.origin !== location.origin) {
 			return fallbackRedirect;

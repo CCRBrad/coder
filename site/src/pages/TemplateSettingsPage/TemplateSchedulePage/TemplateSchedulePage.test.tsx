@@ -1,19 +1,23 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { API } from "#/api/api";
 import {
 	MockEntitlementsWithScheduling,
 	MockTemplate,
+	MockWorkspace,
 } from "#/testHelpers/entities";
 import {
 	render,
 	renderWithTemplateSettingsLayout,
 	waitForLoaderToBeRemoved,
 } from "#/testHelpers/renderHelpers";
+import { server } from "#/testHelpers/server";
 import {
 	getValidationSchema,
 	type TemplateScheduleFormValues,
 } from "./formHelpers";
+import { TemplateScheduleAutostart } from "./TemplateScheduleAutostart";
 import { TemplateScheduleForm } from "./TemplateScheduleForm";
 import TemplateSchedulePage from "./TemplateSchedulePage";
 
@@ -447,5 +451,79 @@ describe("TemplateSchedulePage", () => {
 		};
 		const validate = () => getValidationSchema().validateSync(values);
 		expect(validate).toThrowError();
+	});
+
+	it("opens ScheduleDialog when enabling dormancy auto-deletion while dormancy threshold is disabled", async () => {
+		const user = userEvent.setup();
+		const dormantSince = new Date(
+			Date.now() - 25 * 24 * 60 * 60 * 1000,
+		).toISOString();
+		const updateSpy = vi
+			.spyOn(API, "updateTemplateMeta")
+			.mockResolvedValueOnce(MockTemplate);
+
+		server.use(
+			http.get("/api/v2/workspaces", () =>
+				HttpResponse.json({
+					workspaces: [{ ...MockWorkspace, dormant_at: dormantSince }],
+					count: 1,
+				}),
+			),
+		);
+
+		render(
+			<TemplateScheduleForm
+				template={{
+					...MockTemplate,
+					time_til_dormant_ms: 0,
+					time_til_dormant_autodelete_ms: 0,
+				}}
+				onSubmit={(data) => {
+					void API.updateTemplateMeta(MockTemplate.id, data);
+				}}
+				onCancel={vi.fn()}
+				isSubmitting={false}
+				allowAdvancedScheduling
+			/>,
+		);
+
+		const autoDeletionSwitch = await screen.findByRole("switch", {
+			name: /Dormancy Auto-Deletion/i,
+		});
+		await user.click(autoDeletionSwitch);
+
+		const saveButton = screen.getByRole("button", { name: /save/i });
+		await user.click(saveButton);
+
+		expect(updateSpy).not.toHaveBeenCalled();
+		const dialog = await screen.findByRole("dialog");
+
+		await user.click(within(dialog).getByRole("button", { name: "Submit" }));
+		await waitFor(() => {
+			expect(updateSpy).toHaveBeenCalledTimes(1);
+		});
+	});
+
+	it("exposes aria-pressed on TemplateScheduleAutostart weekday buttons", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+
+		render(
+			<TemplateScheduleAutostart
+				enabled
+				value={["monday"]}
+				isSubmitting={false}
+				onChange={onChange}
+			/>,
+		);
+
+		screen.getByRole("button", { name: "Mon", pressed: true });
+		const tueButton = screen.getByRole("button", {
+			name: "Tue",
+			pressed: false,
+		});
+
+		await user.click(tueButton);
+		expect(onChange).toHaveBeenCalledWith(["monday", "tuesday"]);
 	});
 });

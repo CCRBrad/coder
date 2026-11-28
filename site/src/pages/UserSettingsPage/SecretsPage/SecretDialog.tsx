@@ -1,6 +1,7 @@
 import { cn } from "cn";
 import { type FormikTouched, useFormik } from "formik";
-import { useState } from "react";
+import { EyeIcon, EyeOffIcon } from "lucide-react";
+import { useRef, useState } from "react";
 import {
 	type FieldError,
 	getErrorMessage,
@@ -26,6 +27,7 @@ import {
 } from "#/components/Dialog/Dialog";
 import { FileUpload } from "#/components/FileUpload/FileUpload";
 import { FormField } from "#/components/FormField/FormField";
+import { Input } from "#/components/Input/Input";
 import { Label } from "#/components/Label/Label";
 import { Separator } from "#/components/Separator/Separator";
 import { Spinner } from "#/components/Spinner/Spinner";
@@ -67,7 +69,7 @@ const emptyValues: SecretFormValues = {
 };
 
 const infoText = "Secret values cannot be retrieved once saved.";
-export const SAVED_SECRET_VALUE_DISPLAY = "••••••••••••••••••••";
+const SAVED_SECRET_VALUE_DISPLAY = "••••••••••••••••••••";
 
 export const SecretDialog: React.FC<SecretDialogProps> = ({
 	open,
@@ -91,6 +93,15 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 			}
 		: emptyValues;
 	const [clearValueRequested, setClearValueRequested] = useState(false);
+	const [prevOpen, setPrevOpen] = useState(open);
+	const [prevSecretName, setPrevSecretName] = useState(secret?.name);
+	if (open !== prevOpen || secret?.name !== prevSecretName) {
+		setPrevOpen(open);
+		setPrevSecretName(secret?.name);
+		if (!open || secret?.name !== prevSecretName) {
+			setClearValueRequested(false);
+		}
+	}
 	const [importFile, setImportFile] = useState<File | undefined>(undefined);
 	const [isImporting, setIsImporting] = useState(false);
 	const [importError, setImportError] = useState<unknown>(undefined);
@@ -190,7 +201,7 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 	const confirmDisabled =
 		isBusy || !form.isValid || (secret ? !hasUpdate : !form.dirty);
 	const getFieldHelpers = getFormHelpers(form);
-	const formError = form.status as string | undefined;
+	const formError = typeof form.status === "string" ? form.status : undefined;
 
 	return (
 		<Dialog
@@ -233,6 +244,7 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 					{secret ? (
 						<>
 							<SecretFields
+								open={open}
 								getFieldHelpers={getFieldHelpers}
 								filePathEnabled={filePathEnabled}
 								disableName
@@ -256,7 +268,8 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 								/>
 							)}
 							<SecretValueField
-								key={`${secret.name}-${open}`}
+								key={secret.name}
+								open={open}
 								field={getFieldHelpers("value", {
 									helperText: "Leave blank to keep the existing value.",
 								})}
@@ -303,6 +316,7 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 								<Separator className="flex-1" />
 							</div>
 							<SecretFields
+								open={open}
 								getFieldHelpers={getFieldHelpers}
 								filePathEnabled={filePathEnabled}
 								showRequiredLabels
@@ -328,6 +342,7 @@ export const SecretDialog: React.FC<SecretDialogProps> = ({
 };
 
 type SecretFieldsProps = {
+	open: boolean;
 	getFieldHelpers: ReturnType<typeof getFormHelpers<SecretFormValues>>;
 	filePathEnabled: boolean;
 	disableName?: boolean;
@@ -336,6 +351,7 @@ type SecretFieldsProps = {
 };
 
 const SecretFields: React.FC<SecretFieldsProps> = ({
+	open,
 	getFieldHelpers,
 	filePathEnabled,
 	disableName,
@@ -398,6 +414,7 @@ const SecretFields: React.FC<SecretFieldsProps> = ({
 			)}
 			{showValue && (
 				<SecretValueField
+					open={open}
 					field={getFieldHelpers("value")}
 					placeholder="Enter secret value"
 					required={showRequiredLabels}
@@ -472,6 +489,7 @@ const RequiredFieldLabel: React.FC<RequiredFieldLabelProps> = ({
 };
 
 type SecretValueFieldProps = {
+	open: boolean;
 	field: ReturnType<ReturnType<typeof getFormHelpers<SecretFormValues>>>;
 	placeholder: string;
 	required?: boolean;
@@ -482,6 +500,7 @@ type SecretValueFieldProps = {
 };
 
 const SecretValueField: React.FC<SecretValueFieldProps> = ({
+	open,
 	field,
 	placeholder,
 	required,
@@ -491,6 +510,27 @@ const SecretValueField: React.FC<SecretValueFieldProps> = ({
 	onUndoClearValue,
 }) => {
 	const [hasHiddenSavedValue, setHasHiddenSavedValue] = useState(false);
+	const [showSecretValue, setShowSecretValue] = useState(false);
+	const [prevOpen, setPrevOpen] = useState(open);
+	const [prevClearValueRequested, setPrevClearValueRequested] =
+		useState(clearValueRequested);
+	if (open !== prevOpen) {
+		setPrevOpen(open);
+		if (!open) {
+			setHasHiddenSavedValue(false);
+			setShowSecretValue(false);
+		}
+	}
+	if (clearValueRequested !== prevClearValueRequested) {
+		setPrevClearValueRequested(clearValueRequested);
+		if (clearValueRequested) {
+			setShowSecretValue(false);
+		} else {
+			setHasHiddenSavedValue(false);
+		}
+	}
+	const valueGroupRef = useRef<HTMLDivElement>(null);
+
 	const isShowingSavedValue =
 		showSavedValue && !clearValueRequested && !hasHiddenSavedValue;
 
@@ -499,11 +539,6 @@ const SecretValueField: React.FC<SecretValueFieldProps> = ({
 		: isShowingSavedValue
 			? SAVED_SECRET_VALUE_DISPLAY
 			: field.value;
-	const maskTypedValue =
-		!clearValueRequested &&
-		!isShowingSavedValue &&
-		typeof field.value === "string" &&
-		field.value !== "";
 	const displayField = clearValueRequested
 		? {
 				...field,
@@ -520,14 +555,26 @@ const SecretValueField: React.FC<SecretValueFieldProps> = ({
 			<Label htmlFor={field.id}>
 				{required ? <RequiredFieldLabel>Value</RequiredFieldLabel> : "Value"}
 			</Label>
-			<div className="flex flex-col gap-2 sm:flex-row sm:items-start">
-				<Textarea
+			<div
+				ref={valueGroupRef}
+				className="flex flex-col gap-2 sm:flex-row sm:items-start"
+				onBlur={(event) => {
+					const relatedTarget = event.relatedTarget;
+					const staysInValueGroup =
+						relatedTarget instanceof Node &&
+						valueGroupRef.current?.contains(relatedTarget);
+					if (showSavedValue && field.value === "" && !staysInValueGroup) {
+						setHasHiddenSavedValue(false);
+					}
+				}}
+			>
+				<Input
 					id={field.id}
 					name={field.name}
+					type={showSecretValue && !isShowingSavedValue ? "text" : "password"}
 					value={value}
 					placeholder={placeholder}
 					autoComplete="off"
-					rows={4}
 					aria-required={required}
 					aria-invalid={displayField.error}
 					aria-describedby={
@@ -541,11 +588,9 @@ const SecretValueField: React.FC<SecretValueFieldProps> = ({
 					className={cn(
 						"placeholder:text-content-disabled sm:flex-1 font-mono",
 						displayField.error && "border-border-destructive",
-						maskTypedValue && "[-webkit-text-security:disc]",
 					)}
-					onFocus={(event) => {
+					onFocus={() => {
 						if (isShowingSavedValue) {
-							event.currentTarget.value = "";
 							setHasHiddenSavedValue(true);
 						}
 					}}
@@ -555,13 +600,22 @@ const SecretValueField: React.FC<SecretValueFieldProps> = ({
 						}
 						field.onChange(event);
 					}}
-					onBlur={(event) => {
-						field.onBlur(event);
-						if (showSavedValue && event.currentTarget.value === "") {
-							setHasHiddenSavedValue(false);
-						}
-					}}
+					onBlur={field.onBlur}
 				/>
+				{!isShowingSavedValue && !clearValueRequested && (
+					<Button
+						type="button"
+						variant="outline"
+						size="icon-lg"
+						className="[&>svg]:size-icon-sm"
+						aria-label={
+							showSecretValue ? "Hide secret value" : "Show secret value"
+						}
+						onClick={() => setShowSecretValue((visible) => !visible)}
+					>
+						{showSecretValue ? <EyeOffIcon /> : <EyeIcon />}
+					</Button>
+				)}
 				{onClearValue && onUndoClearValue && (
 					<Button
 						type="button"
@@ -653,8 +707,8 @@ const ImportSecretsError: React.FC<ImportSecretsErrorProps> = ({ error }) => {
 			</AlertTitle>
 			<AlertDescription>
 				<ul className="m-0 flex list-disc flex-col gap-1 pl-5">
-					{validations.map((validation) => (
-						<li key={validation.field}>
+					{validations.map((validation, index) => (
+						<li key={`${validation.field}-${index}`}>
 							<span className="font-semibold">{validation.field}</span>
 							<span className="block">{validation.detail}</span>
 						</li>

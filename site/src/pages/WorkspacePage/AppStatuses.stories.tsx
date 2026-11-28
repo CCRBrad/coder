@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { userEvent, within } from "storybook/test";
+import { screen, userEvent, within } from "storybook/test";
 import type { WorkspaceAppStatus } from "#/api/typesGenerated";
 import {
 	createTimestamp,
@@ -145,6 +145,67 @@ export const MultipleStatuses: Story = {
 		const submitButton = canvas.getByRole("button");
 		await userEvent.click(submitButton);
 		await canvas.findByText(/working/i);
+	},
+};
+
+export const WithHttpsUri: Story = {
+	args: {
+		agent: mockAgent([
+			{
+				...MockWorkspaceAppStatus,
+				id: "status-https",
+				icon: "",
+				message: "Opened pull request",
+				created_at: createTimestamp(5, 15),
+				uri: "https://git.example.com/coder/coder/pull/5678",
+				state: "complete" as const,
+			},
+		]),
+	},
+};
+
+export const WithFileUri: Story = {
+	args: {
+		agent: mockAgent([
+			{
+				...MockWorkspaceAppStatus,
+				id: "status-file",
+				icon: "",
+				message: "Generated summary file",
+				created_at: createTimestamp(5, 15),
+				uri: "file:///home/coder/project/README.md",
+				state: "complete" as const,
+			},
+		]),
+	},
+};
+
+export const WithFileUriTooltip: Story = {
+	args: WithFileUri.args,
+	play: async ({ canvasElement }) => {
+		const user = userEvent.setup();
+		await user.hover(
+			within(canvasElement).getByRole("button", {
+				name: "/home/coder/project/README.md",
+			}),
+		);
+		await screen.findByRole("tooltip");
+	},
+};
+
+export const WithBlockedUri: Story = {
+	args: {
+		agent: mockAgent([
+			{
+				...MockWorkspaceAppStatus,
+				id: "status-blocked",
+				icon: "",
+				message: "Blocked unsafe URI fallback",
+				created_at: createTimestamp(5, 15),
+				uri: `${"javascript"}:alert(1)`,
+				state: "complete" as const,
+			},
+		]),
 	},
 };
 

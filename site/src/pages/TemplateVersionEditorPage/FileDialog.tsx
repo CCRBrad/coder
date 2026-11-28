@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { ConfirmDialog } from "#/components/Dialog/ConfirmDialog/ConfirmDialog";
 import { FormField } from "#/components/FormField/FormField";
 import { type FileTree, isFolder, validatePath } from "#/utils/filetree";
@@ -18,6 +18,7 @@ export const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
 	open,
 	fileTree,
 }) => {
+	const filePathId = useId();
 	const [pathValue, setPathValue] = useState("");
 	const [error, setError] = useState<string>();
 	const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -72,7 +73,7 @@ export const CreateFileDialog: React.FC<CreateFileDialogProps> = ({
 						}}
 						field={{
 							name: "file-path",
-							id: "file-path",
+							id: filePathId,
 							value: pathValue,
 							onChange: handleChange,
 							onBlur: () => {},
@@ -136,10 +137,12 @@ export const RenameFileDialog: React.FC<RenameFileDialogProps> = ({
 	filename,
 	fileTree,
 }) => {
-	const [pathValue, setPathValue] = useState(filename);
+	const filePathId = useId();
+	const [draftPath, setDraftPath] = useState<string>();
+	const pathValue = draftPath ?? filename;
 	const [error, setError] = useState<string>();
 	const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-		setPathValue(event.target.value);
+		setDraftPath(event.target.value);
 	};
 	const handleConfirm = () => {
 		if (pathValue === "") {
@@ -164,7 +167,7 @@ export const RenameFileDialog: React.FC<RenameFileDialogProps> = ({
 		}
 		onConfirm(pathValue);
 		setError(undefined);
-		setPathValue("");
+		setDraftPath(undefined);
 	};
 
 	return (
@@ -173,7 +176,7 @@ export const RenameFileDialog: React.FC<RenameFileDialogProps> = ({
 			onClose={() => {
 				onClose();
 				setError(undefined);
-				setPathValue("");
+				setDraftPath(undefined);
 			}}
 			onConfirm={handleConfirm}
 			hideCancel={false}
@@ -196,7 +199,7 @@ export const RenameFileDialog: React.FC<RenameFileDialogProps> = ({
 						}}
 						field={{
 							name: "file-path",
-							id: "file-path",
+							id: filePathId,
 							value: pathValue,
 							onChange: handleChange,
 							onBlur: () => {},

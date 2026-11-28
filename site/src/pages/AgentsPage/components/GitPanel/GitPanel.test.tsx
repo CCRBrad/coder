@@ -430,4 +430,43 @@ describe("GitPanel per-ref views", () => {
 		expect(itemNames).toContain("Branchcoder/other-project · feature/shared");
 		expect(new Set(itemNames).size).toBe(itemNames.length);
 	});
+
+	it("renders View PR with noopener noreferrer for safe URLs and omits it for blocked URIs", () => {
+		vi.spyOn(API.experimental, "getChatDiffContents").mockResolvedValue(
+			mockDiffContents,
+		);
+
+		const mockSafeRef = {
+			...MockChatDiffStatus,
+			url: "https://git.example.com/coder/coder/pull/23025",
+			pr_number: 23025,
+		};
+		const { rerenderPanel } = renderPanel({
+			remoteDiffStats: [mockSafeRef],
+			primaryDiffStatus: mockSafeRef,
+		});
+
+		const viewPrLink = screen.getByRole("link", { name: "View PR" });
+		expect(viewPrLink).toHaveAttribute("href", mockSafeRef.url);
+		expect(viewPrLink).toHaveAttribute("target", "_blank");
+		expect(viewPrLink).toHaveAttribute("rel", "noopener noreferrer");
+
+		for (const blockedUrl of [
+			`${"javascript"}:alert(1)`,
+			"data:text/html,<script>alert(1)</script>",
+			"file:///etc/passwd",
+		]) {
+			const mockUnsafeRef = {
+				...MockChatDiffStatus,
+				url: blockedUrl,
+				pr_number: 23026,
+			};
+			rerenderPanel({
+				remoteDiffStats: [mockUnsafeRef],
+				primaryDiffStatus: mockUnsafeRef,
+			});
+
+			expect(screen.queryByRole("link", { name: "View PR" })).toBeNull();
+		}
+	});
 });

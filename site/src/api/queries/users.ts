@@ -1,8 +1,9 @@
-import type {
-	MutationOptions,
-	QueryClient,
-	UseMutationOptions,
-	UseQueryOptions,
+import {
+	keepPreviousData,
+	type MutationOptions,
+	type QueryClient,
+	type UseMutationOptions,
+	type UseQueryOptions,
 } from "react-query";
 import { API } from "#/api/api";
 import { isApiError } from "#/api/errors";
@@ -23,6 +24,7 @@ import type {
 	UserAppearanceSettings,
 	UserPreferenceSettings,
 	UsersRequest,
+	ValidateUserPasswordResponse,
 } from "#/api/typesGenerated";
 import {
 	defaultMetadataManager,
@@ -85,6 +87,35 @@ export const updatePassword = () => {
 			...request
 		}: UpdateUserPasswordRequest & { userId: string }) =>
 			API.updateUserPassword(userId, request),
+	};
+};
+
+const hashPasswordCacheKey = (salt: string, password: string): string => {
+	if (password === "") {
+		return `${salt}-empty`;
+	}
+	const input = `${salt}:${password}`;
+	let hash = 0x811c9dc5;
+	for (let i = 0; i < input.length; i++) {
+		hash ^= input.charCodeAt(i);
+		hash = Math.imul(hash, 0x01000193);
+	}
+	return `${salt}-${(hash >>> 0).toString(16)}-${password.length.toString(16)}`;
+};
+
+export const validatePasswordKey = (cacheSalt: string, password: string) =>
+	["validatePassword", hashPasswordCacheKey(cacheSalt, password)] as const;
+
+export const validatePassword = (
+	cacheSalt: string,
+	password: string,
+): UseQueryOptions<ValidateUserPasswordResponse> => {
+	return {
+		queryKey: validatePasswordKey(cacheSalt, password),
+		queryFn: () => API.validateUserPassword(password),
+		placeholderData: keepPreviousData,
+		enabled: password.length > 0,
+		gcTime: 0,
 	};
 };
 

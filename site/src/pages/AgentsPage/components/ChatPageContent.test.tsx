@@ -1,6 +1,6 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createRef } from "react";
+import { createRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "#/api/api";
 import type * as TypesGen from "#/api/typesGenerated";
@@ -269,5 +269,88 @@ describe("ChatPageInput", () => {
 				workspaceId: "ws-1",
 			},
 		]);
+	});
+
+	it("preserves Lexical editor state when modelSelectorHelp toggles on and off", async () => {
+		const user = userEvent.setup();
+		const store = createChatStore();
+		const inputRef = createRef<ChatMessageInputRef>();
+
+		const StatefulChatInput: React.FC = () => {
+			const [showHelp, setShowHelp] = useState(false);
+			return (
+				<>
+					<button type="button" onClick={() => setShowHelp((prev) => !prev)}>
+						Toggle model help
+					</button>
+					<ChatPageInput
+						chat={{ ...MockChat, id: "", organization_id: "" }}
+						store={store}
+						modelCatalog={undefined}
+						onSend={vi.fn()}
+						onDeleteQueuedMessage={vi.fn()}
+						onPromoteQueuedMessage={vi.fn()}
+						onInterrupt={vi.fn()}
+						isInputDisabled={false}
+						isSendPending={false}
+						isInterruptPending={false}
+						hasModelOptions
+						selectedModel="model-config-1"
+						onModelChange={vi.fn()}
+						modelOptions={[
+							{
+								id: "model-config-1",
+								provider: "openai",
+								model: "gpt-4o",
+								displayName: "GPT-4o",
+							},
+						]}
+						modelSelectorPlaceholder="Select model"
+						modelSelectorHelp={
+							showHelp ? "Select another model to continue" : undefined
+						}
+						canConfigureAgentSetup={false}
+						editingTarget={null}
+						onCancelEdit={vi.fn()}
+						isReadOnly={false}
+						onReasoningEffortChange={vi.fn()}
+						unsupportedProviderNames={[]}
+						onPlanModeToggle={vi.fn()}
+						isModelCatalogLoading={false}
+						inputRef={inputRef}
+						initialValue=""
+						remountKey={0}
+						onContentChange={vi.fn()}
+						editingFileBlocks={[]}
+						mcpServers={[]}
+						selectedMCPServerIds={[]}
+						onMCPSelectionChange={vi.fn()}
+						isWorkspaceLoading={false}
+						queuedMessageUnderEditID={null}
+					/>
+				</>
+			);
+		};
+
+		renderWithAuth(<StatefulChatInput />);
+
+		const textbox = await screen.findByRole("textbox", {
+			name: "Chat message",
+		});
+		await user.click(textbox);
+		await user.paste("unsent draft");
+		await waitFor(() =>
+			expect(inputRef.current?.getValue()).toBe("unsent draft"),
+		);
+
+		await user.click(screen.getByRole("button", { name: "Toggle model help" }));
+		await screen.findByText("Select another model to continue");
+		expect(inputRef.current?.getValue()).toBe("unsent draft");
+
+		await user.click(screen.getByRole("button", { name: "Toggle model help" }));
+		await waitFor(() =>
+			expect(screen.queryByText("Select another model to continue")).toBeNull(),
+		);
+		expect(inputRef.current?.getValue()).toBe("unsent draft");
 	});
 });

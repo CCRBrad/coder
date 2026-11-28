@@ -61,7 +61,9 @@ export const validationSchema = Yup.object({
 	require_active_version: Yup.boolean(),
 	disable_module_cache: Yup.boolean(),
 	deprecation_message: Yup.string(),
-	max_port_sharing_level: Yup.string().oneOf(WorkspaceAppSharingLevels),
+	max_port_share_level: Yup.string()
+		.oneOf(WorkspaceAppSharingLevels)
+		.nullable(),
 	cors_behavior: Yup.string().oneOf(Object.values(CORSBehaviors)),
 });
 

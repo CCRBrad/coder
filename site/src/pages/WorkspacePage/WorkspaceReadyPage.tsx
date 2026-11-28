@@ -87,7 +87,8 @@ export const WorkspaceReadyPage: React.FC<WorkspaceReadyPageProps> = ({
 
 	const [ephemeralParametersDialog, setEphemeralParametersDialog] = useState<{
 		open: boolean;
-		action: "start" | "restart";
+		action: "start" | "restart" | "retry";
+		logLevel?: TypesGen.ProvisionerLogLevel;
 		buildParameters?: TypesGen.WorkspaceBuildParameter[];
 		ephemeralParameters: TypesGen.TemplateVersionParameter[];
 	}>({ open: false, action: "start", ephemeralParameters: [] });
@@ -219,6 +220,13 @@ export const WorkspaceReadyPage: React.FC<WorkspaceReadyPageProps> = ({
 		// expected amount of script timings that run on start, with the current
 		// amount of script timings returned in the response.
 		refetchInterval: ({ state }) => {
+			if (
+				state.error ||
+				workspace.latest_build.status !== "running" ||
+				workspace.latest_build.transition !== "start"
+			) {
+				return false;
+			}
 			const { data } = state;
 			const expectedScriptTimingsCount = workspace.latest_build.resources
 				.flatMap((r) => r.agents)
@@ -226,7 +234,7 @@ export const WorkspaceReadyPage: React.FC<WorkspaceReadyPageProps> = ({
 				.filter((script) => script.run_on_start).length;
 			const currentScriptTimingsCount = data?.agent_script_timings?.length ?? 0;
 
-			return expectedScriptTimingsCount === currentScriptTimingsCount
+			return expectedScriptTimingsCount <= currentScriptTimingsCount
 				? false
 				: 1_000;
 		},
@@ -255,6 +263,26 @@ export const WorkspaceReadyPage: React.FC<WorkspaceReadyPageProps> = ({
 		}
 	};
 
+	const executeRetryTransition = (
+		buildParameters: TypesGen.WorkspaceBuildParameter[] | undefined,
+		logLevel: TypesGen.ProvisionerLogLevel | undefined,
+	) => {
+		switch (workspace.latest_build.transition) {
+			case "start":
+				retryWorkspaceMutation.mutate({
+					logLevel,
+					buildParameters,
+				});
+				break;
+			case "stop":
+				stopWorkspaceMutation.mutate({ logLevel });
+				break;
+			case "delete":
+				deleteWorkspaceMutation.mutate({ log_level: logLevel });
+				break;
+		}
+	};
+
 	const runLastBuild = async (
 		buildParameters: TypesGen.WorkspaceBuildParameter[] | undefined,
 		debug: boolean,
@@ -266,25 +294,13 @@ export const WorkspaceReadyPage: React.FC<WorkspaceReadyPageProps> = ({
 		if (hasEphemeral) {
 			setEphemeralParametersDialog({
 				open: true,
-				action: "start",
+				action: "retry",
+				logLevel,
 				buildParameters,
 				ephemeralParameters,
 			});
 		} else {
-			switch (workspace.latest_build.transition) {
-				case "start":
-					retryWorkspaceMutation.mutate({
-						logLevel,
-						buildParameters,
-					});
-					break;
-				case "stop":
-					stopWorkspaceMutation.mutate({ logLevel });
-					break;
-				case "delete":
-					deleteWorkspaceMutation.mutate({ log_level: logLevel });
-					break;
-			}
+			executeRetryTransition(buildParameters, logLevel);
 		}
 	};
 
@@ -421,6 +437,11 @@ export const WorkspaceReadyPage: React.FC<WorkspaceReadyPageProps> = ({
 						startWorkspaceMutation.mutate({
 							buildParameters: ephemeralParametersDialog.buildParameters,
 						});
+					} else if (ephemeralParametersDialog.action === "retry") {
+						executeRetryTransition(
+							ephemeralParametersDialog.buildParameters,
+							ephemeralParametersDialog.logLevel,
+						);
 					} else {
 						setConfirmingRestart({
 							open: true,

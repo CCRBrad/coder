@@ -1,4 +1,7 @@
-import DOMPurify from "dompurify";
+import DOMPurify, {
+	type UponSanitizeAttributeHook,
+	type UponSanitizeElementHook,
+} from "dompurify";
 import { Maximize2Icon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useIsCodeFenceIncomplete } from "streamdown";
@@ -31,6 +34,8 @@ const forbiddenTags = [
 	"a",
 	"audio",
 	"embed",
+	"feimage",
+	"foreignobject",
 	"iframe",
 	"image",
 	"img",
@@ -40,54 +45,306 @@ const forbiddenTags = [
 	"video",
 ];
 
-// Flowchart image nodes (`id@{ img: "https://..." }`) make mermaid fetch
-// the image while laying out the diagram, before any output can be
-// sanitized, so the viewer's IP would leak to the host. They are
-// rejected up front instead.
-const imageNodePattern = /@\{[^}]*\bimg\s*:/;
+let mermaidQueue: Promise<void> = Promise.resolve();
+
+const enqueueMermaidTask = <T,>(task: () => Promise<T>): Promise<T> => {
+	const run = mermaidQueue.then(task, task);
+	mermaidQueue = run.then(
+		() => undefined,
+		() => undefined,
+	);
+	return run;
+};
+
+const hasVertexImage = (vertex: unknown): boolean =>
+	typeof vertex === "object" &&
+	vertex !== null &&
+	"img" in vertex &&
+	Boolean(vertex.img);
+
+const hasActorIcon = (actor: unknown): boolean =>
+	typeof actor === "object" &&
+	actor !== null &&
+	"properties" in actor &&
+	typeof actor.properties === "object" &&
+	actor.properties !== null &&
+	"icon" in actor.properties &&
+	Boolean(actor.properties.icon);
+
+const isIterableObject = (value: object): value is Iterable<unknown> =>
+	Symbol.iterator in value && typeof value[Symbol.iterator] === "function";
+
+const collectionHasMatch = (
+	collection: unknown,
+	predicate: (item: unknown) => boolean,
+): boolean => {
+	if (!collection || typeof collection !== "object") {
+		return false;
+	}
+	if (collection instanceof Map) {
+		for (const item of collection.values()) {
+			if (predicate(item)) {
+				return true;
+			}
+		}
+		return false;
+	}
+	if (isIterableObject(collection)) {
+		for (const item of collection) {
+			if (predicate(item)) {
+				return true;
+			}
+		}
+		return false;
+	}
+	for (const item of Object.values(collection)) {
+		if (predicate(item)) {
+			return true;
+		}
+	}
+	return false;
+};
+
+// Flowchart image nodes and sequence actor icons are fetched by Mermaid
+// during layout before DOMPurify runs, so reject them before rendering.
+const diagramHasImageNodes = (db: unknown): boolean => {
+	if (typeof db !== "object" || db === null) {
+		return false;
+	}
+	if (
+		"getVertices" in db &&
+		typeof db.getVertices === "function" &&
+		collectionHasMatch(db.getVertices(), hasVertexImage)
+	) {
+		return true;
+	}
+	if (
+		"getActors" in db &&
+		typeof db.getActors === "function" &&
+		collectionHasMatch(db.getActors(), hasActorIcon)
+	) {
+		return true;
+	}
+	if (
+		"getCreatedActors" in db &&
+		typeof db.getCreatedActors === "function" &&
+		collectionHasMatch(db.getCreatedActors(), hasActorIcon)
+	) {
+		return true;
+	}
+	if (
+		"getDestroyedActors" in db &&
+		typeof db.getDestroyedActors === "function" &&
+		collectionHasMatch(db.getDestroyedActors(), hasActorIcon)
+	) {
+		return true;
+	}
+	return false;
+};
+
+const localFragmentUrlPattern = /^#[A-Za-z0-9_.:-]+$/;
+
+const cssUrlAttributes = new Set([
+	"fill",
+	"stroke",
+	"filter",
+	"clip-path",
+	"mask",
+	"marker",
+	"marker-start",
+	"marker-mid",
+	"marker-end",
+	"cursor",
+]);
+
+const decodeCssEscapesAndComments = (css: string): string => {
+	let current = css;
+	for (let pass = 0; pass < 8; pass += 1) {
+		const next = current
+			.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, "")
+			.replace(
+				/\\([0-9a-fA-F]{1,6})(?:\r\n|[ \t\r\n\f])?/g,
+				(_match, hex: string) => {
+					const codePoint = Number.parseInt(hex, 16);
+					if (
+						!Number.isFinite(codePoint) ||
+						codePoint <= 0 ||
+						codePoint > 0x10ffff ||
+						(codePoint >= 0xd800 && codePoint <= 0xdfff)
+					) {
+						return "";
+					}
+					return String.fromCodePoint(codePoint);
+				},
+			)
+			.replace(/\\(?:\r\n|[\r\n\f])/g, "")
+			.replace(/\\([^\r\n\f0-9a-fA-F])/g, "$1");
+		if (next === current) {
+			break;
+		}
+		current = next;
+	}
+	return current;
+};
+
+const unsafeCssImageFunctionPattern =
+	/((?:-webkit-)?(?:image-set|image|cross-fade)|src)\s*\(/gi;
+
+const stripUnsafeCssImageFunctions = (css: string): string => {
+	let result = "";
+	let lastIndex = 0;
+	unsafeCssImageFunctionPattern.lastIndex = 0;
+
+	let match = unsafeCssImageFunctionPattern.exec(css);
+	while (match !== null) {
+		if (match.index > 0 && /[A-Za-z0-9_-]/.test(css[match.index - 1])) {
+			match = unsafeCssImageFunctionPattern.exec(css);
+			continue;
+		}
+		let cursor = match.index + match[0].length;
+		let depth = 1;
+		while (cursor < css.length && depth > 0) {
+			const ch = css[cursor];
+			if (ch === '"' || ch === "'") {
+				const quote = ch;
+				cursor += 1;
+				while (cursor < css.length) {
+					if (css[cursor] === "\\") {
+						cursor += 2;
+						continue;
+					}
+					if (css[cursor] === quote) {
+						cursor += 1;
+						break;
+					}
+					cursor += 1;
+				}
+				continue;
+			}
+			if (ch === "(") {
+				depth += 1;
+			} else if (ch === ")") {
+				depth -= 1;
+			}
+			cursor += 1;
+		}
+		result += `${css.slice(lastIndex, match.index)}none`;
+		lastIndex = cursor;
+		unsafeCssImageFunctionPattern.lastIndex = cursor;
+		match = unsafeCssImageFunctionPattern.exec(css);
+	}
+
+	return result + css.slice(lastIndex);
+};
+
+const stripUnsafeCssUrls = (css: string): string =>
+	stripUnsafeCssImageFunctions(
+		decodeCssEscapesAndComments(css)
+			.replace(/@import\b[^;]*(?:;|$)/gi, "")
+			.replace(
+				/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s'"]+))\s*\)/gi,
+				(
+					fullMatch,
+					doubleQuoted: string | undefined,
+					singleQuoted: string | undefined,
+					unquoted: string | undefined,
+				) => {
+					const target = (
+						doubleQuoted ??
+						singleQuoted ??
+						unquoted ??
+						""
+					).trim();
+					if (localFragmentUrlPattern.test(target)) {
+						return fullMatch;
+					}
+					return "none";
+				},
+			)
+			.replace(
+				/url\(\s*(?!(['"]?)#[A-Za-z0-9_.:-]+\1\s*\))[^)]*(?:\)|$)/gi,
+				"none",
+			),
+	);
 
 const renderDiagram = async (
 	source: string,
 	isDark: boolean,
-): Promise<string> => {
-	if (imageNodePattern.test(source)) {
-		throw new Error("Image nodes are not supported in chat diagrams.");
-	}
-	const { default: mermaid } = await import("mermaid");
-	mermaid.initialize({
-		startOnLoad: false,
-		securityLevel: "strict",
-		suppressErrorRendering: true,
-		theme: isDark ? "dark" : "neutral",
-		// Emitted as font-family in the SVG's own stylesheet, so the
-		// diagram picks up the app font from its container.
-		fontFamily: "inherit",
-		htmlLabels: false,
-		flowchart: { htmlLabels: false },
-		// Keys that %%{init}%% directives inside the diagram source may
-		// not override, on top of mermaid's defaults (securityLevel,
-		// maxTextSize, maxEdges, ...). Directive-supplied CSS and HTML
-		// labels have been the vector for most mermaid advisories.
-		secure: [
-			"secure",
-			"securityLevel",
-			"startOnLoad",
-			"maxTextSize",
-			"suppressErrorRendering",
-			"maxEdges",
-			"htmlLabels",
-			"flowchart",
-			"themeCSS",
-			"fontFamily",
-			"altFontFamily",
-		],
+): Promise<string> =>
+	enqueueMermaidTask(async () => {
+		const { default: mermaid } = await import("mermaid");
+		mermaid.initialize({
+			startOnLoad: false,
+			securityLevel: "strict",
+			suppressErrorRendering: true,
+			theme: isDark ? "dark" : "neutral",
+			// Emitted as font-family in the SVG's own stylesheet, so the
+			// diagram picks up the app font from its container.
+			fontFamily: "inherit",
+			htmlLabels: false,
+			flowchart: { htmlLabels: false },
+			// Keys that %%{init}%% directives inside the diagram source may
+			// not override, on top of mermaid's defaults (securityLevel,
+			// maxTextSize, maxEdges, ...). Directive-supplied CSS and HTML
+			// labels have been the vector for most mermaid advisories.
+			secure: [
+				"secure",
+				"securityLevel",
+				"startOnLoad",
+				"maxTextSize",
+				"suppressErrorRendering",
+				"maxEdges",
+				"htmlLabels",
+				"flowchart",
+				"themeCSS",
+				"fontFamily",
+				"altFontFamily",
+			],
+		});
+
+		if (typeof mermaid.mermaidAPI?.getDiagramFromText === "function") {
+			if (typeof mermaid.parse === "function") {
+				await mermaid.parse(source);
+			}
+			const diagram = await mermaid.mermaidAPI.getDiagramFromText(source);
+			if (diagramHasImageNodes(diagram.db)) {
+				throw new Error("Image nodes are not supported in chat diagrams.");
+			}
+		}
+
+		const { svg } = await mermaid.render(`mermaid-${generateUUID()}`, source);
+
+		const sanitizeElementHook: UponSanitizeElementHook = (node) => {
+			if (node instanceof Element && node.tagName.toLowerCase() === "style") {
+				node.textContent = stripUnsafeCssUrls(node.textContent ?? "");
+			}
+		};
+		const sanitizeAttributeHook: UponSanitizeAttributeHook = (_node, data) => {
+			const attrName = data.attrName.toLowerCase();
+			if (attrName === "style" || cssUrlAttributes.has(attrName)) {
+				data.attrValue = stripUnsafeCssUrls(data.attrValue);
+				return;
+			}
+			if (
+				(attrName === "href" || attrName === "xlink:href") &&
+				!localFragmentUrlPattern.test(data.attrValue.trim())
+			) {
+				data.keepAttr = false;
+			}
+		};
+		DOMPurify.addHook("uponSanitizeElement", sanitizeElementHook);
+		DOMPurify.addHook("uponSanitizeAttribute", sanitizeAttributeHook);
+
+		try {
+			return DOMPurify.sanitize(svg, {
+				USE_PROFILES: { html: true, svg: true, svgFilters: true },
+				FORBID_TAGS: forbiddenTags,
+			});
+		} finally {
+			DOMPurify.removeHook("uponSanitizeElement", sanitizeElementHook);
+			DOMPurify.removeHook("uponSanitizeAttribute", sanitizeAttributeHook);
+		}
 	});
-	const { svg } = await mermaid.render(`mermaid-${generateUUID()}`, source);
-	return DOMPurify.sanitize(svg, {
-		USE_PROFILES: { html: true, svg: true, svgFilters: true },
-		FORBID_TAGS: forbiddenTags,
-	});
-};
 
 /**
  * Renders a fenced ```mermaid block from chat markdown as an SVG

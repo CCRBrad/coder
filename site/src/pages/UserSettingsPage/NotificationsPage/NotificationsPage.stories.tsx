@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, spyOn, userEvent, within } from "storybook/test";
+import { expect, screen, spyOn, userEvent, within } from "storybook/test";
 import { reactRouterParameters } from "storybook-addon-remix-react-router";
 import { API } from "#/api/api";
 import {
@@ -183,5 +183,74 @@ export const DisableInvalidTemplate: Story = {
 	],
 	play: async () => {
 		await within(document.body).findByText("Error disabling notification.");
+	},
+};
+
+export const AllDisabledGroup: Story = {
+	parameters: {
+		queries: [
+			{
+				key: userNotificationPreferencesKey(MockUserOwner.id),
+				data: MockNotificationPreferences.map((pref) => ({
+					...pref,
+					disabled: true,
+				})),
+			},
+			{
+				key: systemNotificationTemplatesKey,
+				data: MockSystemNotificationTemplates,
+			},
+			{
+				key: customNotificationTemplatesKey,
+				data: MockCustomNotificationTemplates,
+			},
+			{
+				key: notificationDispatchMethodsKey,
+				data: MockNotificationMethodsResponse,
+			},
+		],
+	},
+};
+
+export const MergedSystemAndCustomGroup: Story = {
+	parameters: {
+		queries: [
+			{
+				key: userNotificationPreferencesKey(MockUserOwner.id),
+				data: MockNotificationPreferences,
+			},
+			{
+				key: systemNotificationTemplatesKey,
+				data: MockSystemNotificationTemplates,
+			},
+			{
+				key: customNotificationTemplatesKey,
+				data: [
+					...MockCustomNotificationTemplates,
+					{
+						...MockCustomNotificationTemplates[0],
+						id: "custom-workspace-event-1",
+						name: "Custom Workspace Alert",
+						group: "Workspace Events",
+					},
+				],
+			},
+			{
+				key: notificationDispatchMethodsKey,
+				data: MockNotificationMethodsResponse,
+			},
+		],
+	},
+};
+
+export const UpdatePreferencesError: Story = {
+	play: async ({ canvasElement }) => {
+		spyOn(API, "putUserNotificationPreferences").mockRejectedValue(
+			new Error("Failed to update preferences"),
+		);
+		const user = userEvent.setup();
+		const canvas = within(canvasElement);
+		await user.click(await canvas.findByLabelText("Workspace Events"));
+		await screen.findByText("Error updating notification preferences.");
 	},
 };

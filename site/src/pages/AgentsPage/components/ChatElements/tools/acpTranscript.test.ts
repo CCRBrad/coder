@@ -120,6 +120,47 @@ describe("mergeACPTranscriptDelta", () => {
 			rawText: '{"message_index":',
 		});
 	});
+
+	it("keeps transcript bounded and fast on huge sparse message_index", () => {
+		const start = performance.now();
+		const merged = mergeACPTranscriptDelta(
+			undefined,
+			undefined,
+			record(10_000_000, "assistant", { type: "text", text: "Hello" }),
+		);
+		const elapsedMs = performance.now() - start;
+
+		expect(elapsedMs).toBeLessThan(10);
+		expect(merged.value.messages).toHaveLength(1);
+		expect(parseACPTranscript(merged.value.messages)).toEqual([
+			{ type: "response", text: "Hello" },
+		]);
+	});
+
+	it("merges sparse out-of-order indices immutably without dense padding", () => {
+		const first = mergeACPTranscriptDelta(
+			undefined,
+			undefined,
+			record(0, "assistant", { type: "text", text: "First" }) +
+				record(10_000_000, "assistant", { type: "text", text: "Last" }),
+		);
+		const snapshot = structuredClone(first);
+
+		const second = mergeACPTranscriptDelta(
+			first.value,
+			first.rawText,
+			record(5_000_000, "assistant", { type: "text", text: "Middle" }) +
+				record(10_000_000, "assistant", { type: "text", text: " updated" }),
+		);
+
+		expect(first).toEqual(snapshot);
+		expect(second.value.messages).toHaveLength(3);
+		expect(parseACPTranscript(second.value.messages)).toEqual([
+			{ type: "response", text: "First" },
+			{ type: "response", text: "Middle" },
+			{ type: "response", text: "Last updated" },
+		]);
+	});
 });
 
 describe("parseACPTranscript", () => {
