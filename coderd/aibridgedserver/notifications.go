@@ -228,6 +228,9 @@ func (s *Server) budgetNotificationAdmins(ctx context.Context, organizationID, e
 	if needsOrgLookup {
 		members, err := s.store.OrganizationMembers(ctx, database.OrganizationMembersParams{
 			OrganizationID: organizationID,
+			UserID:         uuid.Nil,
+			IncludeSystem:  false,
+			GithubUserID:   0,
 		})
 		if err != nil {
 			return nil, err

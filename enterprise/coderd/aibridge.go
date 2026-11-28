@@ -1519,9 +1519,10 @@ func (api *API) exportOrganizationAISpend(rw http.ResponseWriter, r *http.Reques
 		}
 		_ = rc.Flush()
 
-		if int32(len(rows)) < aiSpendExportPageSize {
+		if len(rows) < int(aiSpendExportPageSize) {
 			break
 		}
+		//nolint:gosec // len(rows) is bounded by aiSpendExportPageSize (100).
 		offset += int32(len(rows))
 		rows, err = api.Database.ExportOrganizationAISpend(ctx, database.ExportOrganizationAISpendParams{
 			OrganizationID: org.ID,
