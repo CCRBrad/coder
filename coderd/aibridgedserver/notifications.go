@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -87,7 +88,7 @@ func (s *Server) detectBudgetThresholdCrossings(ctx context.Context, tx database
 		return nil, xerrors.Errorf("compute AI budget period: %w", err)
 	}
 
-	spend, err := tx.GetUserAISpendSince(ctx, database.GetUserAISpendSinceParams{
+	spendSinceStart, err := tx.GetUserAISpendSince(ctx, database.GetUserAISpendSinceParams{
 		UserID:           intc.InitiatorID,
 		EffectiveGroupID: cost.effectiveGroupID.UUID,
 		PeriodStart:      period.Start,
@@ -95,15 +96,29 @@ func (s *Server) detectBudgetThresholdCrossings(ctx context.Context, tx database
 	if err != nil {
 		return nil, xerrors.Errorf("get user AI spend for user %q in group %q: %w", intc.InitiatorID, cost.effectiveGroupID.UUID, err)
 	}
+	// Subtract spend from period.End onward so late prior-period records do not
+	// include spend accumulated in subsequent periods ([period.Start, period.End)).
+	spendSinceEnd, err := tx.GetUserAISpendSince(ctx, database.GetUserAISpendSinceParams{
+		UserID:           intc.InitiatorID,
+		EffectiveGroupID: cost.effectiveGroupID.UUID,
+		PeriodStart:      period.End,
+	})
+	if err != nil {
+		return nil, xerrors.Errorf("get user AI spend after period end for user %q in group %q: %w", intc.InitiatorID, cost.effectiveGroupID.UUID, err)
+	}
 
 	limit := cost.spendLimitMicros.Int64
-	newSpend := spend.SpendMicros
+	newSpend := spendSinceStart.SpendMicros - spendSinceEnd.SpendMicros
+	if newSpend < 0 {
+		newSpend = 0
+	}
 	// Pre-interception total is the current total minus this interception's cost.
 	oldSpend := newSpend - cost.costMicros.Int64
 
 	var crossings []budgetThresholdCrossing
 	for _, t := range budgetThresholds {
-		at := limit * int64(t.percent) / 100
+		pct := int64(t.percent)
+		at := (limit/100)*pct + ((limit%100)*pct)/100
 		if oldSpend < at && newSpend >= at {
 			crossings = append(crossings, budgetThresholdCrossing{
 				userID:                    intc.InitiatorID,
@@ -145,7 +160,7 @@ func (s *Server) notifyBudgetThresholdCrossings(ctx context.Context, crossings [
 	if err != nil {
 		return xerrors.Errorf("look up user %q: %w", userID, err)
 	}
-	admins, err := s.budgetNotificationAdmins(ctx, userID)
+	admins, err := s.budgetNotificationAdmins(ctx, org.ID, userID)
 	if err != nil {
 		return xerrors.Errorf("look up budget notification admins: %w", err)
 	}
@@ -187,9 +202,10 @@ func (s *Server) notifyBudgetThresholdCrossings(ctx context.Context, crossings [
 }
 
 // budgetNotificationAdmins returns the users who should receive admin budget
-// notifications: deployment owners and user admins, excluding the affected
-// user, who receives the user-facing notification instead.
-func (s *Server) budgetNotificationAdmins(ctx context.Context, excludeUserID uuid.UUID) ([]database.GetUsersRow, error) {
+// notifications for organizationID: deployment owners and user admins who
+// belong to organizationID, excluding the affected user, who receives the
+// user-facing notification instead.
+func (s *Server) budgetNotificationAdmins(ctx context.Context, organizationID, excludeUserID uuid.UUID) ([]database.GetUsersRow, error) {
 	admins, err := s.store.GetUsers(ctx, database.GetUsersParams{
 		RbacRole: []string{codersdk.RoleOwner, codersdk.RoleUserAdmin},
 	})
@@ -197,12 +213,48 @@ func (s *Server) budgetNotificationAdmins(ctx context.Context, excludeUserID uui
 		return nil, err
 	}
 
+	needsOrgLookup := false
+	for _, admin := range admins {
+		if admin.ID == excludeUserID {
+			continue
+		}
+		if !slices.Contains(admin.RBACRoles, codersdk.RoleOwner) && slices.Contains(admin.RBACRoles, codersdk.RoleUserAdmin) {
+			needsOrgLookup = true
+			break
+		}
+	}
+
+	var orgMemberIDs map[uuid.UUID]struct{}
+	if needsOrgLookup {
+		members, err := s.store.OrganizationMembers(ctx, database.OrganizationMembersParams{
+			OrganizationID: organizationID,
+			UserID:         uuid.Nil,
+			IncludeSystem:  false,
+			GithubUserID:   0,
+		})
+		if err != nil {
+			return nil, err
+		}
+		orgMemberIDs = make(map[uuid.UUID]struct{}, len(members))
+		for _, member := range members {
+			orgMemberIDs[member.OrganizationMember.UserID] = struct{}{}
+		}
+	}
+
 	recipients := make([]database.GetUsersRow, 0, len(admins))
 	for _, admin := range admins {
 		if admin.ID == excludeUserID {
 			continue
 		}
-		recipients = append(recipients, admin)
+		if slices.Contains(admin.RBACRoles, codersdk.RoleOwner) {
+			recipients = append(recipients, admin)
+			continue
+		}
+		if slices.Contains(admin.RBACRoles, codersdk.RoleUserAdmin) {
+			if _, ok := orgMemberIDs[admin.ID]; ok {
+				recipients = append(recipients, admin)
+			}
+		}
 	}
 	return recipients, nil
 }

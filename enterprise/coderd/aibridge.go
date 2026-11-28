@@ -7,16 +7,20 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/klauspost/compress/zstd"
 	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
+	"github.com/coder/coder/v2/aibridge/routing"
 	"github.com/coder/coder/v2/coderd"
 	agplaibridge "github.com/coder/coder/v2/coderd/aibridge"
 	"github.com/coder/coder/v2/coderd/aibridge/budget"
@@ -55,6 +59,9 @@ const (
 	// summary total, so the UI surfaces truncation when a session exceeds this.
 	// Sessions past the cap need pagination to see the remainder.
 	aiBridgeSessionNetworkCallsLimit = 1000
+	// aiSpendExportPageSize bounds how many aggregated spend rows are loaded
+	// per SQL page while streaming the organization AI spend CSV export.
+	aiSpendExportPageSize int32 = 100
 )
 
 // errInvalidCursor is returned when a pagination cursor does not
@@ -130,8 +137,128 @@ func AIGatewayDataPlaneMiddleware(cfg codersdk.AIBridgeConfig) func(http.Handler
 	concurrencyLimiter := httpmw.ConcurrencyLimit(cfg.MaxConcurrency.Value(), "AI Gateway")
 	rateLimiter := httpmw.RateLimitByAuthToken(int(cfg.RateLimit.Value()), aiBridgeRateLimitWindow)
 	byokGuard := aiGatewayBYOKGuard(cfg)
+	zstdDecompress := aiGatewayZstdDecompress()
 	return func(next http.Handler) http.Handler {
-		return concurrencyLimiter(rateLimiter(byokGuard(next)))
+		return concurrencyLimiter(rateLimiter(byokGuard(zstdDecompress(next))))
+	}
+}
+
+var aiGatewayZstdDecoderPool = sync.Pool{
+	New: func() any {
+		dec, err := zstd.NewReader(nil,
+			zstd.WithDecoderConcurrency(1),
+			zstd.WithDecoderMaxMemory(routing.MaxRequestBodyBytes),
+		)
+		if err != nil {
+			return nil
+		}
+		return dec
+	},
+}
+
+type zstdReadCloser struct {
+	reader   io.Reader
+	dec      *zstd.Decoder
+	origBody io.ReadCloser
+	closed   bool
+}
+
+func (z *zstdReadCloser) Read(p []byte) (int, error) {
+	return z.reader.Read(p)
+}
+
+func (z *zstdReadCloser) Close() error {
+	if z.closed {
+		return nil
+	}
+	z.closed = true
+	if z.dec != nil {
+		_ = z.dec.Reset(nil)
+		aiGatewayZstdDecoderPool.Put(z.dec)
+		z.dec = nil
+	}
+	if z.origBody != nil {
+		return z.origBody.Close()
+	}
+	return nil
+}
+
+func aiGatewayZstdDecompress() func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			if !strings.EqualFold(strings.TrimSpace(r.Header.Get("Content-Encoding")), "zstd") {
+				next.ServeHTTP(rw, r)
+				return
+			}
+
+			r = r.Clone(r.Context())
+			r.Header.Del("Content-Encoding")
+			r.ContentLength = -1
+
+			if r.Body == nil || r.Body == http.NoBody {
+				next.ServeHTTP(rw, r)
+				return
+			}
+
+			origBody := r.Body
+			limitedOrig := http.MaxBytesReader(rw, origBody, routing.MaxRequestBodyBytes)
+
+			dec, _ := aiGatewayZstdDecoderPool.Get().(*zstd.Decoder)
+			if dec == nil {
+				var err error
+				dec, err = zstd.NewReader(limitedOrig,
+					zstd.WithDecoderConcurrency(1),
+					zstd.WithDecoderMaxMemory(routing.MaxRequestBodyBytes),
+				)
+				if err != nil {
+					_ = origBody.Close()
+					httpapi.Write(r.Context(), rw, http.StatusInternalServerError, codersdk.Response{
+						Message: "Failed to initialize zstd decoder.",
+						Detail:  err.Error(),
+					})
+					return
+				}
+			} else if err := dec.Reset(limitedOrig); err != nil {
+				_ = dec.Reset(nil)
+				aiGatewayZstdDecoderPool.Put(dec)
+				_ = origBody.Close()
+				httpapi.Write(r.Context(), rw, http.StatusBadRequest, codersdk.Response{
+					Message: "Invalid zstd request body.",
+					Detail:  err.Error(),
+				})
+				return
+			}
+
+			// Probe 1 byte to reject malformed zstd streams with HTTP 400
+			// before downstream JSON/provider parsing turns it into HTTP 500.
+			var first [1]byte
+			n, err := dec.Read(first[:])
+			if err != nil && !errors.Is(err, io.EOF) {
+				_ = dec.Reset(nil)
+				aiGatewayZstdDecoderPool.Put(dec)
+				_ = origBody.Close()
+				httpapi.Write(r.Context(), rw, http.StatusBadRequest, codersdk.Response{
+					Message: "Invalid zstd request body.",
+					Detail:  err.Error(),
+				})
+				return
+			}
+
+			var stream io.Reader = dec
+			if n > 0 {
+				stream = io.MultiReader(bytes.NewReader(first[:n]), dec)
+			} else if errors.Is(err, io.EOF) {
+				stream = bytes.NewReader(nil)
+			}
+
+			zrc := &zstdReadCloser{
+				reader:   stream,
+				dec:      dec,
+				origBody: origBody,
+			}
+			r.Body = http.MaxBytesReader(rw, zrc, routing.MaxRequestBodyBytes)
+			next.ServeHTTP(rw, r)
+		})
 	}
 }
 
@@ -1332,7 +1459,7 @@ func (api *API) exportOrganizationAISpend(rw http.ResponseWriter, r *http.Reques
 		GroupID:        groupID,
 		ProviderName:   providerName,
 		Model:          model,
-		LimitOpt:       0,
+		LimitOpt:       aiSpendExportPageSize,
 		OffsetOpt:      0,
 	})
 	if err != nil {
@@ -1344,54 +1471,74 @@ func (api *API) exportOrganizationAISpend(rw http.ResponseWriter, r *http.Reques
 	start := periodStart.UTC().Format(time.RFC3339)
 	end := periodEnd.UTC().Format(time.RFC3339)
 
-	var buf bytes.Buffer
-	cw := csv.NewWriter(&buf)
-	if err := cw.Write(AISpendExportCSVHeader); err != nil {
-		logger.Error(ctx, "failed to write AI spend export header", slog.Error(err))
-		httpapi.InternalServerError(rw, err)
-		return
-	}
-	for _, row := range rows {
-		if err := cw.Write([]string{
-			row.UserID.String(),
-			escapeCSVCell(row.Username),
-			row.GroupID.UUID.String(),
-			escapeCSVCell(row.GroupName),
-			row.OrganizationID.String(),
-			escapeCSVCell(row.OrganizationName),
-			escapeCSVCell(row.Model),
-			escapeCSVCell(row.Provider),
-			escapeCSVCell(row.ProviderName),
-			strconv.FormatInt(row.InputTokens, 10),
-			strconv.FormatInt(row.OutputTokens, 10),
-			strconv.FormatInt(row.CacheReadTokens, 10),
-			strconv.FormatInt(row.CacheWriteTokens, 10),
-			strconv.FormatInt(row.CostMicros, 10),
-			start,
-			end,
-		}); err != nil {
-			logger.Error(ctx, "failed to write AI spend export row", slog.Error(err))
-			httpapi.InternalServerError(rw, err)
-			return
-		}
-	}
-	cw.Flush()
-	if err := cw.Error(); err != nil {
-		logger.Error(ctx, "failed to build AI spend export", slog.Error(err))
-		httpapi.InternalServerError(rw, err)
-		return
-	}
-
 	// Name the file after the organization and period so separate exports stay
-	// distinguishable once downloaded.
+	// distinguishable once downloaded. Stream rows in pages so large exports
+	// keep heap usage bounded.
 	filename := fmt.Sprintf("ai-spend-export-%s-%s-to-%s.csv",
 		org.Name, periodStart.UTC().Format(time.DateOnly), periodEnd.UTC().Format(time.DateOnly))
 	rw.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	rw.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
-	rw.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
 	rw.WriteHeader(http.StatusOK)
-	if _, err := rw.Write(buf.Bytes()); err != nil {
-		logger.Error(ctx, "failed to write AI spend export", slog.Error(err))
+
+	cw := csv.NewWriter(rw)
+	rc := http.NewResponseController(rw)
+	if err := cw.Write(AISpendExportCSVHeader); err != nil {
+		logger.Error(ctx, "failed to write AI spend export header", slog.Error(err))
+		return
+	}
+
+	var offset int32
+	for {
+		for _, row := range rows {
+			if err := cw.Write([]string{
+				row.UserID.String(),
+				escapeCSVCell(row.Username),
+				row.GroupID.UUID.String(),
+				escapeCSVCell(row.GroupName),
+				row.OrganizationID.String(),
+				escapeCSVCell(row.OrganizationName),
+				escapeCSVCell(row.Model),
+				escapeCSVCell(row.Provider),
+				escapeCSVCell(row.ProviderName),
+				strconv.FormatInt(row.InputTokens, 10),
+				strconv.FormatInt(row.OutputTokens, 10),
+				strconv.FormatInt(row.CacheReadTokens, 10),
+				strconv.FormatInt(row.CacheWriteTokens, 10),
+				strconv.FormatInt(row.CostMicros, 10),
+				start,
+				end,
+			}); err != nil {
+				logger.Error(ctx, "failed to write AI spend export row", slog.Error(err))
+				return
+			}
+		}
+		cw.Flush()
+		if err := cw.Error(); err != nil {
+			logger.Error(ctx, "failed to flush AI spend export", slog.Error(err))
+			return
+		}
+		_ = rc.Flush()
+
+		if len(rows) < int(aiSpendExportPageSize) {
+			break
+		}
+		//nolint:gosec // len(rows) is bounded by aiSpendExportPageSize (100).
+		offset += int32(len(rows))
+		rows, err = api.Database.ExportOrganizationAISpend(ctx, database.ExportOrganizationAISpendParams{
+			OrganizationID: org.ID,
+			PeriodStart:    periodStart,
+			PeriodEnd:      periodEnd,
+			UserID:         userID,
+			GroupID:        groupID,
+			ProviderName:   providerName,
+			Model:          model,
+			LimitOpt:       aiSpendExportPageSize,
+			OffsetOpt:      offset,
+		})
+		if err != nil {
+			logger.Error(ctx, "failed to export organization AI spend page", slog.Error(err))
+			return
+		}
 	}
 }
 

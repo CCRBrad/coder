@@ -17,25 +17,16 @@ import (
 // one organization input. The login paths are mutually exclusive.
 var ErrAmbiguousOrganizationInput = xerrors.New("workspace and chat organization inputs are mutually exclusive")
 
-// orgResolverInput holds one reference per login path. At most one is set.
-// Each is a reference, not an organization: resolveOrganization looks up the
-// organization from it, so callers never supply an organization ID.
-type orgResolverInput struct {
-	// WorkspaceID is set on the direct path, for a workspace session token.
-	WorkspaceID uuid.NullUUID
-	// ChatID is set on the delegated path, for a chatd request.
-	// TODO(AIGOV-713): send the chat ID in IsAuthorizedRequest, set it here,
-	// and resolve it to the chat's organization below.
-	ChatID uuid.NullUUID
-}
+// ErrUnknownChat is returned when a chat ID cannot be resolved.
+var ErrUnknownChat = xerrors.New("unknown chat")
 
-// resolvedOrganization is the organization a request acts in.
-type resolvedOrganization struct {
-	ID     uuid.UUID
-	Source database.AIBridgeInterceptionOrganizationSource
-}
+// OrgResolverInput is the exported alias of orgResolverInput for testing.
+type OrgResolverInput = orgResolverInput
 
-// resolveOrganization determines the organization an AI Gateway request acts
+// ResolvedOrganization is the exported alias of resolvedOrganization for testing.
+type ResolvedOrganization = resolvedOrganization
+
+// ResolveOrganization determines the organization an AI Gateway request acts
 // in. All org resolution for AI Gateway requests lives here. It runs once per
 // request, in IsAuthorized. The budget check, the interception record and
 // cost reuse the result.
@@ -44,13 +35,13 @@ type resolvedOrganization struct {
 //  1. A workspace session token resolves to the workspace's organization. The
 //     workspace must still exist and userID must still be a member of its
 //     organization.
-//  2. A chat resolves to the chat's organization (AIGOV-713).
+//  2. A chat resolves to the chat's organization.
 //  3. Otherwise, the organization of the user's site-wide effective group.
 //
 // Every AI Gateway request is scoped to an organization, so it returns
 // [ErrNoOrganization] when none resolves, for example when the user belongs to
 // no live organization.
-func (s *Server) resolveOrganization(ctx context.Context, userID uuid.UUID, in orgResolverInput) (resolvedOrganization, error) {
+func (s *Server) ResolveOrganization(ctx context.Context, userID uuid.UUID, in OrgResolverInput) (ResolvedOrganization, error) {
 	if in.WorkspaceID.Valid && in.ChatID.Valid {
 		return resolvedOrganization{}, ErrAmbiguousOrganizationInput
 	}
@@ -63,6 +54,14 @@ func (s *Server) resolveOrganization(ctx context.Context, userID uuid.UUID, in o
 		return resolvedOrganization{ID: orgID, Source: database.AibridgeInterceptionOrganizationSourceWorkspace}, nil
 	}
 
+	if in.ChatID.Valid && in.ChatID.UUID != uuid.Nil {
+		orgID, err := s.chatOrganization(ctx, userID, in.ChatID.UUID)
+		if err != nil {
+			return resolvedOrganization{}, err
+		}
+		return resolvedOrganization{ID: orgID, Source: database.AibridgeInterceptionOrganizationSourceChatd}, nil
+	}
+
 	group, ok, err := budget.ResolveUserEffectiveGroup(ctx, s.store, userID, uuid.NullUUID{}, s.budgetPolicy)
 	if err != nil {
 		return resolvedOrganization{}, xerrors.Errorf("resolve effective AI group for user %s: %w", userID, err)
@@ -71,6 +70,22 @@ func (s *Server) resolveOrganization(ctx context.Context, userID uuid.UUID, in o
 		return resolvedOrganization{}, ErrNoOrganization
 	}
 	return resolvedOrganization{ID: group.OrganizationID, Source: database.AibridgeInterceptionOrganizationSourceEffectiveGroup}, nil
+}
+
+// orgResolverInput holds one reference per login path. At most one is set.
+// Each is a reference, not an organization: ResolveOrganization looks up the
+// organization from it, so callers never supply an organization ID.
+type orgResolverInput struct {
+	// WorkspaceID is set on the direct path, for a workspace session token.
+	WorkspaceID uuid.NullUUID
+	// ChatID is set from IsAuthorizedRequest.ChatId for chatd requests.
+	ChatID uuid.NullUUID
+}
+
+// resolvedOrganization is the organization a request acts in.
+type resolvedOrganization struct {
+	ID     uuid.UUID
+	Source database.AIBridgeInterceptionOrganizationSource
 }
 
 // workspaceOrganization returns the organization of workspaceID. It rejects the
@@ -89,18 +104,43 @@ func (s *Server) workspaceOrganization(ctx context.Context, userID, workspaceID 
 		return uuid.Nil, ErrUnknownWorkspace
 	}
 
+	if err := s.requireOrganizationMember(ctx, userID, workspace.OrganizationID); err != nil {
+		return uuid.Nil, err
+	}
+
+	return workspace.OrganizationID, nil
+}
+
+// chatOrganization returns the organization of chatID. It rejects the request
+// when the chat is missing or when userID is not a member of its organization.
+func (s *Server) chatOrganization(ctx context.Context, userID, chatID uuid.UUID) (uuid.UUID, error) {
+	chat, err := s.store.GetChatByID(ctx, chatID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return uuid.Nil, ErrUnknownChat
+	}
+	if err != nil {
+		return uuid.Nil, xerrors.Errorf("get chat %s: %w", chatID, err)
+	}
+
+	if err := s.requireOrganizationMember(ctx, userID, chat.OrganizationID); err != nil {
+		return uuid.Nil, err
+	}
+
+	return chat.OrganizationID, nil
+}
+
+func (s *Server) requireOrganizationMember(ctx context.Context, userID, organizationID uuid.UUID) error {
 	orgs, err := s.store.GetOrganizationsByUserID(ctx, database.GetOrganizationsByUserIDParams{
 		UserID:  userID,
 		Deleted: sql.NullBool{Bool: false, Valid: true},
 	})
 	if err != nil {
-		return uuid.Nil, xerrors.Errorf("get organizations for user %s: %w", userID, err)
+		return xerrors.Errorf("get organizations for user %s: %w", userID, err)
 	}
 	if !slices.ContainsFunc(orgs, func(org database.Organization) bool {
-		return org.ID == workspace.OrganizationID
+		return org.ID == organizationID
 	}) {
-		return uuid.Nil, ErrUnknownOrganizationMember
+		return ErrUnknownOrganizationMember
 	}
-
-	return workspace.OrganizationID, nil
+	return nil
 }

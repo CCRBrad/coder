@@ -2,7 +2,9 @@ package coderd_test
 
 import (
 	"context"
+	"io"
 	"net/http"
+	"net/url"
 	"testing"
 	"time"
 
@@ -301,4 +303,35 @@ func requireAIGatewayServeSessionClosed(t *testing.T, s activeAIGatewayServeSess
 			return false
 		}
 	}, testutil.WaitShort, testutil.IntervalFast)
+}
+
+func TestAIGatewayServe_NoDoubleWriteOnUpgradeError(t *testing.T) {
+	t.Parallel()
+
+	client, _ := coderdenttest.New(t, aibridgeOpts(t))
+	ctx := testutil.Context(t, testutil.WaitMedium)
+
+	//nolint:gocritic // Owner role is needed for gateway key management.
+	created, err := client.CreateAIGatewayKey(ctx, codersdk.CreateAIGatewayKeyRequest{Name: "serve-bad-upgrade"})
+	require.NoError(t, err)
+
+	u := client.URL.ResolveReference(&url.URL{
+		Path:     "/api/v2/ai-gateway/serve",
+		RawQuery: url.Values{aibridgedproto.VersionQueryParam: {aibridgedproto.CurrentVersion.String()}}.Encode(),
+	})
+	// Send a plain HTTP GET without WebSocket upgrade headers so websocket.Accept fails.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	require.NoError(t, err)
+	req.Header.Set(codersdk.AIGatewayKeyHeader, created.Key)
+
+	resp, err := client.HTTPClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	// websocket.Accept already writes HTTP 426 Upgrade Required; the handler must
+	// not append a duplicate JSON response via httpapi.Write.
+	require.Equal(t, http.StatusUpgradeRequired, resp.StatusCode)
+	require.NotContains(t, string(body), "Failed to accept websocket connection.")
 }

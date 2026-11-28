@@ -369,7 +369,8 @@ func TestProtoToProviderSpecClaudePlatform(t *testing.T) {
 
 	descriptor := (&proto.AIProviderKindClaudePlatformAWS{}).ProtoReflect().Descriptor()
 	require.Zero(t, descriptor.ReservedNames().Len())
-	require.Zero(t, descriptor.ReservedRanges().Len())
+	require.Equal(t, 1, descriptor.ReservedRanges().Len())
+	require.True(t, descriptor.ReservedRanges().Has(1))
 
 	t.Run("AllFields", func(t *testing.T) {
 		t.Parallel()
