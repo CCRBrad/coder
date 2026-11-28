@@ -1,8 +1,8 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import * as apiModule from "#/api/api";
 import { API } from "#/api/api";
-import type { ProvisionerJobLog } from "#/api/typesGenerated";
+import type { ProvisionerJobLog, WorkspaceBuild } from "#/api/typesGenerated";
 import {
 	MockWorkspace,
 	MockWorkspaceAgent,
@@ -125,5 +125,44 @@ describe("WorkspaceBuildPage", () => {
 		});
 
 		await screen.findByText(MockWorkspaceAgentLogs[0].output);
+	});
+
+	test("renders build sidebar entries as non-nested links with active current-page semantics", async () => {
+		const mockPreviousBuild: WorkspaceBuild = {
+			...MockWorkspaceBuild,
+			id: "previous-build-id",
+			build_number: MockWorkspaceBuild.build_number - 1,
+		};
+		vi.spyOn(API, "getWorkspaceBuildByNumber").mockResolvedValue(
+			MockWorkspaceBuild,
+		);
+		vi.spyOn(API, "getWorkspaceBuilds").mockResolvedValue([
+			MockWorkspaceBuild,
+			mockPreviousBuild,
+		]);
+
+		renderWithAuth(<WorkspaceBuildPage />, {
+			route: `/@${MockWorkspace.owner_name}/${MockWorkspace.name}/builds/${MockWorkspaceBuild.build_number}`,
+			path: "/:username/:workspace/builds/:buildNumber",
+		});
+
+		const sidebar = await screen.findByRole("navigation");
+		const [activeLink, previousLink] =
+			await within(sidebar).findAllByRole("link");
+
+		expect(within(sidebar).queryByRole("button")).toBeNull();
+		expect(activeLink).toHaveAttribute("aria-current", "page");
+		expect(activeLink).toHaveAttribute(
+			"href",
+			`/@${MockWorkspaceBuild.workspace_owner_name}/${MockWorkspaceBuild.workspace_name}/builds/${MockWorkspaceBuild.build_number}`,
+		);
+		expect(activeLink).not.toHaveAttribute("type");
+
+		expect(previousLink).not.toHaveAttribute("aria-current");
+		expect(previousLink).toHaveAttribute(
+			"href",
+			`/@${mockPreviousBuild.workspace_owner_name}/${mockPreviousBuild.workspace_name}/builds/${mockPreviousBuild.build_number}`,
+		);
+		expect(previousLink).not.toHaveAttribute("type");
 	});
 });

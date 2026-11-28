@@ -1,7 +1,9 @@
+import { MockTemplate } from "#/testHelpers/entities";
 import {
 	getAttributeFilterOptions,
 	getSelfUserFilterOptions,
 	getStatusFilterOptions,
+	getTemplateFilterOptions,
 	getUserFilterOptions,
 	type OptionsQueryClient,
 } from "./categoryOptions";
@@ -105,5 +107,72 @@ describe("getStatusFilterOptions", () => {
 		const options = await getStatusFilterOptions("run");
 
 		expect(options.map((option) => option.value)).toEqual(["running"]);
+	});
+});
+
+describe("getTemplateFilterOptions", () => {
+	const mockActiveTemplate = {
+		...MockTemplate,
+		id: "template-active-1",
+		name: "go-dev",
+		display_name: "Go Dev",
+		deprecated: false,
+	};
+	const mockSecondaryActiveTemplate = {
+		...MockTemplate,
+		id: "template-active-2",
+		name: "rust-dev",
+		display_name: "",
+		deprecated: false,
+	};
+	const mockDeprecatedTemplate = {
+		...MockTemplate,
+		id: "template-deprecated",
+		name: "legacy-python",
+		display_name: "Legacy Python",
+		deprecated: true,
+	};
+
+	it("excludes deprecated templates from filter options", async () => {
+		const queryClient = fakeQueryClient([
+			mockActiveTemplate,
+			mockDeprecatedTemplate,
+			mockSecondaryActiveTemplate,
+		]);
+
+		const options = await getTemplateFilterOptions("", queryClient);
+
+		expect(options.map((option) => option.value)).toEqual([
+			"go-dev",
+			"rust-dev",
+		]);
+		expect(options.map((option) => option.label)).toEqual([
+			"Go Dev",
+			"rust-dev",
+		]);
+	});
+
+	it("filters active templates by name or display_name while keeping deprecated templates excluded", async () => {
+		const queryClient = fakeQueryClient([
+			mockActiveTemplate,
+			mockDeprecatedTemplate,
+			mockSecondaryActiveTemplate,
+		]);
+
+		expect(
+			(await getTemplateFilterOptions("legacy", queryClient)).map(
+				(option) => option.value,
+			),
+		).toEqual([]);
+		expect(
+			(await getTemplateFilterOptions("GO", queryClient)).map(
+				(option) => option.value,
+			),
+		).toEqual(["go-dev"]);
+		expect(
+			(await getTemplateFilterOptions("rust", queryClient)).map(
+				(option) => option.value,
+			),
+		).toEqual(["rust-dev"]);
 	});
 });

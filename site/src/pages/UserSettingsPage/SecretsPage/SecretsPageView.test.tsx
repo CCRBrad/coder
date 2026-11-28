@@ -462,4 +462,57 @@ describe("SecretsPageView", () => {
 		);
 		expect(onToggleSecretEnabled).toHaveBeenCalledTimes(1);
 	});
+
+	it("masks secret values by default and toggles visibility in the Add secret dialog", async () => {
+		const user = userEvent.setup();
+		renderSecretsPageView();
+
+		await user.click(screen.getByRole("button", { name: "Add secret" }));
+		await screen.findByRole("dialog");
+
+		const valueInput = screen.getByLabelText("Value");
+		expect(valueInput).toHaveAttribute("type", "password");
+
+		await user.click(valueInput);
+		await user.paste(TEST_SECRET_VALUE);
+
+		await user.click(screen.getByRole("button", { name: "Show secret value" }));
+		expect(valueInput).toHaveAttribute("type", "text");
+
+		await user.click(screen.getByRole("button", { name: "Hide secret value" }));
+		expect(valueInput).toHaveAttribute("type", "password");
+	});
+
+	it("resets secret masking and clear state when the Edit secret dialog is canceled and reopened", async () => {
+		const user = userEvent.setup();
+		const secret = findVisibleSecretByName("SERVICE_API_KEY");
+		renderSecretsPageView();
+
+		await openEditSecretDialog(user, secret.name);
+		expect(screen.getByLabelText("Value")).toHaveAttribute("type", "password");
+		expect(
+			screen.queryByRole("button", { name: "Show secret value" }),
+		).toBeNull();
+
+		await user.click(screen.getByLabelText("Value"));
+		await user.paste(TEST_SECRET_VALUE);
+		await user.click(screen.getByRole("button", { name: "Show secret value" }));
+		expect(screen.getByLabelText("Value")).toHaveAttribute("type", "text");
+
+		await user.click(screen.getByRole("button", { name: "Cancel" }));
+		await openEditSecretDialog(user, secret.name);
+
+		expect(screen.getByLabelText("Value")).toHaveAttribute("type", "password");
+		expect(
+			screen.queryByRole("button", { name: "Show secret value" }),
+		).toBeNull();
+
+		await user.click(screen.getByRole("button", { name: "Clear" }));
+		expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
+		await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+		await openEditSecretDialog(user, secret.name);
+		expect(screen.getByRole("button", { name: "Clear" })).toBeEnabled();
+		expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
+	});
 });
