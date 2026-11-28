@@ -65,6 +65,7 @@ const (
 type RBACAction string
 
 const (
+	ActionWildcard           RBACAction = "*"
 	ActionApplicationConnect RBACAction = "application_connect"
 	ActionAssign             RBACAction = "assign"
 	ActionCreate             RBACAction = "create"

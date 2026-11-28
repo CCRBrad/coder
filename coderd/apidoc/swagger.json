@@ -28381,6 +28381,7 @@
 		"codersdk.RBACAction": {
 			"type": "string",
 			"enum": [
+				"*",
 				"application_connect",
 				"assign",
 				"create",
@@ -28402,6 +28403,7 @@
 				"stop"
 			],
 			"x-enum-varnames": [
+				"ActionWildcard",
 				"ActionApplicationConnect",
 				"ActionAssign",
 				"ActionCreate",

@@ -158,20 +158,14 @@ export const WorkspaceBuildPageView: React.FC<WorkspaceBuildPageViewProps> = ({
 					{builds?.map((item) => {
 						const isActive = item.build_number === activeBuildNumber;
 						return (
-							<Link
-								key={item.id}
-								to={`/@${item.workspace_owner_name}/${item.workspace_name}/builds/${item.build_number}`}
-								aria-current={isActive ? "page" : undefined}
-								className={cn(
-									"block py-2.5 px-6 border-0 text-sm w-full text-left no-underline cursor-pointer",
-									"hover:bg-surface-tertiary hover:text-content-primary",
-									isActive
-										? "text-content-primary pointer-events-none bg-surface-secondary"
-										: "text-content-secondary pointer-events-auto bg-transparent",
-								)}
-							>
-								<WorkspaceBuildData build={item} />
-							</Link>
+							<SidebarItem key={item.id} asChild active={isActive}>
+								<Link
+									to={`/@${item.workspace_owner_name}/${item.workspace_name}/builds/${item.build_number}`}
+									aria-current={isActive ? "page" : undefined}
+								>
+									<WorkspaceBuildData build={item} />
+								</Link>
+							</SidebarItem>
 						);
 					})}
 				</Sidebar>

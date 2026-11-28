@@ -1,10 +1,9 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { useState } from "react";
 import { QueryClient } from "react-query";
-import { createMemoryRouter, RouterProvider } from "react-router";
-import { AppProviders } from "#/App";
+import { createMemoryRouter } from "react-router";
 import { API } from "#/api/api";
 import { getAuthorizationKey } from "#/api/queries/authCheck";
 import { RequireAuth } from "#/contexts/auth/RequireAuth";
@@ -99,26 +98,23 @@ describe("TemplateLayout", () => {
 			},
 		});
 		const renderForOrg = (org: string) =>
-			render(
-				<AppProviders queryClient={sharedQueryClient}>
-					<RouterProvider
-						router={createMemoryRouter(
-							[
+			renderWithRouter(
+				createMemoryRouter(
+					[
+						{
+							element: <RequireAuth />,
+							children: [
 								{
-									element: <RequireAuth />,
-									children: [
-										{
-											path: "/templates/:organization/:template",
-											element: <TemplateLayout />,
-											children: [{ path: "docs", element: <DocsConsumer /> }],
-										},
-									],
+									path: "/templates/:organization/:template",
+									element: <TemplateLayout />,
+									children: [{ path: "docs", element: <DocsConsumer /> }],
 								},
 							],
-							{ initialEntries: [`/templates/${org}/docker/docs`] },
-						)}
-					/>
-				</AppProviders>,
+						},
+					],
+					{ initialEntries: [`/templates/${org}/docker/docs`] },
+				),
+				{ queryClient: sharedQueryClient },
 			);
 
 		const firstRender = renderForOrg("org-a");
