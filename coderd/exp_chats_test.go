@@ -12861,7 +12861,9 @@ func TestResolveChatGitAccessToken_NoCrossProviderFallback(t *testing.T) {
 	t.Parallel()
 
 	const (
+		//nolint:gosec // test fixture OAuth token
 		ghToken = "test-github-oauth-value"
+		//nolint:gosec // test fixture OAuth token
 		glToken = "test-gitlab-oauth-value"
 	)
 
