@@ -758,9 +758,15 @@ type sqlcQuerier interface {
 	GetMCPServerConfigByID(ctx context.Context, id uuid.UUID) (MCPServerConfig, error)
 	GetMCPServerConfigByIDForUpdate(ctx context.Context, id uuid.UUID) (MCPServerConfig, error)
 	GetMCPServerConfigByOrganizationAndSlug(ctx context.Context, arg GetMCPServerConfigByOrganizationAndSlugParams) (MCPServerConfig, error)
+	// GetMCPServerConfigs is used by dbcrypt key rotation. Request paths should
+	// use organization-scoped lookups instead of this bulk accessor.
+	GetMCPServerConfigs(ctx context.Context) ([]MCPServerConfig, error)
 	GetMCPServerConfigsByOrganization(ctx context.Context, organizationID uuid.UUID) ([]MCPServerConfig, error)
 	GetMCPServerUserToken(ctx context.Context, arg GetMCPServerUserTokenParams) (MCPServerUserToken, error)
 	GetMCPServerUserTokenByID(ctx context.Context, id uuid.UUID) (MCPServerUserToken, error)
+	// GetMCPServerUserTokens is used by dbcrypt key rotation. Request paths
+	// should use user-scoped lookups instead of this bulk accessor.
+	GetMCPServerUserTokens(ctx context.Context) ([]MCPServerUserToken, error)
 	GetMCPServerUserTokensByUserID(ctx context.Context, userID uuid.UUID) ([]MCPServerUserToken, error)
 	// Must be called from within a transaction. The row lock is released
 	// when the transaction ends.
@@ -1667,6 +1673,9 @@ type sqlcQuerier interface {
 	// rows in place.
 	UpdateEncryptedAIProviderSettings(ctx context.Context, arg UpdateEncryptedAIProviderSettingsParams) (AIProvider, error)
 	UpdateEncryptedChatMCPServerHeaders(ctx context.Context, arg UpdateEncryptedChatMCPServerHeadersParams) error
+	UpdateEncryptedCryptoKey(ctx context.Context, arg UpdateEncryptedCryptoKeyParams) (CryptoKey, error)
+	UpdateEncryptedMCPServerConfigSecrets(ctx context.Context, arg UpdateEncryptedMCPServerConfigSecretsParams) (MCPServerConfig, error)
+	UpdateEncryptedMCPServerUserToken(ctx context.Context, arg UpdateEncryptedMCPServerUserTokenParams) (MCPServerUserToken, error)
 	UpdateEncryptedUserAIProviderKey(ctx context.Context, arg UpdateEncryptedUserAIProviderKeyParams) (UserAIProviderKey, error)
 	// Updates only the encrypted columns on a row. Used by the dbcrypt key
 	// rotation utility to re-encrypt or decrypt rows in place.

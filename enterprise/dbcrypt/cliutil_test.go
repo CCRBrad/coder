@@ -818,6 +818,280 @@ func TestRotateUserAIProviderKeys(t *testing.T) {
 	})
 }
 
+// TestRotateCryptoKeys covers the crypto_keys table.
+func TestRotateCryptoKeys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OK", func(t *testing.T) {
+		t.Parallel()
+		f := newRotateFixture(t)
+
+		const wantSecret = "crypto-key-secret-value"
+		live := dbgen.CryptoKey(t, f.cryptDBA, database.CryptoKey{
+			Feature:  database.CryptoKeyFeatureWorkspaceAppsAPIKey,
+			Sequence: 1,
+			Secret:   sql.NullString{String: wantSecret, Valid: true},
+		})
+		require.Equal(t, f.cipherA.HexDigest(), live.SecretKeyID.String)
+
+		// A deleted crypto key (secret IS NULL) must not block rotation.
+		deleted := dbgen.CryptoKey(t, f.cryptDBA, database.CryptoKey{
+			Feature:  database.CryptoKeyFeatureOIDCConvert,
+			Sequence: 2,
+			Secret:   sql.NullString{String: "deleted-secret", Valid: true},
+		})
+		_, err := f.rawDB.DeleteCryptoKey(f.ctx, database.DeleteCryptoKeyParams{
+			Feature:  deleted.Feature,
+			Sequence: deleted.Sequence,
+		})
+		require.NoError(t, err)
+
+		// A key already under cipher B is skipped without rewriting.
+		currentKey := dbgen.CryptoKey(t, f.registerCipher(t, f.cipherB), database.CryptoKey{
+			Feature:  database.CryptoKeyFeatureTailnetResume,
+			Sequence: 3,
+			Secret:   sql.NullString{String: "current-secret", Valid: true},
+		})
+		currentBefore, err := f.rawDB.GetCryptoKeyByFeatureAndSequence(f.ctx, database.GetCryptoKeyByFeatureAndSequenceParams{
+			Feature:  currentKey.Feature,
+			Sequence: currentKey.Sequence,
+		})
+		require.NoError(t, err)
+
+		f.rotate(t)
+
+		gotLive, err := f.rawDB.GetCryptoKeyByFeatureAndSequence(f.ctx, database.GetCryptoKeyByFeatureAndSequenceParams{
+			Feature:  live.Feature,
+			Sequence: live.Sequence,
+		})
+		require.NoError(t, err)
+		require.Equal(t, f.cipherB.HexDigest(), gotLive.SecretKeyID.String)
+		require.Equal(t, wantSecret, decryptRawString(t, f.cipherB, gotLive.Secret.String))
+
+		currentAfter, err := f.rawDB.GetCryptoKeyByFeatureAndSequence(f.ctx, database.GetCryptoKeyByFeatureAndSequenceParams{
+			Feature:  currentKey.Feature,
+			Sequence: currentKey.Sequence,
+		})
+		require.NoError(t, err)
+		require.Equal(t, currentBefore, currentAfter, "row under primary cipher must not be rewritten")
+	})
+
+	t.Run("DecryptErr", func(t *testing.T) {
+		t.Parallel()
+		f := newRotateFixture(t)
+
+		cipherC := newCipher(t)
+		cryptDBC := f.registerCipher(t, cipherC)
+		seeded := dbgen.CryptoKey(t, cryptDBC, database.CryptoKey{
+			Feature:  database.CryptoKeyFeatureWorkspaceAppsAPIKey,
+			Sequence: 1,
+			Secret:   sql.NullString{String: "secret-c", Valid: true},
+		})
+		require.Equal(t, cipherC.HexDigest(), seeded.SecretKeyID.String)
+
+		err := f.rotateErr(t)
+		require.Error(t, err)
+		var derr *dbcrypt.DecryptFailedError
+		require.ErrorAs(t, err, &derr)
+
+		got, getErr := f.rawDB.GetCryptoKeyByFeatureAndSequence(f.ctx, database.GetCryptoKeyByFeatureAndSequenceParams{
+			Feature:  seeded.Feature,
+			Sequence: seeded.Sequence,
+		})
+		require.NoError(t, getErr)
+		require.Equal(t, cipherC.HexDigest(), got.SecretKeyID.String)
+	})
+}
+
+// TestRotateMCPServerConfigs covers all 4 encrypted columns on mcp_server_configs.
+func TestRotateMCPServerConfigs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OK", func(t *testing.T) {
+		t.Parallel()
+		f := newRotateFixture(t)
+
+		const (
+			//nolint:gosec // test credentials
+			wantOAuthSecret   = "oauth-client-secret"
+			wantAPIKey        = "mcp-api-key"
+			wantCustomHeaders = `{"X-Test":"secret-header"}`
+			//nolint:gosec // test credential
+			wantSigningSecret = "mcp-signing-secret"
+		)
+		full := dbgen.MCPServerConfig(t, f.cryptDBA, database.MCPServerConfig{
+			AuthType:           "oauth2",
+			OAuth2ClientSecret: wantOAuthSecret,
+			APIKeyValue:        wantAPIKey,
+			CustomHeaders:      wantCustomHeaders,
+			SigningSecret:      wantSigningSecret,
+		})
+		partial := dbgen.MCPServerConfig(t, f.cryptDBA, database.MCPServerConfig{
+			AuthType:    "api_key",
+			APIKeyValue: "only-api-key",
+		})
+		current := dbgen.MCPServerConfig(t, f.registerCipher(t, f.cipherB), database.MCPServerConfig{
+			AuthType:      "custom_headers",
+			CustomHeaders: `{"X-Current":"value"}`,
+		})
+		currentBefore, err := f.rawDB.GetMCPServerConfigByID(f.ctx, current.ID)
+		require.NoError(t, err)
+
+		f.rotate(t)
+
+		gotFull, err := f.rawDB.GetMCPServerConfigByID(f.ctx, full.ID)
+		require.NoError(t, err)
+		require.Equal(t, f.cipherB.HexDigest(), gotFull.OAuth2ClientSecretKeyID.String)
+		require.Equal(t, f.cipherB.HexDigest(), gotFull.APIKeyValueKeyID.String)
+		require.Equal(t, f.cipherB.HexDigest(), gotFull.CustomHeadersKeyID.String)
+		require.Equal(t, f.cipherB.HexDigest(), gotFull.SigningSecretKeyID.String)
+		require.Equal(t, wantOAuthSecret, decryptRawString(t, f.cipherB, gotFull.OAuth2ClientSecret))
+		require.Equal(t, wantAPIKey, decryptRawString(t, f.cipherB, gotFull.APIKeyValue))
+		require.Equal(t, wantCustomHeaders, decryptRawString(t, f.cipherB, gotFull.CustomHeaders))
+		require.Equal(t, wantSigningSecret, decryptRawString(t, f.cipherB, gotFull.SigningSecret))
+		require.Equal(t, full.UpdatedAt, gotFull.UpdatedAt)
+		require.Equal(t, full.UpdatedBy, gotFull.UpdatedBy)
+
+		gotPartial, err := f.rawDB.GetMCPServerConfigByID(f.ctx, partial.ID)
+		require.NoError(t, err)
+		require.False(t, gotPartial.OAuth2ClientSecretKeyID.Valid)
+		require.Equal(t, f.cipherB.HexDigest(), gotPartial.APIKeyValueKeyID.String)
+		require.Equal(t, "only-api-key", decryptRawString(t, f.cipherB, gotPartial.APIKeyValue))
+		require.False(t, gotPartial.CustomHeadersKeyID.Valid)
+		require.False(t, gotPartial.SigningSecretKeyID.Valid)
+
+		currentAfter, err := f.rawDB.GetMCPServerConfigByID(f.ctx, current.ID)
+		require.NoError(t, err)
+		require.Equal(t, currentBefore, currentAfter, "row under primary cipher must not be rewritten")
+	})
+
+	t.Run("DecryptErr", func(t *testing.T) {
+		t.Parallel()
+		f := newRotateFixture(t)
+
+		cipherC := newCipher(t)
+		cryptDBC := f.registerCipher(t, cipherC)
+		seeded := dbgen.MCPServerConfig(t, cryptDBC, database.MCPServerConfig{
+			AuthType:    "api_key",
+			APIKeyValue: "secret-c",
+		})
+		require.Equal(t, cipherC.HexDigest(), seeded.APIKeyValueKeyID.String)
+
+		err := f.rotateErr(t)
+		require.Error(t, err)
+		var derr *dbcrypt.DecryptFailedError
+		require.ErrorAs(t, err, &derr)
+
+		got, getErr := f.rawDB.GetMCPServerConfigByID(f.ctx, seeded.ID)
+		require.NoError(t, getErr)
+		require.Equal(t, cipherC.HexDigest(), got.APIKeyValueKeyID.String)
+	})
+}
+
+// TestRotateMCPServerUserTokens covers access_token and refresh_token on mcp_server_user_tokens.
+func TestRotateMCPServerUserTokens(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OK", func(t *testing.T) {
+		t.Parallel()
+		f := newRotateFixture(t)
+
+		user1 := dbgen.User(t, f.rawDB, database.User{})
+		user2 := dbgen.User(t, f.rawDB, database.User{})
+		user3 := dbgen.User(t, f.rawDB, database.User{})
+		cfg := dbgen.MCPServerConfig(t, f.cryptDBA, database.MCPServerConfig{
+			AuthType: "oauth2",
+		})
+
+		tok1, err := f.cryptDBA.UpsertMCPServerUserToken(f.ctx, database.UpsertMCPServerUserTokenParams{
+			MCPServerConfigID: cfg.ID,
+			UserID:            user1.ID,
+			AccessToken:       "access-1",
+			RefreshToken:      "refresh-1",
+			TokenType:         "Bearer",
+		})
+		require.NoError(t, err)
+
+		// Token whose refresh failed has empty tokens and NULL key IDs.
+		tok2, err := f.cryptDBA.UpsertMCPServerUserToken(f.ctx, database.UpsertMCPServerUserTokenParams{
+			MCPServerConfigID: cfg.ID,
+			UserID:            user2.ID,
+			AccessToken:       "access-2",
+			RefreshToken:      "refresh-2",
+			TokenType:         "Bearer",
+		})
+		require.NoError(t, err)
+		tok2, err = f.cryptDBA.MarkMCPServerUserTokenRefreshFailure(f.ctx, database.MarkMCPServerUserTokenRefreshFailureParams{
+			ID:                        tok2.ID,
+			UpdatedAt:                 tok2.UpdatedAt,
+			OauthRefreshFailureReason: "invalid_grant",
+		})
+		require.NoError(t, err)
+
+		// Token already under cipher B is skipped.
+		tok3, err := f.registerCipher(t, f.cipherB).UpsertMCPServerUserToken(f.ctx, database.UpsertMCPServerUserTokenParams{
+			MCPServerConfigID: cfg.ID,
+			UserID:            user3.ID,
+			AccessToken:       "access-3",
+			RefreshToken:      "refresh-3",
+			TokenType:         "Bearer",
+		})
+		require.NoError(t, err)
+		tok3Before, err := f.rawDB.GetMCPServerUserTokenByID(f.ctx, tok3.ID)
+		require.NoError(t, err)
+
+		f.rotate(t)
+
+		got1, err := f.rawDB.GetMCPServerUserTokenByID(f.ctx, tok1.ID)
+		require.NoError(t, err)
+		require.Equal(t, f.cipherB.HexDigest(), got1.AccessTokenKeyID.String)
+		require.Equal(t, f.cipherB.HexDigest(), got1.RefreshTokenKeyID.String)
+		require.Equal(t, "access-1", decryptRawString(t, f.cipherB, got1.AccessToken))
+		require.Equal(t, "refresh-1", decryptRawString(t, f.cipherB, got1.RefreshToken))
+		require.Equal(t, tok1.UpdatedAt, got1.UpdatedAt)
+
+		got2, err := f.rawDB.GetMCPServerUserTokenByID(f.ctx, tok2.ID)
+		require.NoError(t, err)
+		require.Empty(t, got2.AccessToken)
+		require.Empty(t, got2.RefreshToken)
+		require.False(t, got2.AccessTokenKeyID.Valid)
+		require.False(t, got2.RefreshTokenKeyID.Valid)
+		require.Equal(t, "invalid_grant", got2.OauthRefreshFailureReason)
+
+		tok3After, err := f.rawDB.GetMCPServerUserTokenByID(f.ctx, tok3.ID)
+		require.NoError(t, err)
+		require.Equal(t, tok3Before, tok3After, "row under primary cipher must not be rewritten")
+	})
+
+	t.Run("DecryptErr", func(t *testing.T) {
+		t.Parallel()
+		f := newRotateFixture(t)
+
+		cipherC := newCipher(t)
+		cryptDBC := f.registerCipher(t, cipherC)
+		user := dbgen.User(t, f.rawDB, database.User{})
+		cfg := dbgen.MCPServerConfig(t, f.rawDB, database.MCPServerConfig{AuthType: "oauth2"})
+		seeded, err := cryptDBC.UpsertMCPServerUserToken(f.ctx, database.UpsertMCPServerUserTokenParams{
+			MCPServerConfigID: cfg.ID,
+			UserID:            user.ID,
+			AccessToken:       "access-c",
+			RefreshToken:      "refresh-c",
+			TokenType:         "Bearer",
+		})
+		require.NoError(t, err)
+		require.Equal(t, cipherC.HexDigest(), seeded.AccessTokenKeyID.String)
+
+		err = f.rotateErr(t)
+		require.Error(t, err)
+		var derr *dbcrypt.DecryptFailedError
+		require.ErrorAs(t, err, &derr)
+
+		got, getErr := f.rawDB.GetMCPServerUserTokenByID(f.ctx, seeded.ID)
+		require.NoError(t, getErr)
+		require.Equal(t, cipherC.HexDigest(), got.AccessTokenKeyID.String)
+	})
+}
+
 // decryptFixture provisions an isolated Postgres database plus a single
 // cipher ("A") used to exercise a single Decrypt operation. Unlike Rotate,
 // Decrypt has no destination cipher, it writes plaintext back and clears
@@ -1405,6 +1679,217 @@ func TestDecryptUserAIProviderKeys(t *testing.T) {
 	})
 }
 
+// TestDecryptCryptoKeys covers the crypto_keys table.
+func TestDecryptCryptoKeys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OK", func(t *testing.T) {
+		t.Parallel()
+		f := newDecryptFixture(t)
+
+		const wantSecret = "crypto-key-secret"
+		enc := dbgen.CryptoKey(t, f.cryptDBA, database.CryptoKey{
+			Feature:  database.CryptoKeyFeatureWorkspaceAppsAPIKey,
+			Sequence: 1,
+			Secret:   sql.NullString{String: wantSecret, Valid: true},
+		})
+		plain := dbgen.CryptoKey(t, f.rawDB, database.CryptoKey{
+			Feature:  database.CryptoKeyFeatureTailnetResume,
+			Sequence: 2,
+			Secret:   sql.NullString{String: "plain-secret", Valid: true},
+		})
+
+		f.decrypt(t)
+
+		gotEnc, err := f.rawDB.GetCryptoKeyByFeatureAndSequence(f.ctx, database.GetCryptoKeyByFeatureAndSequenceParams{
+			Feature:  enc.Feature,
+			Sequence: enc.Sequence,
+		})
+		require.NoError(t, err)
+		require.False(t, gotEnc.SecretKeyID.Valid)
+		require.Equal(t, wantSecret, gotEnc.Secret.String)
+
+		gotPlain, err := f.rawDB.GetCryptoKeyByFeatureAndSequence(f.ctx, database.GetCryptoKeyByFeatureAndSequenceParams{
+			Feature:  plain.Feature,
+			Sequence: plain.Sequence,
+		})
+		require.NoError(t, err)
+		require.False(t, gotPlain.SecretKeyID.Valid)
+		require.Equal(t, "plain-secret", gotPlain.Secret.String)
+	})
+
+	t.Run("DecryptErr", func(t *testing.T) {
+		t.Parallel()
+		f := newDecryptFixture(t)
+
+		cipherC := newCipher(t)
+		cryptDBC := f.registerCipher(t, cipherC)
+		seeded := dbgen.CryptoKey(t, cryptDBC, database.CryptoKey{
+			Feature:  database.CryptoKeyFeatureWorkspaceAppsAPIKey,
+			Sequence: 1,
+			Secret:   sql.NullString{String: "secret-c", Valid: true},
+		})
+
+		err := f.decryptErr(t)
+		require.Error(t, err)
+		var derr *dbcrypt.DecryptFailedError
+		require.ErrorAs(t, err, &derr)
+
+		got, getErr := f.rawDB.GetCryptoKeyByFeatureAndSequence(f.ctx, database.GetCryptoKeyByFeatureAndSequenceParams{
+			Feature:  seeded.Feature,
+			Sequence: seeded.Sequence,
+		})
+		require.NoError(t, getErr)
+		require.Equal(t, cipherC.HexDigest(), got.SecretKeyID.String)
+	})
+}
+
+// TestDecryptMCPServerConfigs covers the mcp_server_configs table.
+func TestDecryptMCPServerConfigs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OK", func(t *testing.T) {
+		t.Parallel()
+		f := newDecryptFixture(t)
+
+		const (
+			//nolint:gosec // test credentials
+			wantOAuthSecret   = "oauth-secret"
+			wantAPIKey        = "api-key"
+			wantCustomHeaders = `{"X-Header":"value"}`
+			//nolint:gosec // test credential
+			wantSigningSecret = "signing-secret"
+		)
+		enc := dbgen.MCPServerConfig(t, f.cryptDBA, database.MCPServerConfig{
+			AuthType:           "oauth2",
+			OAuth2ClientSecret: wantOAuthSecret,
+			APIKeyValue:        wantAPIKey,
+			CustomHeaders:      wantCustomHeaders,
+			SigningSecret:      wantSigningSecret,
+		})
+		plain := dbgen.MCPServerConfig(t, f.rawDB, database.MCPServerConfig{
+			AuthType:    "api_key",
+			APIKeyValue: "plain-api-key",
+		})
+
+		f.decrypt(t)
+
+		gotEnc, err := f.rawDB.GetMCPServerConfigByID(f.ctx, enc.ID)
+		require.NoError(t, err)
+		require.False(t, gotEnc.OAuth2ClientSecretKeyID.Valid)
+		require.False(t, gotEnc.APIKeyValueKeyID.Valid)
+		require.False(t, gotEnc.CustomHeadersKeyID.Valid)
+		require.False(t, gotEnc.SigningSecretKeyID.Valid)
+		require.Equal(t, wantOAuthSecret, gotEnc.OAuth2ClientSecret)
+		require.Equal(t, wantAPIKey, gotEnc.APIKeyValue)
+		require.Equal(t, wantCustomHeaders, gotEnc.CustomHeaders)
+		require.Equal(t, wantSigningSecret, gotEnc.SigningSecret)
+		require.Equal(t, enc.UpdatedAt, gotEnc.UpdatedAt)
+		require.Equal(t, enc.UpdatedBy, gotEnc.UpdatedBy)
+
+		gotPlain, err := f.rawDB.GetMCPServerConfigByID(f.ctx, plain.ID)
+		require.NoError(t, err)
+		require.False(t, gotPlain.APIKeyValueKeyID.Valid)
+		require.Equal(t, "plain-api-key", gotPlain.APIKeyValue)
+	})
+
+	t.Run("DecryptErr", func(t *testing.T) {
+		t.Parallel()
+		f := newDecryptFixture(t)
+
+		cipherC := newCipher(t)
+		cryptDBC := f.registerCipher(t, cipherC)
+		seeded := dbgen.MCPServerConfig(t, cryptDBC, database.MCPServerConfig{
+			AuthType:    "api_key",
+			APIKeyValue: "secret-c",
+		})
+
+		err := f.decryptErr(t)
+		require.Error(t, err)
+		var derr *dbcrypt.DecryptFailedError
+		require.ErrorAs(t, err, &derr)
+
+		got, getErr := f.rawDB.GetMCPServerConfigByID(f.ctx, seeded.ID)
+		require.NoError(t, getErr)
+		require.Equal(t, cipherC.HexDigest(), got.APIKeyValueKeyID.String)
+	})
+}
+
+// TestDecryptMCPServerUserTokens covers the mcp_server_user_tokens table.
+func TestDecryptMCPServerUserTokens(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OK", func(t *testing.T) {
+		t.Parallel()
+		f := newDecryptFixture(t)
+
+		encUser := dbgen.User(t, f.rawDB, database.User{})
+		plainUser := dbgen.User(t, f.rawDB, database.User{})
+		cfg := dbgen.MCPServerConfig(t, f.cryptDBA, database.MCPServerConfig{AuthType: "oauth2"})
+
+		encTok, err := f.cryptDBA.UpsertMCPServerUserToken(f.ctx, database.UpsertMCPServerUserTokenParams{
+			MCPServerConfigID: cfg.ID,
+			UserID:            encUser.ID,
+			AccessToken:       "enc-access",
+			RefreshToken:      "enc-refresh",
+			TokenType:         "Bearer",
+		})
+		require.NoError(t, err)
+
+		plainTok, err := f.rawDB.UpsertMCPServerUserToken(f.ctx, database.UpsertMCPServerUserTokenParams{
+			MCPServerConfigID: cfg.ID,
+			UserID:            plainUser.ID,
+			AccessToken:       "plain-access",
+			RefreshToken:      "plain-refresh",
+			TokenType:         "Bearer",
+		})
+		require.NoError(t, err)
+
+		f.decrypt(t)
+
+		gotEnc, err := f.rawDB.GetMCPServerUserTokenByID(f.ctx, encTok.ID)
+		require.NoError(t, err)
+		require.False(t, gotEnc.AccessTokenKeyID.Valid)
+		require.False(t, gotEnc.RefreshTokenKeyID.Valid)
+		require.Equal(t, "enc-access", gotEnc.AccessToken)
+		require.Equal(t, "enc-refresh", gotEnc.RefreshToken)
+		require.Equal(t, encTok.UpdatedAt, gotEnc.UpdatedAt)
+
+		gotPlain, err := f.rawDB.GetMCPServerUserTokenByID(f.ctx, plainTok.ID)
+		require.NoError(t, err)
+		require.False(t, gotPlain.AccessTokenKeyID.Valid)
+		require.Equal(t, "plain-access", gotPlain.AccessToken)
+		require.Equal(t, "plain-refresh", gotPlain.RefreshToken)
+	})
+
+	t.Run("DecryptErr", func(t *testing.T) {
+		t.Parallel()
+		f := newDecryptFixture(t)
+
+		cipherC := newCipher(t)
+		cryptDBC := f.registerCipher(t, cipherC)
+		user := dbgen.User(t, f.rawDB, database.User{})
+		cfg := dbgen.MCPServerConfig(t, f.rawDB, database.MCPServerConfig{AuthType: "oauth2"})
+		seeded, err := cryptDBC.UpsertMCPServerUserToken(f.ctx, database.UpsertMCPServerUserTokenParams{
+			MCPServerConfigID: cfg.ID,
+			UserID:            user.ID,
+			AccessToken:       "access-c",
+			RefreshToken:      "refresh-c",
+			TokenType:         "Bearer",
+		})
+		require.NoError(t, err)
+
+		err = f.decryptErr(t)
+		require.Error(t, err)
+		var derr *dbcrypt.DecryptFailedError
+		require.ErrorAs(t, err, &derr)
+
+		got, getErr := f.rawDB.GetMCPServerUserTokenByID(f.ctx, seeded.ID)
+		require.NoError(t, getErr)
+		require.Equal(t, cipherC.HexDigest(), got.AccessTokenKeyID.String)
+	})
+}
+
 // deleteFixture provisions an isolated Postgres database plus a cipher used
 // to seed encrypted rows before exercising Delete. Delete itself takes no
 // cipher argument at all: it wipes rows via a fixed SQL statement and
@@ -1833,20 +2318,151 @@ func TestDeleteUserAIProviderKeys(t *testing.T) {
 	requireAllKeysRevoked(f.ctx, t, f.rawDB)
 }
 
-// TestFullLifecycleAllHandledTables seeds one row in every table
-// Rotate/Decrypt/Delete actually loop over, then drives the operator
-// lifecycle end-to-end in a single database: seed data encrypted under
-// cipher A (Encrypt), rotate to cipher B, decrypt back to plaintext, then
-// delete a freshly re-encrypted row. One database with every handled table
-// populated together, closer to how an operator actually runs these
-// commands back to back, instead of one table at a time.
-//
-// This intentionally excludes crypto_keys, mcp_server_configs, and
-// mcp_server_user_tokens. Rotate/Decrypt don't clear those tables at all
-// (see issue #25381), so seeding them here would fail this test for a
-// reason unrelated to what it's meant to cover: whether the 7 tables
-// cliutil.go already handles stay consistent with each other across a full
-// rotate-decrypt-delete sequence.
+// TestDeleteCryptoKeys covers the crypto_keys table.
+func TestDeleteCryptoKeys(t *testing.T) {
+	t.Parallel()
+	f := newDeleteFixture(t)
+
+	enc := dbgen.CryptoKey(t, f.cryptDBA, database.CryptoKey{
+		Feature:  database.CryptoKeyFeatureWorkspaceAppsAPIKey,
+		Sequence: 1,
+		Secret:   sql.NullString{String: "enc-secret", Valid: true},
+	})
+	plain := dbgen.CryptoKey(t, f.rawDB, database.CryptoKey{
+		Feature:  database.CryptoKeyFeatureTailnetResume,
+		Sequence: 2,
+		Secret:   sql.NullString{String: "plain-secret", Valid: true},
+	})
+
+	f.delete(t)
+
+	// GetCryptoKeys filters WHERE secret IS NOT NULL, so only the plaintext row remains visible there.
+	keys, err := f.rawDB.GetCryptoKeys(f.ctx)
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	require.Equal(t, plain.Feature, keys[0].Feature)
+	require.Equal(t, plain.Sequence, keys[0].Sequence)
+	require.Equal(t, "plain-secret", keys[0].Secret.String)
+
+	// The encrypted row still exists with secret and secret_key_id cleared to NULL.
+	latest, err := f.rawDB.GetLatestCryptoKeyByFeature(f.ctx, enc.Feature)
+	require.NoError(t, err)
+	require.Equal(t, enc.Sequence, latest.Sequence)
+	require.False(t, latest.Secret.Valid)
+	require.False(t, latest.SecretKeyID.Valid)
+
+	requireAllKeysRevoked(f.ctx, t, f.rawDB)
+}
+
+// TestDeleteMCPServerConfigs covers the mcp_server_configs table.
+func TestDeleteMCPServerConfigs(t *testing.T) {
+	t.Parallel()
+	f := newDeleteFixture(t)
+
+	enc := dbgen.MCPServerConfig(t, f.cryptDBA, database.MCPServerConfig{
+		AuthType:           "oauth2",
+		OAuth2ClientSecret: "enc-oauth-secret",
+		APIKeyValue:        "enc-api-key",
+		CustomHeaders:      `{"X-Enc":"value"}`,
+		SigningSecret:      "enc-signing-secret",
+	})
+	// A row with one encrypted field and one plaintext field should clear only the encrypted field.
+	mixed := dbgen.MCPServerConfig(t, f.rawDB, database.MCPServerConfig{
+		AuthType:    "api_key",
+		APIKeyValue: "plain-api-key",
+	})
+	// Encrypt only SigningSecret on mixed via raw store + cryptDBA update.
+	mixed, err := f.cryptDBA.UpdateEncryptedMCPServerConfigSecrets(f.ctx, database.UpdateEncryptedMCPServerConfigSecretsParams{
+		ID:            mixed.ID,
+		APIKeyValue:   "enc-api-key-mixed",
+		SigningSecret: "enc-signing-mixed",
+	})
+	require.NoError(t, err)
+	// Restore APIKeyValue to plaintext via rawDB while leaving SigningSecret encrypted.
+	mixed, err = f.rawDB.UpdateEncryptedMCPServerConfigSecrets(f.ctx, database.UpdateEncryptedMCPServerConfigSecretsParams{
+		ID:                 mixed.ID,
+		APIKeyValue:        "plain-api-key",
+		SigningSecret:      "ciphertext-placeholder",
+		SigningSecretKeyID: mixed.SigningSecretKeyID,
+	})
+	require.NoError(t, err)
+
+	plain := dbgen.MCPServerConfig(t, f.rawDB, database.MCPServerConfig{
+		AuthType:    "api_key",
+		APIKeyValue: "plain-only",
+	})
+
+	f.delete(t)
+
+	gotEnc, err := f.rawDB.GetMCPServerConfigByID(f.ctx, enc.ID)
+	require.NoError(t, err, "row should still exist, only secret fields cleared")
+	require.Empty(t, gotEnc.OAuth2ClientSecret)
+	require.False(t, gotEnc.OAuth2ClientSecretKeyID.Valid)
+	require.Empty(t, gotEnc.APIKeyValue)
+	require.False(t, gotEnc.APIKeyValueKeyID.Valid)
+	require.Equal(t, "{}", gotEnc.CustomHeaders)
+	require.False(t, gotEnc.CustomHeadersKeyID.Valid)
+	require.Empty(t, gotEnc.SigningSecret)
+	require.False(t, gotEnc.SigningSecretKeyID.Valid)
+
+	gotMixed, err := f.rawDB.GetMCPServerConfigByID(f.ctx, mixed.ID)
+	require.NoError(t, err)
+	require.Equal(t, "plain-api-key", gotMixed.APIKeyValue)
+	require.False(t, gotMixed.APIKeyValueKeyID.Valid)
+	require.Empty(t, gotMixed.SigningSecret)
+	require.False(t, gotMixed.SigningSecretKeyID.Valid)
+
+	gotPlain, err := f.rawDB.GetMCPServerConfigByID(f.ctx, plain.ID)
+	require.NoError(t, err)
+	require.Equal(t, "plain-only", gotPlain.APIKeyValue)
+
+	requireAllKeysRevoked(f.ctx, t, f.rawDB)
+}
+
+// TestDeleteMCPServerUserTokens covers the mcp_server_user_tokens table.
+func TestDeleteMCPServerUserTokens(t *testing.T) {
+	t.Parallel()
+	f := newDeleteFixture(t)
+
+	encUser := dbgen.User(t, f.rawDB, database.User{})
+	plainUser := dbgen.User(t, f.rawDB, database.User{})
+	cfg := dbgen.MCPServerConfig(t, f.rawDB, database.MCPServerConfig{AuthType: "oauth2"})
+
+	encTok, err := f.cryptDBA.UpsertMCPServerUserToken(f.ctx, database.UpsertMCPServerUserTokenParams{
+		MCPServerConfigID: cfg.ID,
+		UserID:            encUser.ID,
+		AccessToken:       "enc-access",
+		RefreshToken:      "enc-refresh",
+		TokenType:         "Bearer",
+	})
+	require.NoError(t, err)
+
+	plainTok, err := f.rawDB.UpsertMCPServerUserToken(f.ctx, database.UpsertMCPServerUserTokenParams{
+		MCPServerConfigID: cfg.ID,
+		UserID:            plainUser.ID,
+		AccessToken:       "plain-access",
+		RefreshToken:      "plain-refresh",
+		TokenType:         "Bearer",
+	})
+	require.NoError(t, err)
+
+	f.delete(t)
+
+	_, err = f.rawDB.GetMCPServerUserTokenByID(f.ctx, encTok.ID)
+	require.ErrorIs(t, err, sql.ErrNoRows, "encrypted mcp_server_user_tokens row should have been deleted")
+
+	gotPlain, err := f.rawDB.GetMCPServerUserTokenByID(f.ctx, plainTok.ID)
+	require.NoError(t, err, "never-encrypted mcp_server_user_tokens row should survive")
+	require.Equal(t, "plain-access", gotPlain.AccessToken)
+	require.Equal(t, "plain-refresh", gotPlain.RefreshToken)
+
+	requireAllKeysRevoked(f.ctx, t, f.rawDB)
+}
+
+// TestFullLifecycleAllHandledTables seeds one row in every dbcrypt-managed
+// table, then drives the operator lifecycle end-to-end in a single database:
+// seed data encrypted under cipher A (Encrypt), rotate to cipher B, decrypt
+// back to plaintext, then delete a freshly re-encrypted row.
 func TestFullLifecycleAllHandledTables(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Context(t, testutil.WaitLong)
@@ -1897,6 +2513,26 @@ func TestFullLifecycleAllHandledTables(t *testing.T) {
 		APIKey:     "provider-api-key",
 	})
 	seededUserProviderKey := upsertUserAIProviderKey(ctx, t, cryptDBA, liveUser.ID, provider.ID, "user-api-key")
+	seededCryptoKey := dbgen.CryptoKey(t, cryptDBA, database.CryptoKey{
+		Feature:  database.CryptoKeyFeatureWorkspaceAppsAPIKey,
+		Sequence: 1,
+		Secret:   sql.NullString{String: "crypto-key-secret", Valid: true},
+	})
+	seededMCPServerConfig := dbgen.MCPServerConfig(t, cryptDBA, database.MCPServerConfig{
+		AuthType:           "oauth2",
+		OAuth2ClientSecret: "mcp-oauth-secret",
+		APIKeyValue:        "mcp-api-key",
+		CustomHeaders:      `{"X-MCP":"header"}`,
+		SigningSecret:      "mcp-signing-secret",
+	})
+	seededMCPToken, err := cryptDBA.UpsertMCPServerUserToken(ctx, database.UpsertMCPServerUserTokenParams{
+		MCPServerConfigID: seededMCPServerConfig.ID,
+		UserID:            liveUser.ID,
+		AccessToken:       "mcp-access-token",
+		RefreshToken:      "mcp-refresh-token",
+		TokenType:         "Bearer",
+	})
+	require.NoError(t, err)
 
 	require.Equal(t, cipherA.HexDigest(), provider.SettingsKeyID.String, "sanity check: ai_providers seeded under cipher A")
 	require.Equal(t, cipherA.HexDigest(), seededLink.OAuthAccessTokenKeyID.String, "sanity check: user_links seeded under cipher A")
@@ -1905,12 +2541,35 @@ func TestFullLifecycleAllHandledTables(t *testing.T) {
 	require.Equal(t, cipherA.HexDigest(), seededSSHKey.PrivateKeyKeyID.String, "sanity check: gitsshkeys seeded under cipher A")
 	require.Equal(t, cipherA.HexDigest(), seededProviderKey.ApiKeyKeyID.String, "sanity check: ai_provider_keys seeded under cipher A")
 	require.Equal(t, cipherA.HexDigest(), seededUserProviderKey.ApiKeyKeyID.String, "sanity check: user_ai_provider_keys seeded under cipher A")
+	require.Equal(t, cipherA.HexDigest(), seededCryptoKey.SecretKeyID.String, "sanity check: crypto_keys seeded under cipher A")
+	require.Equal(t, cipherA.HexDigest(), seededMCPServerConfig.OAuth2ClientSecretKeyID.String, "sanity check: mcp_server_configs seeded under cipher A")
+	require.Equal(t, cipherA.HexDigest(), seededMCPToken.AccessTokenKeyID.String, "sanity check: mcp_server_user_tokens seeded under cipher A")
 
 	// --- Rotate: cipher A -> cipher B ---
 	err = dbcrypt.Rotate(ctx, log, sqlDB, []dbcrypt.Cipher{cipherB, cipherA})
 	require.NoError(t, err, "rotate should succeed and revoke cipher A even with every handled table populated at once")
 	requireDBCryptKeyRevoked(ctx, t, rawDB, cipherA)
 	requireDBCryptKeyActive(ctx, t, rawDB, cipherB)
+
+	gotCryptoKey, err := rawDB.GetCryptoKeyByFeatureAndSequence(ctx, database.GetCryptoKeyByFeatureAndSequenceParams{
+		Feature:  seededCryptoKey.Feature,
+		Sequence: seededCryptoKey.Sequence,
+	})
+	require.NoError(t, err)
+	require.Equal(t, cipherB.HexDigest(), gotCryptoKey.SecretKeyID.String)
+	require.Equal(t, "crypto-key-secret", decryptRawString(t, cipherB, gotCryptoKey.Secret.String))
+
+	gotMCPConfig, err := rawDB.GetMCPServerConfigByID(ctx, seededMCPServerConfig.ID)
+	require.NoError(t, err)
+	require.Equal(t, cipherB.HexDigest(), gotMCPConfig.OAuth2ClientSecretKeyID.String)
+	require.Equal(t, cipherB.HexDigest(), gotMCPConfig.APIKeyValueKeyID.String)
+	require.Equal(t, cipherB.HexDigest(), gotMCPConfig.CustomHeadersKeyID.String)
+	require.Equal(t, cipherB.HexDigest(), gotMCPConfig.SigningSecretKeyID.String)
+
+	gotMCPToken, err := rawDB.GetMCPServerUserTokenByID(ctx, seededMCPToken.ID)
+	require.NoError(t, err)
+	require.Equal(t, cipherB.HexDigest(), gotMCPToken.AccessTokenKeyID.String)
+	require.Equal(t, cipherB.HexDigest(), gotMCPToken.RefreshTokenKeyID.String)
 
 	links, err := rawDB.GetUserLinksByUserID(ctx, liveUser.ID)
 	require.NoError(t, err)
@@ -1956,6 +2615,32 @@ func TestFullLifecycleAllHandledTables(t *testing.T) {
 	err = dbcrypt.Decrypt(ctx, log, sqlDB, []dbcrypt.Cipher{cipherB})
 	require.NoError(t, err, "decrypt should succeed and revoke cipher B even with every handled table populated at once")
 	requireDBCryptKeyRevoked(ctx, t, rawDB, cipherB)
+
+	gotCryptoKey, err = rawDB.GetCryptoKeyByFeatureAndSequence(ctx, database.GetCryptoKeyByFeatureAndSequenceParams{
+		Feature:  seededCryptoKey.Feature,
+		Sequence: seededCryptoKey.Sequence,
+	})
+	require.NoError(t, err)
+	require.False(t, gotCryptoKey.SecretKeyID.Valid)
+	require.Equal(t, "crypto-key-secret", gotCryptoKey.Secret.String)
+
+	gotMCPConfig, err = rawDB.GetMCPServerConfigByID(ctx, seededMCPServerConfig.ID)
+	require.NoError(t, err)
+	require.False(t, gotMCPConfig.OAuth2ClientSecretKeyID.Valid)
+	require.False(t, gotMCPConfig.APIKeyValueKeyID.Valid)
+	require.False(t, gotMCPConfig.CustomHeadersKeyID.Valid)
+	require.False(t, gotMCPConfig.SigningSecretKeyID.Valid)
+	require.Equal(t, "mcp-oauth-secret", gotMCPConfig.OAuth2ClientSecret)
+	require.Equal(t, "mcp-api-key", gotMCPConfig.APIKeyValue)
+	require.Equal(t, `{"X-MCP":"header"}`, gotMCPConfig.CustomHeaders)
+	require.Equal(t, "mcp-signing-secret", gotMCPConfig.SigningSecret)
+
+	gotMCPToken, err = rawDB.GetMCPServerUserTokenByID(ctx, seededMCPToken.ID)
+	require.NoError(t, err)
+	require.False(t, gotMCPToken.AccessTokenKeyID.Valid)
+	require.False(t, gotMCPToken.RefreshTokenKeyID.Valid)
+	require.Equal(t, "mcp-access-token", gotMCPToken.AccessToken)
+	require.Equal(t, "mcp-refresh-token", gotMCPToken.RefreshToken)
 
 	links, err = rawDB.GetUserLinksByUserID(ctx, liveUser.ID)
 	require.NoError(t, err)
