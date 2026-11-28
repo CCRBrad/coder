@@ -620,7 +620,7 @@ tasks:
     traces_to: [FR-028, NFR-004, SEC-016, PPR-017, PPR-023]
     exemplar: false
     follows: []
-    verify: ["go test -race -count=1 ./coderd/database/awsiamrds/... ./coderd/provisionerkey/... && go test -race -count=1 -run \"TestProvisionerDaemon\" ./coderd/httpmw", "go test -count=1 -run \"TestTemplateEdit|TestTemplatePush|TestStart|TestOpenURL|TestExpMCP\" ./cli", "bash -n scripts/sign_with_gpg.sh && go build -tags slim -o /tmp/coder-t0025 ./cmd/coder && rm -f /tmp/coder-t0025"]
+    verify: ["go test -race -count=1 ./coderd/database/awsiamrds/... ./coderd/provisionerkey/... && go test -race -count=1 -run \"TestExtractProvisionerDaemonAuthenticated\" ./enterprise/coderd/httpmw", "go test -count=1 -run \"TestTemplateEdit|TestTemplatePush|TestStart|TestOpenURL|TestExpMcp\" ./cli", "bash -n scripts/sign_with_gpg.sh && go build -tags slim -o /tmp/coder-t0025 ./cmd/coder && rm -f /tmp/coder-t0025"]
     status: done
   - id: T-0026
     title: "Enforce SafeExternalLink HTTP(S) allowlist, sanitizeRedirect, AgentEmbedPage origin checks, and cross-browser secret masking"

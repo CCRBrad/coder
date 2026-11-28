@@ -517,7 +517,7 @@ def validate_plan_integrity(wt: Path, factory_dir: Path, rows: list[dict[str, st
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate Factory Planning Pack (Part D1.1 + D1.2).")
-    parser.add_argument("--worktree", default="/Users/bradstrawbridge/.agents/workspaces/coder-factory-plan-20261119")
+    parser.add_argument("--worktree", default=".")
     parser.add_argument("--verify-modules", nargs="*", default=[], help="Verify dossiers for specific modules.")
     parser.add_argument("--apply-verified", action="store_true", help="Mark verified FULL module rows READ_FULL in coverage-ledger.csv.")
     parser.add_argument("--skip-plan", action="store_true", help="Skip D1.2 plan integrity checks.")
