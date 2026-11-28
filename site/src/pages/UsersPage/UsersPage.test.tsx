@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -144,9 +144,7 @@ describe("UsersPage", () => {
 		const editRolesItem = await screen.findByRole("menuitem", {
 			name: "Edit roles",
 		});
-		// UserMoreActions attaches onClick rather than onSelect on DropdownMenuItem,
-		// so Enter exercises Radix's disabled guard in jsdom where CSS pointer-events are absent.
-		fireEvent.keyDown(editRolesItem, { key: "Enter" });
+		await user.click(editRolesItem);
 
 		expect(wasRolesRequested()).toBe(false);
 	});

@@ -56,7 +56,35 @@ describe("LoginOAuthDevicePage", () => {
 		"/.//evil.example",
 		`${"javascript"}:alert(1)`,
 		"/\\evil.example",
-	])("sanitizes malicious redirect_url %s to /", async (maliciousUrl) => {
+		"",
+	])(
+		"sanitizes malicious or empty redirect_url %s to /",
+		async (maliciousUrl) => {
+			const hrefSetter = setupLocationStub();
+			vi.spyOn(API, "getOAuth2GitHubDevice").mockResolvedValue({
+				user_code: "ABCD-1234",
+				verification_uri: "https://github.example.com/login/device",
+				device_code: "dev-code-1",
+				interval: 1,
+				expires_in: 600,
+			});
+			vi.spyOn(API, "getOAuth2GitHubDeviceFlowCallback").mockResolvedValue({
+				redirect_url: maliciousUrl,
+			});
+
+			renderDevicePage();
+
+			await waitFor(() => expect(hrefSetter).toHaveBeenCalledWith("/"));
+			if (maliciousUrl !== "") {
+				expect(hrefSetter).not.toHaveBeenCalledWith(maliciousUrl);
+			}
+			expect(
+				screen.getByRole("link", { name: "Continue to Coder" }),
+			).toHaveAttribute("href", "/");
+		},
+	);
+
+	it("does not navigate before device exchange resolves", async () => {
 		const hrefSetter = setupLocationStub();
 		vi.spyOn(API, "getOAuth2GitHubDevice").mockResolvedValue({
 			user_code: "ABCD-1234",
@@ -65,17 +93,14 @@ describe("LoginOAuthDevicePage", () => {
 			interval: 1,
 			expires_in: 600,
 		});
-		vi.spyOn(API, "getOAuth2GitHubDeviceFlowCallback").mockResolvedValue({
-			redirect_url: maliciousUrl,
-		});
+		vi.spyOn(API, "getOAuth2GitHubDeviceFlowCallback").mockImplementation(
+			() => new Promise(() => {}),
+		);
 
 		renderDevicePage();
 
-		await waitFor(() => expect(hrefSetter).toHaveBeenCalledWith("/"));
-		expect(hrefSetter).not.toHaveBeenCalledWith(maliciousUrl);
-		expect(
-			screen.getByRole("link", { name: "Continue to Coder" }),
-		).toHaveAttribute("href", "/");
+		await screen.findByText("Checking for authentication...");
+		expect(hrefSetter).not.toHaveBeenCalled();
 	});
 
 	it("preserves safe same-origin relative redirect_url", async () => {
