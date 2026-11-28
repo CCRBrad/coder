@@ -82,8 +82,10 @@ func (t *Tracker) FlushToDB(ctx context.Context, db database.Store, replicaID uu
 	userCount := int64(len(t.users))                // cumulative, for UPDATE
 	workspaceDelta := int64(len(t.workspacesDelta)) // delta, for INSERT
 	userDelta := int64(len(t.usersDelta))           // delta, for INSERT
-	allowed := t.allowedRequests                    // delta, accumulated in DB
-	denied := t.deniedRequests                      // delta, accumulated in DB
+	workspacesDeltaSnap := t.workspacesDelta
+	usersDeltaSnap := t.usersDelta
+	allowed := t.allowedRequests // delta, accumulated in DB
+	denied := t.deniedRequests   // delta, accumulated in DB
 
 	// Reset all deltas immediately so Track() calls during the DB operation
 	// below are preserved for the next flush.
@@ -96,6 +98,7 @@ func (t *Tracker) FlushToDB(ctx context.Context, db database.Store, replicaID uu
 
 	//nolint:gocritic // This is the actual package doing boundary usage tracking.
 	authCtx := dbauthz.AsBoundaryUsageTracker(ctx)
+	var newPeriod bool
 	err := db.InTx(func(tx database.Store) error {
 		// The advisory lock ensures a clean period cutover by preventing
 		// this upsert from racing with the aggregate+delete in
@@ -104,7 +107,8 @@ func (t *Tracker) FlushToDB(ctx context.Context, db database.Store, replicaID uu
 		if err := tx.AcquireLock(authCtx, database.LockIDBoundaryUsageStats); err != nil {
 			return err
 		}
-		_, err := tx.UpsertBoundaryUsageStats(authCtx, database.UpsertBoundaryUsageStatsParams{
+		var upsertErr error
+		newPeriod, upsertErr = tx.UpsertBoundaryUsageStats(authCtx, database.UpsertBoundaryUsageStatsParams{
 			ReplicaID:             replicaID,
 			UniqueWorkspacesCount: workspaceCount, // cumulative, for UPDATE
 			UniqueUsersCount:      userCount,      // cumulative, for UPDATE
@@ -113,22 +117,32 @@ func (t *Tracker) FlushToDB(ctx context.Context, db database.Store, replicaID uu
 			AllowedRequests:       allowed,
 			DeniedRequests:        denied,
 		})
-		return err
+		return upsertErr
 	}, nil)
 
-	// Always reset cumulative counts to prevent unbounded memory growth (e.g.
-	// if the DB is unreachable). Copy delta maps to preserve any Track() calls
-	// that occurred during the DB operation above.
-	t.mu.Lock()
-	t.workspaces = make(map[uuid.UUID]struct{})
-	t.users = make(map[uuid.UUID]struct{})
-	for id := range t.workspacesDelta {
-		t.workspaces[id] = struct{}{}
+	// Reset cumulative counts only when the upsert started a new period
+	// (INSERT), retaining the entries inserted into the new period plus any
+	// Track() calls that occurred during the DB operation above. On same-period
+	// updates (newPeriod == false), keep the cumulative sets intact across
+	// 1-minute flushes within the telemetry window.
+	if err == nil && newPeriod {
+		t.mu.Lock()
+		t.workspaces = make(map[uuid.UUID]struct{}, len(workspacesDeltaSnap)+len(t.workspacesDelta))
+		t.users = make(map[uuid.UUID]struct{}, len(usersDeltaSnap)+len(t.usersDelta))
+		for id := range workspacesDeltaSnap {
+			t.workspaces[id] = struct{}{}
+		}
+		for id := range t.workspacesDelta {
+			t.workspaces[id] = struct{}{}
+		}
+		for id := range usersDeltaSnap {
+			t.users[id] = struct{}{}
+		}
+		for id := range t.usersDelta {
+			t.users[id] = struct{}{}
+		}
+		t.mu.Unlock()
 	}
-	for id := range t.usersDelta {
-		t.users[id] = struct{}{}
-	}
-	t.mu.Unlock()
 
 	return err
 }

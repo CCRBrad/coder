@@ -61,6 +61,7 @@ var (
 	ErrUnknownWorkspace          = xerrors.New("unknown workspace")
 	ErrUnknownOrganizationMember = xerrors.New("user is not a member of the workspace organization")
 	ErrNoOrganization            = xerrors.New("no organization could be resolved for the user")
+	ErrInvalidChatID             = xerrors.New("invalid chat_id")
 
 	ErrNoExternalAuthLinkFound = xerrors.New("no external auth link found")
 )
@@ -88,6 +89,7 @@ type store interface {
 	GetUserAISpendSince(ctx context.Context, arg database.GetUserAISpendSinceParams) (database.GetUserAISpendSinceRow, error)
 	GetGroupByID(ctx context.Context, id uuid.UUID) (database.Group, error)
 	GetOrganizationByID(ctx context.Context, id uuid.UUID) (database.Organization, error)
+	OrganizationMembers(ctx context.Context, arg database.OrganizationMembersParams) ([]database.OrganizationMembersRow, error)
 	GetUsers(ctx context.Context, arg database.GetUsersParams) ([]database.GetUsersRow, error)
 
 	// MCPConfigurator-related queries.
@@ -97,6 +99,7 @@ type store interface {
 	GetAPIKeyByID(ctx context.Context, id string) (database.APIKey, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (database.User, error)
 	GetWorkspaceByID(ctx context.Context, id uuid.UUID) (database.Workspace, error)
+	GetChatByID(ctx context.Context, id uuid.UUID) (database.Chat, error)
 	GetOrganizationsByUserID(ctx context.Context, arg database.GetOrganizationsByUserIDParams) ([]database.Organization, error)
 	// ProviderConfigurator-related queries. InTx wraps the provider and key
 	// reads in a single read-only transaction.
@@ -129,7 +132,8 @@ type Server struct {
 	clock         quartz.Clock
 	notifEnqueuer notifications.Enqueuer
 	// metrics records cost-control metrics. May be nil.
-	metrics *Metrics
+	metrics             *Metrics
+	allowDelegatedKeyID bool
 }
 
 // Options carries the dependencies required to construct an aibridged Server.
@@ -152,12 +156,21 @@ type Options struct {
 	Logger  slog.Logger
 	Clock   quartz.Clock
 	Metrics *Metrics
+	// AllowDelegatedKeyID permits KeyId-only authorization in IsAuthorized
+	// without secret verification. It must be enabled ONLY on trusted
+	// in-process transports (such as CreateInMemoryAIBridgeServer), never on
+	// network-reachable listeners like /api/v2/ai-gateway/serve.
+	AllowDelegatedKeyID bool
 }
 
 func NewServer(lifecycleCtx context.Context, opts Options) (*Server, error) {
 	enqueuer := opts.Enqueuer
 	if enqueuer == nil {
 		enqueuer = notifications.NewNoopEnqueuer()
+	}
+	clock := opts.Clock
+	if clock == nil {
+		clock = quartz.NewReal()
 	}
 
 	eac := make(map[string]*externalauth.Config, len(opts.ExternalAuthConfigs))
@@ -181,9 +194,10 @@ func NewServer(lifecycleCtx context.Context, opts Options) (*Server, error) {
 		experiments:         opts.Experiments,
 		budgetPolicy:        codersdk.NewAIBudgetPolicyFromString(opts.GatewayCfg.BudgetPolicy),
 		budgetPeriod:        codersdk.NewAIBudgetPeriodFromString(opts.GatewayCfg.BudgetPeriod),
-		clock:               opts.Clock,
+		clock:               clock,
 		notifEnqueuer:       enqueuer,
 		metrics:             opts.Metrics,
+		allowDelegatedKeyID: opts.AllowDelegatedKeyID,
 	}
 
 	if opts.GatewayCfg.InjectCoderMCPTools {
@@ -714,8 +728,8 @@ func (s *Server) GetMCPServerAccessTokensBatch(ctx context.Context, in *proto.Ge
 		return &proto.GetMCPServerAccessTokensBatchResponse{}, nil
 	}
 
-	// Ensure unique to prevent unnecessary effort.
-	ids := in.GetMcpServerConfigIds()
+	// Ensure unique to prevent unnecessary effort without mutating the request slice.
+	ids := slices.Clone(in.GetMcpServerConfigIds())
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
 
@@ -749,23 +763,25 @@ externalAuthLoop:
 			go func() {
 				defer wg.Done()
 
-				// TODO: timeout.
-				valid, _, validateErr := eac.ValidateToken(ctx, link.OAuthToken())
+				validateCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+				defer cancel()
+
+				valid, _, validateErr := eac.ValidateToken(validateCtx, link.OAuthToken())
 				mu.Lock()
 				defer mu.Unlock()
+				if validateErr != nil {
+					errs = multierror.Append(errs, validateErr)
+					tokenErrs[id] = validateErr.Error()
+					return
+				}
 				if !valid {
 					// TODO: attempt refresh.
-					s.logger.Warn(ctx, "invalid/expired access token, cannot auto-configure MCP", slog.F("provider", link.ProviderID), slog.Error(validateErr))
+					s.logger.Warn(ctx, "invalid/expired access token, cannot auto-configure MCP", slog.F("provider", link.ProviderID))
 					tokenErrs[id] = ErrExpiredOrInvalidOAuthToken.Error()
 					return
 				}
 
-				if validateErr != nil {
-					errs = multierror.Append(errs, validateErr)
-					tokenErrs[id] = validateErr.Error()
-				} else {
-					tokens[id] = link.OAuthAccessToken
-				}
+				tokens[id] = link.OAuthAccessToken
 			}()
 
 			continue externalAuthLoop
@@ -789,14 +805,11 @@ externalAuthLoop:
 // It also returns the organization the request resolves to, as determined by [Server.resolveOrganization], and
 // rejects the request when that resolution fails.
 //
-// SECURITY: when in.KeyId is set (the "delegated" path), this method trusts the
-// caller's claim of identity and skips the key-secret check. This DRPCServer is
-// reachable both in-process via [aibridged.MemTransportPipe] and over the network
-// via the /api/v2/ai-gateway/serve endpoint. That endpoint admits only holders of
-// AI Gateway key, which are fully trusted. Standalone AI Gateway authenticates its
-// own users and acts on their behalf, much like a provisioner daemon. A Gateway key
-// holder can therefore act as any user without that user's secret. Per-user
-// authorization on this surface is a known gap.
+// SECURITY: KeyId-only delegated requests skip the key-secret check ONLY when
+// [Options.AllowDelegatedKeyID] is true (the trusted in-process transport).
+// Over network-reachable surfaces (such as /api/v2/ai-gateway/serve),
+// AllowDelegatedKeyID is false and KeyId-only requests are rejected with
+// [ErrInvalidKey].
 //
 // NOTE: this should really be using the code from [httpmw.ExtractAPIKey]. That function not only validates the key
 // but handles many other cases like updating last used, expiry, etc. This code does not currently use it for
@@ -818,13 +831,16 @@ func (s *Server) IsAuthorized(ctx context.Context, in *proto.IsAuthorizedRequest
 		keySecret string
 		// delegated requests skip the secret check: the caller never
 		// has the secret. Trust is established at the in-process
-		// transport boundary, not in this RPC.
+		// transport boundary via AllowDelegatedKeyID, not in this RPC.
 		delegated bool
 	)
 	switch {
 	case in.GetKey() != "" && in.GetKeyId() != "":
 		return nil, ErrAmbiguousAuth
 	case in.GetKeyId() != "":
+		if !s.allowDelegatedKeyID {
+			return nil, ErrInvalidKey
+		}
 		keyID = in.GetKeyId()
 		delegated = true
 	default:
@@ -842,14 +858,24 @@ func (s *Server) IsAuthorized(ctx context.Context, in *proto.IsAuthorizedRequest
 		return nil, ErrUnknownKey
 	}
 
-	// Key has not expired.
-	now := dbtime.Now()
+	// Key has not expired (absolute or idle lifetime).
+	now := s.now()
 	if key.ExpiresAt.Before(now) {
 		return nil, ErrExpired
+	}
+	if key.LifetimeSeconds > 0 && !key.LastUsed.IsZero() && key.LastUsed.After(time.Unix(0, 0)) {
+		if now.Sub(key.LastUsed) > time.Duration(key.LifetimeSeconds)*time.Second {
+			return nil, ErrExpired
+		}
 	}
 
 	// Key secret matches (skipped for delegated callers).
 	if !delegated && !apikey.ValidateHash(key.HashedSecret, keySecret) {
+		return nil, ErrInvalidKey
+	}
+
+	// Key scope permits AI Gateway access.
+	if !hasAIGatewayScope(key, delegated) {
 		return nil, ErrInvalidKey
 	}
 
@@ -889,7 +915,21 @@ func (s *Server) IsAuthorized(ctx context.Context, in *proto.IsAuthorizedRequest
 		}
 	}
 
-	org, err := s.resolveOrganization(ctx, user.ID, orgResolverInput{WorkspaceID: workspaceID})
+	var chatID uuid.NullUUID
+	if raw := in.GetChatId(); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			return nil, xerrors.Errorf("%w %q: %s", ErrInvalidChatID, raw, err)
+		}
+		if id != uuid.Nil {
+			chatID = uuid.NullUUID{UUID: id, Valid: true}
+		}
+	}
+
+	org, err := s.resolveOrganization(ctx, user.ID, orgResolverInput{
+		WorkspaceID: workspaceID,
+		ChatID:      chatID,
+	})
 	if err != nil {
 		s.logger.Warn(ctx, "failed to resolve request organization", slog.F("key_id", keyID), slog.F("user_id", user.ID), slog.Error(err))
 		return nil, err
@@ -897,6 +937,29 @@ func (s *Server) IsAuthorized(ctx context.Context, in *proto.IsAuthorizedRequest
 	resp.OrganizationId = org.ID.String()
 	resp.OrganizationSource = string(org.Source)
 	return resp, nil
+}
+
+func (s *Server) now() time.Time {
+	if s.clock != nil {
+		return s.clock.Now()
+	}
+	return quartz.NewReal().Now()
+}
+
+func hasAIGatewayScope(key database.APIKey, delegated bool) bool {
+	if key.Scopes.Has(database.ApiKeyScopeCoderAll) ||
+		key.Scopes.Has(database.ApiKeyScopeAibridgeInterceptionCreate) ||
+		key.Scopes.Has(database.ApiKeyScopeAibridgeInterception) {
+		return true
+	}
+	// chatd mints per-user synthetic attribution keys with minimal
+	// api_key:read scope for in-process delegated requests only.
+	if delegated && key.LoginType != database.LoginTypeToken &&
+		key.TokenName == "chatd_"+key.UserID.String()+"_session_token" &&
+		key.Scopes.Has(database.ApiKeyScopeApiKeyRead) {
+		return true
+	}
+	return false
 }
 
 // workspaceAttribution parses the workspace UUID from a strict server-minted
@@ -964,7 +1027,7 @@ func (s *Server) IsBudgetExceeded(ctx context.Context, in *proto.IsBudgetExceede
 	//nolint:gocritic // AIBridged has specific authz rules.
 	ctx = dbauthz.AsAIBridged(ctx)
 
-	start := s.clock.Now()
+	start := s.now()
 	defer func() {
 		if s.metrics == nil {
 			return
@@ -976,7 +1039,7 @@ func (s *Server) IsBudgetExceeded(ctx context.Context, in *proto.IsBudgetExceede
 		case resp != nil && resp.Exceeded:
 			outcome = "blocked"
 		}
-		s.metrics.EnforcementDuration.WithLabelValues(outcome).Observe(s.clock.Since(start).Seconds())
+		s.metrics.EnforcementDuration.WithLabelValues(outcome).Observe(s.now().Sub(start).Seconds())
 	}()
 
 	userID, err := uuid.Parse(in.GetUserId())
@@ -997,7 +1060,7 @@ func (s *Server) IsBudgetExceeded(ctx context.Context, in *proto.IsBudgetExceede
 		organizationID = uuid.NullUUID{UUID: id, Valid: true}
 	}
 
-	periodWindow, err := budget.CurrentPeriod(s.clock.Now(), s.budgetPeriod)
+	periodWindow, err := budget.CurrentPeriod(s.now(), s.budgetPeriod)
 	if err != nil {
 		return nil, xerrors.Errorf("compute AI budget period: %w", err)
 	}

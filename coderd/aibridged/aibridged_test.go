@@ -362,6 +362,7 @@ func TestServeHTTP_FailureModes(t *testing.T) {
 			}
 
 			httpSrv := httptest.NewServer(srv)
+			t.Cleanup(httpSrv.Close)
 
 			ctx := testutil.Context(t, testutil.WaitShort)
 			req, err := http.NewRequestWithContext(ctx, http.MethodPost, httpSrv.URL+"/openai/v1/chat/completions", nil)
@@ -651,6 +652,32 @@ func TestServeHTTP_DelegatedAPIKey(t *testing.T) {
 			},
 		},
 		{
+			name: "delegated whitespace governance token strips all auth headers",
+			reqHeaders: map[string]string{
+				agplaibridge.HeaderCoderToken: "   ",
+				"Authorization":               "Bearer should-be-stripped",
+				"X-Api-Key":                   "should-also-be-stripped",
+			},
+			applyMocks: func(t *testing.T, client *mock.MockDRPCClient, pool *mock.MockPooler, mockH *mockHandler) {
+				client.EXPECT().IsAuthorized(gomock.Any(), gomock.Any()).Return(&proto.IsAuthorizedResponse{
+					OwnerId:            uuid.NewString(),
+					ApiKeyId:           testKeyID,
+					Username:           "u",
+					OrganizationId:     testOrganizationID,
+					OrganizationSource: "effective_group",
+				}, nil)
+				client.EXPECT().IsBudgetExceeded(gomock.Any(), gomock.Any()).Return(&proto.IsBudgetExceededResponse{}, nil)
+				pool.EXPECT().Acquire(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(mockH, nil)
+			},
+			expectStatus:  http.StatusOK,
+			expectHandled: true,
+			expectAbsent: []string{
+				"Authorization",
+				"X-Api-Key",
+				agplaibridge.HeaderCoderToken,
+			},
+		},
+		{
 			name: "invalid",
 			applyMocks: func(_ *testing.T, client *mock.MockDRPCClient, _ *mock.MockPooler, _ *mockHandler) {
 				client.EXPECT().IsAuthorized(gomock.Any(), gomock.Any()).Return(nil, xerrors.New("unknown key"))
@@ -900,6 +927,86 @@ func TestServeHTTP_StripCoderToken(t *testing.T) {
 			// HeaderCoderToken should always be stripped
 			require.Empty(t, mockH.headersReceived.Get(agplaibridge.HeaderCoderToken),
 				"header %q should be stripped", agplaibridge.HeaderCoderToken)
+		})
+	}
+}
+
+func TestServeHTTP_DoesNotMutateRequestHeaders(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name         string
+		delegated    bool
+		reqHeaders   map[string]string
+		expectStatus int
+		setupMocks   func(client *mock.MockDRPCClient, pool *mock.MockPooler, mockH *mockHandler)
+	}{
+		{
+			name: "centralized preserves caller headers",
+			reqHeaders: map[string]string{
+				agplaibridge.HeaderCoderRequestID: "req-id-1",
+				"Authorization":                   "Bearer coder-secret",
+				"X-Api-Key":                       "legacy-secret",
+			},
+			expectStatus: http.StatusOK,
+			setupMocks: func(client *mock.MockDRPCClient, pool *mock.MockPooler, mockH *mockHandler) {
+				client.EXPECT().IsAuthorized(gomock.Any(), gomock.Any()).Return(authorizedResponse(), nil)
+				client.EXPECT().IsBudgetExceeded(gomock.Any(), gomock.Any()).Return(&proto.IsBudgetExceededResponse{}, nil)
+				pool.EXPECT().Acquire(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(mockH, nil)
+			},
+		},
+		{
+			name:      "delegated BYOK preserves caller headers",
+			delegated: true,
+			reqHeaders: map[string]string{
+				agplaibridge.HeaderCoderRequestID: "req-id-2",
+				agplaibridge.HeaderCoderToken:     "delegated",
+				"Authorization":                   "Bearer sk-user-byok",
+			},
+			expectStatus: http.StatusOK,
+			setupMocks: func(client *mock.MockDRPCClient, pool *mock.MockPooler, mockH *mockHandler) {
+				client.EXPECT().IsAuthorized(gomock.Any(), gomock.Any()).Return(authorizedResponse(), nil)
+				client.EXPECT().IsBudgetExceeded(gomock.Any(), gomock.Any()).Return(&proto.IsBudgetExceededResponse{}, nil)
+				pool.EXPECT().Acquire(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(mockH, nil)
+			},
+		},
+		{
+			name: "early error preserves caller request id header",
+			reqHeaders: map[string]string{
+				agplaibridge.HeaderCoderRequestID: "req-id-3",
+			},
+			expectStatus: http.StatusBadRequest,
+			setupMocks:   func(*mock.MockDRPCClient, *mock.MockPooler, *mockHandler) {},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv, client, pool := newTestServer(t)
+			conn := &mockDRPCConn{}
+			client.EXPECT().DRPCConn().AnyTimes().Return(conn)
+			mockH := &mockHandler{}
+			tc.setupMocks(client, pool, mockH)
+
+			ctx := testutil.Context(t, testutil.WaitShort)
+			if tc.delegated {
+				ctx = agplaibridge.WithDelegatedAPIKeyID(ctx, "delegated-key-id")
+			}
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://aibridge/openai/v1/chat/completions", nil)
+			require.NoError(t, err)
+			for k, v := range tc.reqHeaders {
+				req.Header.Set(k, v)
+			}
+
+			rw := httptest.NewRecorder()
+			srv.ServeHTTP(rw, req)
+			require.Equal(t, tc.expectStatus, rw.Code)
+
+			for k, v := range tc.reqHeaders {
+				require.Equal(t, v, req.Header.Get(k), "caller request header %q must not be mutated", k)
+			}
 		})
 	}
 }

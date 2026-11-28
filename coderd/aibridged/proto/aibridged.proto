@@ -187,6 +187,10 @@ message IsAuthorizedRequest {
   // exists, has not expired, and belongs to a non-deleted non-system user.
   // Mutually exclusive with key.
   string key_id = 2;
+  // chat_id is the optional UUID of the chat on whose behalf a request is
+  // made. Empty when not tied to a chat (for example, direct workspace or API
+  // token requests). Mutually exclusive with workspace attribution.
+  string chat_id = 3;
 }
 
 message IsAuthorizedResponse {
@@ -252,6 +256,7 @@ message AIProvider {
 // AIProviderKindClaudePlatformAWS configures Anthropic's AWS-hosted Messages
 // API. Requests use a supplied API key, otherwise ambient AWS credentials.
 message AIProviderKindClaudePlatformAWS {
+  reserved 1;
   string region = 2;
   string workspace_id = 3;
 }

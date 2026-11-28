@@ -49,6 +49,9 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		ctx = slog.With(ctx, slog.F("aibridgeproxy_id", proxyReqID))
 		logger = logger.With(slog.F("aibridgeproxy_id", proxyReqID))
 	}
+	// Clone before mutating headers so caller-owned *http.Request headers
+	// remain untouched.
+	r = r.Clone(ctx)
 	r.Header.Del(agplaibridge.HeaderCoderRequestID)
 
 	byok := agplaibridge.IsBYOK(r.Header)
@@ -99,12 +102,8 @@ func (s *Server) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	// that may have leaked through. After stripping, the aibridge library
 	// can treat the request as a normal LLM API call with no
 	// Coder-specific information.
-	if byok {
-		// In BYOK mode the Coder token is in X-Coder-AI-Governance-Token;
-		// Authorization and X-Api-Key carry the user's own LLM
-		// credentials and must be preserved.
-		r.Header.Del(agplaibridge.HeaderCoderToken)
-	} else {
+	r.Header.Del(agplaibridge.HeaderCoderToken)
+	if !byok {
 		// In centralized mode the Coder token may be in Authorization
 		// (the documented path) or X-Api-Key (legacy clients that set
 		// ANTHROPIC_API_KEY to their Coder token). Both are stripped.

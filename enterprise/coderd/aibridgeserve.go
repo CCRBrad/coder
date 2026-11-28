@@ -110,10 +110,6 @@ func (api *API) aiGatewayServe(rw http.ResponseWriter, r *http.Request) {
 		if !xerrors.Is(err, context.Canceled) {
 			logger.Error(keyCtx, "websocket upgrade failed", slog.Error(err))
 		}
-		httpapi.Write(keyCtx, rw, http.StatusBadRequest, codersdk.Response{
-			Message: "Failed to accept websocket connection.",
-			Detail:  err.Error(),
-		})
 		return
 	}
 

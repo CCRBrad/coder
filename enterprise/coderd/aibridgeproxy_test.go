@@ -2,8 +2,10 @@ package coderd_test
 
 import (
 	"net/http"
+	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/coder/coder/v2/coderd/coderdtest"
@@ -106,4 +108,55 @@ func TestAIBridgeProxyCertificateRetrieval(t *testing.T) {
 
 		require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	})
+}
+
+func TestAIBridgeProxyConcurrentRegisterAndRequest(t *testing.T) {
+	t.Parallel()
+
+	dv := coderdtest.DeploymentValues(t)
+	dv.AI.BridgeConfig.Enabled = serpent.Bool(true)
+	dv.AI.BridgeProxyConfig.Enabled = serpent.Bool(true)
+	client, _, api, _ := coderdenttest.NewWithAPI(t, &coderdenttest.Options{
+		Options: &coderdtest.Options{
+			DeploymentValues: dv,
+		},
+		LicenseOptions: &coderdenttest.LicenseOptions{
+			Features: license.Features{
+				codersdk.FeatureAIBridge: 1,
+			},
+		},
+	})
+
+	ctx := testutil.Context(t, testutil.WaitMedium)
+	okHandler := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		rw.WriteHeader(http.StatusOK)
+	})
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for range 10 {
+				api.RegisterInMemoryAIBridgeProxydHTTPHandler(okHandler)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for range 10 {
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, client.URL.String()+"/api/v2/ai-gateway/proxy/healthz", nil)
+				if !assert.NoError(t, err) {
+					return
+				}
+				req.Header.Set(codersdk.SessionTokenHeader, client.SessionToken())
+				resp, err := client.HTTPClient.Do(req)
+				if !assert.NoError(t, err) {
+					return
+				}
+				_ = resp.Body.Close()
+				assert.Contains(t, []int{http.StatusNotFound, http.StatusOK}, resp.StatusCode)
+			}
+		}()
+	}
+	wg.Wait()
 }
