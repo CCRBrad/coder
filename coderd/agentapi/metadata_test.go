@@ -2,8 +2,10 @@ package agentapi_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
@@ -108,10 +110,9 @@ func TestBatchUpdateMetadata(t *testing.T) {
 		t.Cleanup(batcher.Close)
 
 		api := &agentapi.MetadataAPI{
-			AgentID:   agent.ID,
-			Workspace: &agentapi.CachedWorkspaceFields{},
-			Log:       testutil.Logger(t),
-			Batcher:   batcher,
+			AgentID: agent.ID,
+			Log:     testutil.Logger(t),
+			Batcher: batcher,
 			TimeNowFn: func() time.Time {
 				return now
 			},
@@ -185,10 +186,9 @@ func TestBatchUpdateMetadata(t *testing.T) {
 		t.Cleanup(batcher.Close)
 
 		api := &agentapi.MetadataAPI{
-			AgentID:   agent.ID,
-			Workspace: &agentapi.CachedWorkspaceFields{},
-			Log:       testutil.Logger(t),
-			Batcher:   batcher,
+			AgentID: agent.ID,
+			Log:     testutil.Logger(t),
+			Batcher: batcher,
 			TimeNowFn: func() time.Time {
 				return now
 			},
@@ -265,10 +265,9 @@ func TestBatchUpdateMetadata(t *testing.T) {
 		t.Cleanup(batcher.Close)
 
 		api := &agentapi.MetadataAPI{
-			AgentID:   agent.ID,
-			Workspace: &agentapi.CachedWorkspaceFields{},
-			Log:       testutil.Logger(t),
-			Batcher:   batcher,
+			AgentID: agent.ID,
+			Log:     testutil.Logger(t),
+			Batcher: batcher,
 			TimeNowFn: func() time.Time {
 				return now
 			},
@@ -281,5 +280,85 @@ func TestBatchUpdateMetadata(t *testing.T) {
 		testutil.Eventually(ctx, t, func(ctx context.Context) bool {
 			return prom_testutil.ToFloat64(batcher.Metrics.MetadataTotal) == 3.0
 		}, testutil.IntervalFast)
+	})
+
+	t.Run("TruncatesMultiByteUTF8OnRuneBoundary", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := testutil.Context(t, testutil.WaitShort)
+		ctrl := gomock.NewController(t)
+		store := dbmock.NewMockStore(ctrl)
+		ps := pubsub.NewInMemory()
+		reg := prometheus.NewRegistry()
+
+		// 2046 ASCII bytes + a 4-byte rocket emoji (bytes 2046..2049) straddling maxValueLen=2048.
+		valueWithEmoji := strings.Repeat("a", 2046) + "\U0001F680" + "tail"
+		// Pure 3-byte runes exceeding 2048 bytes (2048 % 3 == 2).
+		valueWithCJK := strings.Repeat("中", 700)
+
+		captured := make(chan database.BatchUpdateWorkspaceAgentMetadataParams, 1)
+		store.EXPECT().
+			BatchUpdateWorkspaceAgentMetadata(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, arg database.BatchUpdateWorkspaceAgentMetadataParams) error {
+				captured <- arg
+				return nil
+			}).
+			Times(1)
+
+		now := dbtime.Now()
+		req := &agentproto.BatchUpdateMetadataRequest{
+			Metadata: []*agentproto.Metadata{
+				{
+					Key: "emoji",
+					Result: &agentproto.WorkspaceAgentMetadata_Result{
+						Value: valueWithEmoji,
+					},
+				},
+				{
+					Key: "cjk",
+					Result: &agentproto.WorkspaceAgentMetadata_Result{
+						Value: valueWithCJK,
+					},
+				},
+			},
+		}
+
+		batcher, err := metadatabatcher.NewBatcher(ctx, reg, store, ps,
+			metadatabatcher.WithLogger(testutil.Logger(t)),
+			metadatabatcher.WithBatchSize(len(req.Metadata)),
+		)
+		require.NoError(t, err)
+		t.Cleanup(batcher.Close)
+
+		api := &agentapi.MetadataAPI{
+			AgentID: agent.ID,
+			Log:     testutil.Logger(t),
+			Batcher: batcher,
+			TimeNowFn: func() time.Time {
+				return now
+			},
+		}
+
+		resp, err := api.BatchUpdateMetadata(ctx, req)
+		require.NoError(t, err)
+		require.Equal(t, &agentproto.BatchUpdateMetadataResponse{}, resp)
+
+		var got database.BatchUpdateWorkspaceAgentMetadataParams
+		require.Eventually(t, func() bool {
+			select {
+			case got = <-captured:
+				return true
+			default:
+				return false
+			}
+		}, testutil.WaitShort, testutil.IntervalFast)
+
+		require.Len(t, got.Value, 2)
+		for i, v := range got.Value {
+			require.LessOrEqual(t, len(v), 2048, "value %d exceeds maxValueLen", i)
+			require.True(t, utf8.ValidString(v), "value %d must remain valid UTF-8 after truncation", i)
+		}
+		require.Equal(t, strings.Repeat("a", 2046), got.Value[0])
+		require.Equal(t, strings.Repeat("中", 2048/3), got.Value[1])
 	})
 }

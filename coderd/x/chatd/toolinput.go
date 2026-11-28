@@ -1,7 +1,9 @@
 package chatd
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 
 	"charm.land/fantasy"
 	"golang.org/x/xerrors"
@@ -44,9 +46,27 @@ func validateOverriddenToolInputs(prepared turnEnvironment, preflight chathooks.
 		if _, overridden := preflight.Overrides[toolCall.ToolCallID]; !overridden {
 			continue
 		}
+		if err := validateJSONObject([]byte(toolCall.Input)); err != nil {
+			return xerrors.Errorf("hook input override for tool %s: %w", toolCall.ToolName, err)
+		}
 		if err := validateBuiltinToolInput(prepared, toolCall.ToolName, []byte(toolCall.Input)); err != nil {
 			return xerrors.Errorf("hook input override for tool %s: %w", toolCall.ToolName, err)
 		}
+	}
+	return nil
+}
+
+func validateJSONObject(input []byte) error {
+	var obj map[string]json.RawMessage
+	decoder := json.NewDecoder(bytes.NewReader(input))
+	if err := decoder.Decode(&obj); err != nil {
+		return xerrors.Errorf("input must be a JSON object: %w", err)
+	}
+	if obj == nil {
+		return xerrors.New("input must be a JSON object")
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return xerrors.New("input must contain a single JSON object")
 	}
 	return nil
 }

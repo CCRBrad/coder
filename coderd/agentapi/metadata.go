@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"golang.org/x/xerrors"
@@ -19,11 +20,9 @@ import (
 )
 
 type MetadataAPI struct {
-	AgentID   uuid.UUID
-	Workspace *CachedWorkspaceFields
-	Database  database.Store
-	Log       slog.Logger
-	Batcher   *metadatabatcher.Batcher
+	AgentID uuid.UUID
+	Log     slog.Logger
+	Batcher *metadatabatcher.Batcher
 
 	TimeNowFn func() time.Time // defaults to dbtime.Now()
 }
@@ -93,7 +92,7 @@ func (a *MetadataAPI) BatchUpdateMetadata(ctx context.Context, req *agentproto.B
 		// We overwrite the error if the provided payload is too long.
 		if len(md.Result.Value) > maxValueLen {
 			metadataError = fmt.Sprintf("value of %d bytes exceeded %d bytes", len(md.Result.Value), maxValueLen)
-			md.Result.Value = md.Result.Value[:maxValueLen]
+			md.Result.Value = truncateUTF8(md.Result.Value, maxValueLen)
 		}
 
 		if len(md.Result.Error) > maxErrorLen {
@@ -132,9 +131,23 @@ func (a *MetadataAPI) BatchUpdateMetadata(ctx context.Context, req *agentproto.B
 	return &agentproto.BatchUpdateMetadataResponse{}, nil
 }
 
+func truncateUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	i := maxBytes
+	for i > 0 && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return s[:i]
+}
+
 func ellipse(v string, n int) string {
 	if len(v) > n {
-		return v[:n] + "..."
+		return truncateUTF8(v, n) + "..."
 	}
 	return v
 }

@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/url"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -307,20 +309,24 @@ func (w *Worker) MarkStale(ctx context.Context, p MarkStaleParams) {
 		return
 	}
 
-	p.Origin = originCredentials.ReplaceAllString(p.Origin, "$1")
+	p.Origin = SanitizeOrigin(p.Origin)
 
-	// When a specific chat is identified, target it directly
-	// instead of broadcasting to every chat on the workspace.
-	// Note: this path does not verify that the chat belongs to
-	// WorkspaceID. This is safe because ChatID originates from
-	// chatd via the agent (trusted data flow), but differs from
-	// the broadcast path which filters by workspace.
+	// When a specific chat is identified, verify that it belongs to
+	// p.WorkspaceID and target it directly instead of broadcasting
+	// to every chat on the workspace.
 	if p.ChatID != uuid.Nil {
 		chat, err := w.store.GetChatByID(ctx, p.ChatID)
 		if err != nil {
 			w.logger.Warn(ctx, "get chat for git ref storage",
 				slog.F("chat_id", p.ChatID),
 				slog.Error(err))
+			return
+		}
+		if !chat.WorkspaceID.Valid || chat.WorkspaceID.UUID != p.WorkspaceID {
+			w.logger.Warn(ctx, "rejecting git ref storage for chat outside workspace",
+				slog.F("chat_id", p.ChatID),
+				slog.F("workspace_id", p.WorkspaceID),
+				slog.F("chat_workspace_id", chat.WorkspaceID))
 			return
 		}
 		w.markStaleSingle(ctx, rootChatID(chat), p.Branch, p.Origin)
@@ -381,11 +387,49 @@ func rootChatID(chat database.Chat) uuid.UUID {
 	return chat.ID
 }
 
-// originCredentials matches the user and password in an HTTP(S) remote
-// such as "https://<token>@github.com/o/r.git". SSH remotes keep their
-// user: it is not a secret, and GitHub needs "git@" to parse them.
-// Migration 000606 strips existing rows with the same pattern.
-var originCredentials = regexp.MustCompile(`^(https?://)[^/]*@`)
+var (
+	// originCredentials matches userinfo in HTTP(S) remotes
+	// case-insensitively as a fallback when url.Parse fails.
+	originCredentials = regexp.MustCompile(`(?i)^(https?://)[^/]*@`)
+	sshCredentials    = regexp.MustCompile(`(?i)^(ssh://)[^/]*@`)
+	scpOriginPattern  = regexp.MustCompile(`^([^/:@]+)(:[^/@]*)?@([^/:]+):(.+)$`)
+)
+
+// SanitizeOrigin strips embedded credentials from a Git remote origin URL
+// while preserving the non-secret "git@" user on SSH and SCP remotes when no
+// password is present.
+func SanitizeOrigin(origin string) string {
+	if strings.Contains(origin, "://") {
+		u, err := url.Parse(origin)
+		if err == nil && u.Scheme != "" {
+			if strings.EqualFold(u.Scheme, "ssh") {
+				if u.User != nil {
+					_, hasPass := u.User.Password()
+					if hasPass || u.User.Username() != "git" {
+						u.User = nil
+					}
+				}
+				return u.String()
+			}
+			u.User = nil
+			return u.String()
+		}
+		if originCredentials.MatchString(origin) {
+			return originCredentials.ReplaceAllString(origin, "$1")
+		}
+		return sshCredentials.ReplaceAllString(origin, "$1")
+	}
+
+	if m := scpOriginPattern.FindStringSubmatch(origin); len(m) == 5 {
+		user, passPart, host, path := m[1], m[2], m[3], m[4]
+		if user == "git" && passPart == "" {
+			return origin
+		}
+		return host + ":" + path
+	}
+
+	return originCredentials.ReplaceAllString(origin, "$1")
+}
 
 // markStaleSingle upserts the git ref for a single chat and publishes
 // a diff-status change event.

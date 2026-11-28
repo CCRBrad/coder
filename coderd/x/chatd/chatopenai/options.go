@@ -17,6 +17,9 @@ func ProviderOptionsFromChatConfig(
 	transport Transport,
 	options *codersdk.ChatModelOpenAIProviderOptions,
 ) fantasy.ProviderOptionsData {
+	if options == nil {
+		options = &codersdk.ChatModelOpenAIProviderOptions{}
+	}
 	if transport.UsesResponses() {
 		include := EnsureResponseIncludes(IncludeFromChat(options.Include))
 		providerOptions := &fantasyopenai.ResponsesProviderOptions{

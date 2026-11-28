@@ -30,9 +30,11 @@ func (p *Server) subscribeStreamLoop(
 	if p == nil || p.db == nil || p.pubsub == nil {
 		return nil, nil, nil, false
 	}
+	p.messagePartBufferMu.Lock()
 	if p.messagePartBuffer == nil {
 		p.messagePartBuffer = messagepartbuffer.New(messagepartbuffer.Options{Clock: p.clock})
 	}
+	p.messagePartBufferMu.Unlock()
 	chatID := chat.ID
 	streamCtx, streamCancel := context.WithCancel(ctx)
 	events := make(chan codersdk.ChatStreamEvent, 128)

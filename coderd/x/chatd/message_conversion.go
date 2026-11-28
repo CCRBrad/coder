@@ -987,25 +987,38 @@ func (s *partialMessageConversionState) consumeAssistantPart(buffered messagepar
 			s.logSkippedPart(buffered, "tool call args delta arrived after full tool call")
 			return
 		}
+		if !call.valid || call.index < 0 || call.index >= len(s.assistantParts) {
+			s.logSkippedPart(buffered, "tool call args delta arrived for closed or invalid tool call")
+			return
+		}
 		_, _ = call.argsDelta.WriteString(part.ArgsDelta)
 		return
 	}
 
+	if call.durable {
+		s.logSkippedPart(buffered, "duplicate durable tool call part")
+		return
+	}
 	durable := part
 	durable.ArgsDelta = ""
 	if len(durable.Args) > 0 && !json.Valid(durable.Args) {
 		call.valid = false
-		s.assistantParts[call.index] = codersdk.ChatMessagePart{}
+		if call.index >= 0 && call.index < len(s.assistantParts) {
+			s.assistantParts[call.index] = codersdk.ChatMessagePart{}
+		}
 		s.logSkippedPart(buffered, "tool call part has invalid durable args")
 		return
-	}
-	if call.durable {
-		s.logSkippedPart(buffered, "duplicate durable tool call part")
 	}
 	call.part = durable
 	call.valid = true
 	call.durable = true
-	s.assistantParts[call.index] = durable
+	if call.index >= 0 && call.index < len(s.assistantParts) {
+		s.assistantParts[call.index] = durable
+	} else {
+		s.closeStreamedRun()
+		call.index = len(s.assistantParts)
+		s.appendAssistantPart(durable)
+	}
 }
 
 // appendAssistantPart appends part, or appends its text to the open run if part
@@ -1156,6 +1169,10 @@ func (s *partialMessageConversionState) finalizeToolCallPlaceholders() error {
 		if call == nil || call.durable || !call.valid {
 			continue
 		}
+		if call.index < 0 || call.index >= len(s.assistantParts) {
+			call.valid = false
+			continue
+		}
 		args := json.RawMessage(call.argsDelta.String())
 		if len(args) == 0 || !json.Valid(args) {
 			s.assistantParts[call.index] = codersdk.ChatMessagePart{}
@@ -1177,6 +1194,9 @@ func (s *partialMessageConversionState) finalizeToolCallPlaceholders() error {
 func (s *partialMessageConversionState) flushAssistant() error {
 	s.closeStreamedRun()
 	if len(s.assistantParts) == 0 {
+		for _, call := range s.toolCalls {
+			call.index = -1
+		}
 		return nil
 	}
 	durable := make([]codersdk.ChatMessagePart, 0, len(s.assistantParts))
@@ -1191,6 +1211,9 @@ func (s *partialMessageConversionState) flushAssistant() error {
 		durable = append(durable, part)
 	}
 	s.assistantParts = nil
+	for _, call := range s.toolCalls {
+		call.index = -1
+	}
 	if len(durable) == 0 {
 		return nil
 	}

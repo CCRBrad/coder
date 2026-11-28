@@ -2,12 +2,16 @@ package agentapi_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	"storj.io/drpc/drpcerr"
 
 	agentproto "github.com/coder/coder/v2/agent/proto"
 	"github.com/coder/coder/v2/coderd/agentapi"
@@ -323,6 +327,10 @@ func TestMemoryResourceMonitor(t *testing.T) {
 			} else {
 				require.Len(t, sent, 0)
 			}
+
+			monitor, err := api.Database.FetchMemoryResourceMonitorsByAgentID(context.Background(), api.AgentID)
+			require.NoError(t, err)
+			require.Equal(t, tt.expectState, monitor.State)
 		})
 	}
 }
@@ -772,6 +780,11 @@ func TestVolumeResourceMonitor(t *testing.T) {
 			} else {
 				require.Len(t, sent, 0)
 			}
+
+			monitors, err := api.Database.FetchVolumesResourceMonitorsByAgentID(context.Background(), api.AgentID)
+			require.NoError(t, err)
+			require.Len(t, monitors, 1)
+			require.Equal(t, tt.expectState, monitors[0].State)
 		})
 	}
 }
@@ -963,4 +976,191 @@ func requireVolumeData(t *testing.T, notif *notificationstest.FakeNotification) 
 	require.IsType(t, []map[string]any{}, volumesData)
 
 	return volumesData.([]map[string]any)
+}
+
+func TestResourcesMonitoringConcurrentConfigAndPush(t *testing.T) {
+	t.Parallel()
+
+	api, _, clock, _ := resourceMonitorAPI(t)
+	dbgen.WorkspaceAgentMemoryResourceMonitor(t, api.Database, database.WorkspaceAgentMemoryResourceMonitor{
+		AgentID:   api.AgentID,
+		State:     database.WorkspaceAgentMonitorStateOK,
+		Threshold: 80,
+	})
+	dbgen.WorkspaceAgentVolumeResourceMonitor(t, api.Database, database.WorkspaceAgentVolumeResourceMonitor{
+		AgentID:   api.AgentID,
+		Path:      "/home/coder",
+		State:     database.WorkspaceAgentMonitorStateOK,
+		Threshold: 80,
+	})
+	require.NoError(t, api.InitMonitors(context.Background()))
+
+	const iterations = 25
+	var wg sync.WaitGroup
+	wg.Add(2)
+
+	go func() {
+		defer wg.Done()
+		for i := 0; i < iterations; i++ {
+			resp, err := api.GetResourcesMonitoringConfiguration(context.Background(), &agentproto.GetResourcesMonitoringConfigurationRequest{})
+			assert.NoError(t, err)
+			assert.NotNil(t, resp)
+		}
+	}()
+
+	go func() {
+		defer wg.Done()
+		for i := 0; i < iterations; i++ {
+			_, err := api.PushResourcesMonitoringUsage(context.Background(), &agentproto.PushResourcesMonitoringUsageRequest{
+				Datapoints: []*agentproto.PushResourcesMonitoringUsageRequest_Datapoint{
+					{
+						CollectedAt: timestamppb.New(clock.Now()),
+						Memory: &agentproto.PushResourcesMonitoringUsageRequest_Datapoint_MemoryUsage{
+							Used:  1,
+							Total: 10,
+						},
+						Volumes: []*agentproto.PushResourcesMonitoringUsageRequest_Datapoint_VolumeUsage{
+							{
+								Volume: "/home/coder",
+								Used:   1,
+								Total:  10,
+							},
+						},
+					},
+				},
+			})
+			assert.NoError(t, err)
+		}
+	}()
+
+	wg.Wait()
+}
+
+func TestResourcesMonitoringZeroTotalAndEmptySlices(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ZeroTotalPreservesNOKState", func(t *testing.T) {
+		t.Parallel()
+
+		api, _, clock, _ := resourceMonitorAPI(t)
+		dbgen.WorkspaceAgentMemoryResourceMonitor(t, api.Database, database.WorkspaceAgentMemoryResourceMonitor{
+			AgentID:   api.AgentID,
+			State:     database.WorkspaceAgentMonitorStateNOK,
+			Threshold: 80,
+		})
+		dbgen.WorkspaceAgentVolumeResourceMonitor(t, api.Database, database.WorkspaceAgentVolumeResourceMonitor{
+			AgentID:   api.AgentID,
+			Path:      "/home/coder",
+			State:     database.WorkspaceAgentMonitorStateNOK,
+			Threshold: 80,
+		})
+		require.NoError(t, api.InitMonitors(context.Background()))
+
+		_, err := api.PushResourcesMonitoringUsage(context.Background(), &agentproto.PushResourcesMonitoringUsageRequest{
+			Datapoints: []*agentproto.PushResourcesMonitoringUsageRequest_Datapoint{
+				{
+					CollectedAt: timestamppb.New(clock.Now()),
+					Memory: &agentproto.PushResourcesMonitoringUsageRequest_Datapoint_MemoryUsage{
+						Used:  0,
+						Total: 0,
+					},
+					Volumes: []*agentproto.PushResourcesMonitoringUsageRequest_Datapoint_VolumeUsage{
+						{
+							Volume: "/home/coder",
+							Used:   10,
+							Total:  0,
+						},
+					},
+				},
+			},
+		})
+		require.NoError(t, err)
+
+		memMon, err := api.Database.FetchMemoryResourceMonitorsByAgentID(context.Background(), api.AgentID)
+		require.NoError(t, err)
+		require.Equal(t, database.WorkspaceAgentMonitorStateNOK, memMon.State)
+
+		volMons, err := api.Database.FetchVolumesResourceMonitorsByAgentID(context.Background(), api.AgentID)
+		require.NoError(t, err)
+		require.Len(t, volMons, 1)
+		require.Equal(t, database.WorkspaceAgentMonitorStateNOK, volMons[0].State)
+	})
+
+	t.Run("EmptyDatapointsPreservesNOKState", func(t *testing.T) {
+		t.Parallel()
+
+		api, _, _, _ := resourceMonitorAPI(t)
+		dbgen.WorkspaceAgentMemoryResourceMonitor(t, api.Database, database.WorkspaceAgentMemoryResourceMonitor{
+			AgentID:   api.AgentID,
+			State:     database.WorkspaceAgentMonitorStateNOK,
+			Threshold: 80,
+		})
+		dbgen.WorkspaceAgentVolumeResourceMonitor(t, api.Database, database.WorkspaceAgentVolumeResourceMonitor{
+			AgentID:   api.AgentID,
+			Path:      "/home/coder",
+			State:     database.WorkspaceAgentMonitorStateNOK,
+			Threshold: 80,
+		})
+		require.NoError(t, api.InitMonitors(context.Background()))
+
+		_, err := api.PushResourcesMonitoringUsage(context.Background(), &agentproto.PushResourcesMonitoringUsageRequest{
+			Datapoints: []*agentproto.PushResourcesMonitoringUsageRequest_Datapoint{},
+		})
+		require.NoError(t, err)
+
+		memMon, err := api.Database.FetchMemoryResourceMonitorsByAgentID(context.Background(), api.AgentID)
+		require.NoError(t, err)
+		require.Equal(t, database.WorkspaceAgentMonitorStateNOK, memMon.State)
+
+		volMons, err := api.Database.FetchVolumesResourceMonitorsByAgentID(context.Background(), api.AgentID)
+		require.NoError(t, err)
+		require.Len(t, volMons, 1)
+		require.Equal(t, database.WorkspaceAgentMonitorStateNOK, volMons[0].State)
+	})
+}
+
+func TestResourcesMonitoringNilElements(t *testing.T) {
+	t.Parallel()
+
+	t.Run("NilDatapoint", func(t *testing.T) {
+		t.Parallel()
+
+		api, _, _, _ := resourceMonitorAPI(t)
+		dbgen.WorkspaceAgentMemoryResourceMonitor(t, api.Database, database.WorkspaceAgentMemoryResourceMonitor{
+			AgentID:   api.AgentID,
+			State:     database.WorkspaceAgentMonitorStateOK,
+			Threshold: 80,
+		})
+		require.NoError(t, api.InitMonitors(context.Background()))
+
+		_, err := api.PushResourcesMonitoringUsage(context.Background(), &agentproto.PushResourcesMonitoringUsageRequest{
+			Datapoints: []*agentproto.PushResourcesMonitoringUsageRequest_Datapoint{nil},
+		})
+		require.Error(t, err)
+		require.EqualValues(t, codes.InvalidArgument, drpcerr.Code(err))
+	})
+
+	t.Run("NilVolume", func(t *testing.T) {
+		t.Parallel()
+
+		api, _, clock, _ := resourceMonitorAPI(t)
+		dbgen.WorkspaceAgentVolumeResourceMonitor(t, api.Database, database.WorkspaceAgentVolumeResourceMonitor{
+			AgentID:   api.AgentID,
+			Path:      "/home/coder",
+			State:     database.WorkspaceAgentMonitorStateOK,
+			Threshold: 80,
+		})
+		require.NoError(t, api.InitMonitors(context.Background()))
+
+		_, err := api.PushResourcesMonitoringUsage(context.Background(), &agentproto.PushResourcesMonitoringUsageRequest{
+			Datapoints: []*agentproto.PushResourcesMonitoringUsageRequest_Datapoint{
+				{
+					CollectedAt: timestamppb.New(clock.Now()),
+					Volumes:     []*agentproto.PushResourcesMonitoringUsageRequest_Datapoint_VolumeUsage{nil},
+				},
+			},
+		})
+		require.Error(t, err)
+		require.EqualValues(t, codes.InvalidArgument, drpcerr.Code(err))
+	})
 }

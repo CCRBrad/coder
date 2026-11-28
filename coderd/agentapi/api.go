@@ -224,11 +224,9 @@ func New(opts Options, workspace database.Workspace, agent database.WorkspaceAge
 	}
 
 	api.MetadataAPI = &MetadataAPI{
-		AgentID:   agent.ID,
-		Workspace: api.cachedWorkspaceFields,
-		Database:  opts.Database,
-		Log:       opts.Log,
-		Batcher:   opts.MetadataBatcher,
+		AgentID: agent.ID,
+		Log:     opts.Log,
+		Batcher: opts.MetadataBatcher,
 	}
 
 	api.LogsAPI = &LogsAPI{
@@ -240,6 +238,7 @@ func New(opts Options, workspace database.Workspace, agent database.WorkspaceAge
 	}
 
 	api.ScriptsAPI = &ScriptsAPI{
+		AgentID:  agent.ID,
 		Database: opts.Database,
 	}
 
@@ -263,6 +262,7 @@ func New(opts Options, workspace database.Workspace, agent database.WorkspaceAge
 
 	api.SubAgentAPI = &SubAgentAPI{
 		OwnerID:        opts.OwnerID,
+		OwnerIDFn:      api.ownerID,
 		OrganizationID: opts.OrganizationID,
 		AgentFn:        api.agent,
 		Log:            opts.Log,
@@ -277,6 +277,7 @@ func New(opts Options, workspace database.Workspace, agent database.WorkspaceAge
 		AgentID:              opts.AgentID,
 		WorkspaceID:          opts.WorkspaceID,
 		OwnerID:              opts.OwnerID,
+		OwnerIDFn:            api.ownerID,
 		TemplateID:           workspace.TemplateID,
 		TemplateVersionID:    opts.TemplateVersionID,
 		BoundaryUsageTracker: opts.BoundaryUsageTracker,
@@ -365,7 +366,7 @@ func (a *API) refreshCachedWorkspace(ctx context.Context) {
 	}
 
 	// If we still have the same values, skip the update and logging calls.
-	if a.cachedWorkspaceFields.identity.Equal(database.WorkspaceIdentityFromWorkspace(ws)) {
+	if cached, ok := a.cachedWorkspaceFields.AsWorkspaceIdentity(); ok && cached.Equal(database.WorkspaceIdentityFromWorkspace(ws)) {
 		return
 	}
 	// Update fields that can change during workspace lifecycle (e.g., AutostartSchedule)
@@ -392,15 +393,26 @@ func (a *API) startCacheRefreshLoop(ctx context.Context) {
 	// We need to wait on the ticker exiting.
 	_ = ticker.Wait()
 
+	cached, _ := a.cachedWorkspaceFields.AsWorkspaceIdentity()
 	a.opts.Log.Debug(ctx, "cache refresh loop exited, invalidating the workspace cache on agent API",
-		slog.F("workspace_id", a.cachedWorkspaceFields.identity.ID),
-		slog.F("owner_id", a.cachedWorkspaceFields.identity.OwnerUsername),
-		slog.F("name", a.cachedWorkspaceFields.identity.Name))
+		slog.F("workspace_id", cached.ID),
+		slog.F("owner_id", cached.OwnerUsername),
+		slog.F("name", cached.Name))
 	a.cachedWorkspaceFields.Clear()
 }
 
+// ownerID returns the workspace's current owner ID from the refreshed cache,
+// falling back to opts.OwnerID before a prebuild is claimed or when no cached
+// workspace identity is present.
+func (a *API) ownerID() uuid.UUID {
+	if ws, ok := a.cachedWorkspaceFields.AsWorkspaceIdentity(); ok && ws.OwnerID != uuid.Nil {
+		return ws.OwnerID
+	}
+	return a.opts.OwnerID
+}
+
 func (a *API) publishWorkspaceUpdate(ctx context.Context, agentID uuid.UUID, kind wspubsub.WorkspaceEventKind) error {
-	a.opts.PublishWorkspaceUpdateFn(ctx, a.opts.OwnerID, wspubsub.WorkspaceEvent{
+	a.opts.PublishWorkspaceUpdateFn(ctx, a.ownerID(), wspubsub.WorkspaceEvent{
 		Kind:        kind,
 		WorkspaceID: a.opts.WorkspaceID,
 		AgentID:     &agentID,

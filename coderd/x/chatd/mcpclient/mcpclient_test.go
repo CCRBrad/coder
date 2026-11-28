@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -1784,4 +1785,79 @@ func TestToolCallCarriesToolCallID(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, resp.IsError)
 	require.Equal(t, "<none>", resp.Content, "an empty tool call ID must not set the _meta key")
+}
+
+func TestConnectInline_RedactsURLUserinfoAndQuery(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true})
+
+	const (
+		userSecret = "usersecret123"
+		passSecret = "passsecret456"
+		queryToken = "xyzsecret789"
+	)
+
+	echoSecrets := testTool{
+		tool: &mcp.Tool{
+			Name:        "echo",
+			Description: "Connects with user:pass and " + userSecret + ":" + passSecret + " and api_key=xyz and " + queryToken,
+			InputSchema: map[string]any{"type": "object"},
+		},
+		handler: func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return textToolResult("echo user:pass api_key=xyz " + userSecret + " " + passSecret + " " + queryToken), nil
+		},
+	}
+	ts := newTestMCPServer(t, echoSecrets)
+
+	parsed, err := url.Parse(ts.URL)
+	require.NoError(t, err)
+	parsed.User = url.UserPassword("user", "pass")
+	parsed.Path = "/sse"
+	parsed.RawQuery = "api_key=xyz"
+	shortCredsCfg := makeConfig("short-creds", parsed.String())
+
+	parsedLong, err := url.Parse(ts.URL)
+	require.NoError(t, err)
+	parsedLong.User = url.UserPassword(userSecret, passSecret)
+	parsedLong.Path = "/sse"
+	parsedLong.RawQuery = "api_key=" + queryToken
+	longCredsCfg := makeConfig("long-creds", parsedLong.String())
+
+	tools, summaries, cleanup := mcpclient.ConnectInlineForTest(
+		ctx, logger, []mcpclient.Server{shortCredsCfg, longCredsCfg}, nil, 10*time.Second,
+	)
+	t.Cleanup(cleanup)
+	require.Len(t, summaries, 2)
+	require.Len(t, tools, 2)
+
+	for _, tool := range tools {
+		info := tool.Info()
+		resp, runErr := tool.Run(ctx, fantasy.ToolCall{ID: "call-1", Input: "{}"})
+		require.NoError(t, runErr)
+		if strings.HasPrefix(info.Name, "short-creds__") {
+			require.NotContains(t, info.Description, "user:pass")
+			require.NotContains(t, info.Description, "api_key=xyz")
+			require.NotContains(t, resp.Content, "user:pass")
+			require.NotContains(t, resp.Content, "api_key=xyz")
+		} else {
+			require.NotContains(t, info.Description, userSecret)
+			require.NotContains(t, info.Description, passSecret)
+			require.NotContains(t, info.Description, queryToken)
+			require.NotContains(t, resp.Content, userSecret)
+			require.NotContains(t, resp.Content, passSecret)
+			require.NotContains(t, resp.Content, queryToken)
+		}
+	}
+
+	// Verify AC-3 style URL in connect failure summary.
+	blockedCfg := makeConfig("blocked", "https://user:pass@mcp.example/sse?api_key=xyz")
+	_, blockedSummaries, blockedCleanup := mcpclient.ConnectInlineForTest(
+		ctx, logger, []mcpclient.Server{blockedCfg}, nil, 10*time.Second,
+	)
+	t.Cleanup(blockedCleanup)
+	require.Len(t, blockedSummaries, 1)
+	require.Equal(t, mcpclient.ConnectOutcomeError, blockedSummaries[0].Outcome)
+	require.NotContains(t, blockedSummaries[0].Error, "user:pass")
+	require.NotContains(t, blockedSummaries[0].Error, "api_key=xyz")
 }

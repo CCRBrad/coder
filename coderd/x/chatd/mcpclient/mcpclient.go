@@ -1076,9 +1076,30 @@ func newServerRedactor(kind connectionKind, srv Server) secretRedactor {
 	}
 	values := []string{srv.URL}
 	if u, err := url.Parse(srv.URL); err == nil {
+		if u.User != nil {
+			values = append(values, u.User.String(), u.User.Username())
+			if password, ok := u.User.Password(); ok {
+				values = append(values, password)
+			}
+		}
 		for _, path := range []string{u.EscapedPath(), u.Path} {
 			values = append(values, path)
 			values = append(values, strings.Split(path, "/")...)
+		}
+		if u.RawQuery != "" {
+			values = append(values, u.RawQuery)
+			if q, qErr := url.ParseQuery(u.RawQuery); qErr == nil {
+				for _, qVals := range q {
+					values = append(values, qVals...)
+				}
+			}
+			// Also split raw key=value pairs without adding key names
+			// independently so schema property names are not redacted.
+			for _, pair := range strings.Split(u.RawQuery, "&") {
+				if _, v, ok := strings.Cut(pair, "="); ok {
+					values = append(values, v)
+				}
+			}
 		}
 	}
 	for _, value := range srv.Headers {

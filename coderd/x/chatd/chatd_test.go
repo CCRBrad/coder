@@ -265,6 +265,10 @@ func newWorkspaceToolTestServer(
 		Return(workspacesdk.ContextConfigResponse{}, xerrors.New("not supported")).AnyTimes()
 	mockConn.EXPECT().LS(gomock.Any(), gomock.Any(), gomock.Any()).
 		Return(workspacesdk.LSResponse{AbsolutePathString: "/home/coder"}, nil).AnyTimes()
+	mockConn.EXPECT().ResolvePath(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, path string) (string, error) {
+			return path, nil
+		}).AnyTimes()
 	mockConn.EXPECT().ReadFile(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 		DoAndReturn(func(_ context.Context, path string, _, _ int64) (io.ReadCloser, string, error) {
 			if strings.HasPrefix(path, "/home/coder/.coder/plans/PLAN-") || path == "/home/coder/PLAN.md" {
@@ -4536,7 +4540,7 @@ func waitForChatProcessed(
 		// background work registered before WaitUntilIdleForTest
 		// checks for idleness.
 		return c.Status != database.ChatStatusRunning
-	}, testutil.WaitShort, testutil.IntervalFast)
+	}, testutil.WaitLong, testutil.IntervalFast)
 	require.NoError(t, chatd.WaitUntilIdleForTest(ctx, server))
 }
 
@@ -4587,11 +4591,11 @@ func highUsageTextResponse(text string) chattest.AnthropicResponse {
 
 func anthropicCompactionResponse(t testing.TB, req *chattest.AnthropicRequest, text string) chattest.AnthropicResponse {
 	t.Helper()
-	require.True(t, req.Stream)
+	assert.True(t, req.Stream)
 	// The summary cap is the configured cap bounded by the remaining
 	// context window, so it varies per test fixture; exact
 	// values are pinned in the chatloop unit tests and the hook test.
-	require.Positive(t, req.MaxTokens)
+	assert.Positive(t, req.MaxTokens)
 	return chattest.AnthropicStreamingResponse(chattest.AnthropicTextChunks(text)...)
 }
 
@@ -4674,7 +4678,7 @@ func TestActiveServer_RoutingPreservesAPIKeyAfterCompaction(t *testing.T) {
 				OutputTokens: 5,
 			}, "continued after compaction")...)
 		default:
-			t.Fatalf("unexpected streamed model call %d", streamCount.Load())
+			assert.Failf(t, "unexpected streamed model call", "streamCount=%d", streamCount.Load())
 			return chattest.AnthropicStreamingResponse()
 		}
 	})
@@ -4791,13 +4795,13 @@ func TestActiveServer_CompactionRecordsMetric(t *testing.T) {
 		case 1:
 			return highUsageReadFileResponse("/tmp/a.txt")
 		case 2:
-			require.Contains(t, body, compactionSummary)
+			assert.Contains(t, body, compactionSummary)
 			return chattest.AnthropicStreamingResponse(chattest.AnthropicTextChunksWithCacheUsage(chattest.AnthropicUsage{
 				InputTokens:  20,
 				OutputTokens: 5,
 			}, "continued after compaction")...)
 		default:
-			t.Fatalf("unexpected generation request: %s", body)
+			assert.Failf(t, "unexpected generation request", "body=%s", body)
 			return chattest.AnthropicStreamingResponse()
 		}
 	})
@@ -4877,8 +4881,8 @@ func TestActiveServer_Compaction(t *testing.T) {
 			requests.record(req)
 			body := anthropicRequestBody(t, *req)
 			if strings.Contains(body, "You are performing a context compaction") {
-				require.Contains(t, body, "read_file")
-				require.Contains(t, body, "package main")
+				assert.Contains(t, body, "read_file")
+				assert.Contains(t, body, "package main")
 				return anthropicCompactionResponse(t, req, compactionSummary)
 			}
 			if !req.Stream {
@@ -4888,9 +4892,9 @@ func TestActiveServer_Compaction(t *testing.T) {
 			case 1:
 				return newHighUsageReadFileResponse("/tmp/a.txt")
 			default:
-				require.Contains(t, body, compactionSummary)
-				require.Contains(t, body, "The following is a summary of the earlier conversation")
-				require.Contains(t, body, `"role":"user"`)
+				assert.Contains(t, body, compactionSummary)
+				assert.Contains(t, body, "The following is a summary of the earlier conversation")
+				assert.Contains(t, body, `"role":"user"`)
 				return chattest.AnthropicStreamingResponse(chattest.AnthropicTextChunksWithCacheUsage(chattest.AnthropicUsage{
 					InputTokens:  20,
 					OutputTokens: 5,
@@ -5021,7 +5025,7 @@ func TestActiveServer_Compaction(t *testing.T) {
 			case 1:
 				return newHighUsageReadFileResponse("/tmp/a.txt")
 			default:
-				require.Contains(t, body, compactionSummary)
+				assert.Contains(t, body, compactionSummary)
 				return highUsageTextResponse("still too large")
 			}
 		})
@@ -5115,8 +5119,8 @@ func TestActiveServer_ManualCompaction(t *testing.T) {
 			body := anthropicRequestBody(t, *req)
 			if strings.Contains(body, "You are performing a context compaction") {
 				compactionRequests.Add(1)
-				require.Contains(t, body, "hello from the user")
-				require.True(t, anthropicMessageHasEphemeralCacheControl(t, req.Messages[len(req.Messages)-1]))
+				assert.Contains(t, body, "hello from the user")
+				assert.True(t, anthropicMessageHasEphemeralCacheControl(t, req.Messages[len(req.Messages)-1]))
 				return anthropicCompactionResponse(t, req, compactionSummary)
 			}
 			if !req.Stream {
@@ -5825,8 +5829,8 @@ func TestActiveServer_CompactionModelOverride(t *testing.T) {
 			overrideModel: overrideModelName,
 			effort:        "high",
 			assertSummaryRequest: func(t *testing.T, req *chattest.AnthropicRequest) {
-				require.Empty(t, string(req.OutputConfig))
-				require.Empty(t, string(req.Thinking))
+				assert.Empty(t, string(req.OutputConfig))
+				assert.Empty(t, string(req.Thinking))
 			},
 		},
 		{
@@ -5837,10 +5841,10 @@ func TestActiveServer_CompactionModelOverride(t *testing.T) {
 			overrideModel: "claude-haiku-4-5",
 			effort:        "high",
 			assertSummaryRequest: func(t *testing.T, req *chattest.AnthropicRequest) {
-				require.Empty(t, string(req.OutputConfig))
-				require.Contains(t, string(req.Thinking), `"type":"enabled"`)
+				assert.Empty(t, string(req.OutputConfig))
+				assert.Contains(t, string(req.Thinking), `"type":"enabled"`)
 				wantBudget := int64(float64(req.MaxTokens) * 0.8)
-				require.Contains(t, string(req.Thinking), fmt.Sprintf(`"budget_tokens":%d`, wantBudget))
+				assert.Contains(t, string(req.Thinking), fmt.Sprintf(`"budget_tokens":%d`, wantBudget))
 			},
 		},
 		{
@@ -5848,8 +5852,8 @@ func TestActiveServer_CompactionModelOverride(t *testing.T) {
 			overrideModel: "claude-sonnet-4-6",
 			effort:        "low",
 			assertSummaryRequest: func(t *testing.T, req *chattest.AnthropicRequest) {
-				require.Contains(t, string(req.OutputConfig), `"effort":"low"`)
-				require.Contains(t, string(req.Thinking), `"type":"adaptive"`)
+				assert.Contains(t, string(req.OutputConfig), `"effort":"low"`)
+				assert.Contains(t, string(req.Thinking), `"type":"adaptive"`)
 			},
 		},
 		{
@@ -5874,11 +5878,11 @@ func TestActiveServer_CompactionModelOverride(t *testing.T) {
 			anthropicURL := chattest.NewAnthropic(t, func(req *chattest.AnthropicRequest) chattest.AnthropicResponse {
 				body := anthropicRequestBody(t, *req)
 				if strings.Contains(body, "You are performing a context compaction") {
-					require.Equal(t, tc.overrideModel, req.Model)
+					assert.Equal(t, tc.overrideModel, req.Model)
 					if tc.keepsTools {
-						require.NotEmpty(t, req.Tools)
+						assert.NotEmpty(t, req.Tools)
 					} else {
-						require.Empty(t, req.Tools, "a different model shares no prompt cache, so the summary carries no tool definitions")
+						assert.Empty(t, req.Tools, "a different model shares no prompt cache, so the summary carries no tool definitions")
 					}
 					tc.assertSummaryRequest(t, req)
 					return anthropicCompactionResponse(t, req, compactionSummary)
@@ -5886,7 +5890,7 @@ func TestActiveServer_CompactionModelOverride(t *testing.T) {
 				if !req.Stream {
 					return chattest.AnthropicNonStreamingResponse("title")
 				}
-				require.Equal(t, chatModelName, req.Model)
+				assert.Equal(t, chatModelName, req.Model)
 				switch streamCount.Add(1) {
 				case 1:
 					// A large window keeps the summary cap clamp
@@ -5895,10 +5899,10 @@ func TestActiveServer_CompactionModelOverride(t *testing.T) {
 					// mapping stays observable on the summary request.
 					return readFileResponseWithInputTokens("/tmp/a.txt", 80_000)
 				default:
-					require.Contains(t, body, compactionSummary)
-					require.Empty(t, string(req.OutputConfig),
+					assert.Contains(t, body, compactionSummary)
+					assert.Empty(t, string(req.OutputConfig),
 						"the override reasoning effort must not leak into chat model generations")
-					require.Empty(t, string(req.Thinking),
+					assert.Empty(t, string(req.Thinking),
 						"the override reasoning effort must not leak into chat model generations")
 					return chattest.AnthropicStreamingResponse(chattest.AnthropicTextChunksWithCacheUsage(chattest.AnthropicUsage{
 						InputTokens:  20,
@@ -5997,7 +6001,7 @@ func TestActiveServer_CompactionModelOverride(t *testing.T) {
 		anthropicURL := chattest.NewAnthropic(t, func(req *chattest.AnthropicRequest) chattest.AnthropicResponse {
 			body := anthropicRequestBody(t, *req)
 			if strings.Contains(body, "You are performing a context compaction") {
-				require.Equal(t, overrideModelName, req.Model)
+				assert.Equal(t, overrideModelName, req.Model)
 				return anthropicCompactionResponse(t, req, compactionSummary)
 			}
 			if !req.Stream {
@@ -6007,7 +6011,7 @@ func TestActiveServer_CompactionModelOverride(t *testing.T) {
 			case 1:
 				return highUsageReadFileResponse("/tmp/a.txt")
 			default:
-				require.Contains(t, body, compactionSummary)
+				assert.Contains(t, body, compactionSummary)
 				return chattest.AnthropicStreamingResponse(chattest.AnthropicTextChunksWithCacheUsage(chattest.AnthropicUsage{
 					InputTokens:  20,
 					OutputTokens: 5,
@@ -6078,7 +6082,7 @@ func TestActiveServer_CompactionModelOverride(t *testing.T) {
 		anthropicURL := chattest.NewAnthropic(t, func(req *chattest.AnthropicRequest) chattest.AnthropicResponse {
 			body := anthropicRequestBody(t, *req)
 			if strings.Contains(body, "You are performing a context compaction") {
-				require.Equal(t, overrideModelName, req.Model)
+				assert.Equal(t, overrideModelName, req.Model)
 				summaryMaxTokens.Store(int64(req.MaxTokens))
 				return anthropicCompactionResponse(t, req, compactionSummary)
 			}
@@ -6089,7 +6093,7 @@ func TestActiveServer_CompactionModelOverride(t *testing.T) {
 			case 1:
 				return readFileResponseWithInputTokens("/tmp/a.txt", promptTokens)
 			default:
-				require.Contains(t, body, compactionSummary)
+				assert.Contains(t, body, compactionSummary)
 				return chattest.AnthropicStreamingResponse(chattest.AnthropicTextChunksWithCacheUsage(chattest.AnthropicUsage{
 					InputTokens:  20,
 					OutputTokens: 5,
@@ -6151,7 +6155,7 @@ func TestActiveServer_CompactionModelOverride(t *testing.T) {
 		anthropicURL := chattest.NewAnthropic(t, func(req *chattest.AnthropicRequest) chattest.AnthropicResponse {
 			body := anthropicRequestBody(t, *req)
 			if strings.Contains(body, "You are performing a context compaction") {
-				require.Equal(t, overrideModelName, req.Model)
+				assert.Equal(t, overrideModelName, req.Model)
 				summaryMaxTokens.Store(int64(req.MaxTokens))
 				return anthropicCompactionResponse(t, req, compactionSummary)
 			}
@@ -6237,7 +6241,7 @@ func TestActiveServer_CompactionModelOverride(t *testing.T) {
 			anthropicURL := chattest.NewAnthropic(t, func(req *chattest.AnthropicRequest) chattest.AnthropicResponse {
 				body := anthropicRequestBody(t, *req)
 				if strings.Contains(body, "You are performing a context compaction") {
-					require.Equal(t, overrideModelName, req.Model)
+					assert.Equal(t, overrideModelName, req.Model)
 					return anthropicCompactionResponse(t, req, compactionSummary)
 				}
 				if !req.Stream {
@@ -6247,7 +6251,7 @@ func TestActiveServer_CompactionModelOverride(t *testing.T) {
 				case 1:
 					return highUsageReadFileResponse("/tmp/a.txt")
 				default:
-					require.Contains(t, body, compactionSummary)
+					assert.Contains(t, body, compactionSummary)
 					return highUsageTextResponse("still too large")
 				}
 			})
@@ -6399,7 +6403,7 @@ func TestActiveServer_CompactionModelOverride(t *testing.T) {
 		anthropicURL := chattest.NewAnthropic(t, func(req *chattest.AnthropicRequest) chattest.AnthropicResponse {
 			body := anthropicRequestBody(t, *req)
 			if strings.Contains(body, "You are performing a context compaction") {
-				require.Equal(t, overrideModelName, req.Model)
+				assert.Equal(t, overrideModelName, req.Model)
 				return anthropicCompactionResponse(t, req, compactionSummary)
 			}
 			if !req.Stream {
@@ -6409,7 +6413,7 @@ func TestActiveServer_CompactionModelOverride(t *testing.T) {
 			case 1:
 				return highUsageReadFileResponse("/tmp/a.txt")
 			default:
-				require.Contains(t, body, compactionSummary)
+				assert.Contains(t, body, compactionSummary)
 				return chattest.AnthropicStreamingResponse(chattest.AnthropicTextChunksWithCacheUsage(chattest.AnthropicUsage{
 					InputTokens:  20,
 					OutputTokens: 5,
@@ -7592,7 +7596,7 @@ func TestActiveServer_ChatTurnDebugRunRecordsMultipleStreamSteps(t *testing.T) {
 				OutputTokens: 7,
 			}, "final debug response")...)
 		default:
-			t.Fatalf("unexpected stream request %d", streamCount.Load())
+			assert.Failf(t, "unexpected stream request", "streamCount=%d", streamCount.Load())
 			return chattest.AnthropicStreamingResponse()
 		}
 	})
@@ -8909,7 +8913,7 @@ func TestProposeChatTitle_DebugRun(t *testing.T) {
 			ctx := testutil.Context(t, testutil.WaitLong)
 			db, ps, rawDB := dbtestutil.NewDBWithSQLDB(t)
 			openAIURL := chattest.NewOpenAI(t, func(req *chattest.OpenAIRequest) chattest.OpenAIResponse {
-				require.False(t, req.Stream)
+				assert.False(t, req.Stream)
 				return tt.response()
 			})
 			user, org, model := seedChatDependenciesWithProvider(
@@ -8947,7 +8951,7 @@ func TestProposeChatTitle_DebugRun(t *testing.T) {
 				"summarize debug title generation",
 				model.ContextLimit,
 			)
-			require.NotEqual(t, uuid.Nil, message.ID)
+			require.NotZero(t, message.ID)
 
 			gotTitle, err := server.ProposeChatTitle(ctx, chat)
 			if tt.wantErr {
@@ -9441,7 +9445,8 @@ func TestInterruptChatDoesNotSendWebPushNotification(t *testing.T) {
 	}, testutil.IntervalFast)
 
 	// Interrupt the chat. The worker finalizes the interruption asynchronously.
-	updated, _ := server.InterruptChat(ctx, chat)
+	updated, err := server.InterruptChat(ctx, chat)
+	require.NoError(t, err)
 	require.Equal(t, database.ChatStatusInterrupting, updated.Status)
 
 	// Wait for the chat to finish processing and return to waiting.
@@ -10486,7 +10491,8 @@ func TestInterruptChatPersistsPartialResponse(t *testing.T) {
 	}, testutil.IntervalFast)
 
 	// Now interrupt the chat. The provider has sent partial content.
-	updated, _ := server.InterruptChat(ctx, chat)
+	updated, err := server.InterruptChat(ctx, chat)
+	require.NoError(t, err)
 	require.Equal(t, database.ChatStatusInterrupting, updated.Status)
 
 	// Wait for the partial assistant message to be persisted.
@@ -11172,7 +11178,7 @@ func TestMCPToolSearchGenerationFlows(t *testing.T) {
 			}
 		})
 		consumer := preToolUseConsumer(t, func(data agenthooks.PreToolUseData) string {
-			require.Equal(t, chattool.FindToolsName, data.ToolName)
+			assert.Equal(t, chattool.FindToolsName, data.ToolName)
 			return `{"permission":{"decision":"deny","reason":"blocked by policy"}}`
 		})
 		user, org, model := seedChatDependenciesWithProvider(t, db, "openai-compat", openAIURL)
@@ -11228,10 +11234,13 @@ func TestMCPToolSearchGenerationFlows(t *testing.T) {
 		// step commits, so the call never reaches executeLocalTools.
 		consumer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var request agenthooks.Request
-			require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+			if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&request)) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			if request.Type != agenthooks.EventPreToolUse {
 				_, err := w.Write([]byte(`{}`))
-				require.NoError(t, err)
+				assert.NoError(t, err)
 				return
 			}
 			w.WriteHeader(http.StatusInternalServerError)
@@ -11936,6 +11945,10 @@ func TestPlanModeRootChatApprovedExternalMCPWorkflowCanReachProposePlan(t *testi
 		Return(workspacesdk.ContextConfigResponse{}, xerrors.New("not supported")).AnyTimes()
 	mockConn.EXPECT().LS(gomock.Any(), gomock.Any(), gomock.Any()).
 		Return(workspacesdk.LSResponse{AbsolutePathString: "/home/coder"}, nil).AnyTimes()
+	mockConn.EXPECT().ResolvePath(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ context.Context, path string) (string, error) {
+			return path, nil
+		}).AnyTimes()
 	mockConn.EXPECT().ReadFile(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 		DoAndReturn(func(_ context.Context, path string, _, _ int64) (io.ReadCloser, string, error) {
 			if strings.HasSuffix(path, ".md") {
@@ -13046,7 +13059,6 @@ func TestInterruptChatCancelsToolCallsOnAgent(t *testing.T) {
 // cancels the running execute call the edit deletes on the agent, before the
 // replacement turn calls the model.
 func TestEditMessageCancelsToolCallsOnAgent(t *testing.T) {
-	t.Skip("flaky until PLAT-717: the agent netstack drops a SYN that reuses a source port it holds in TIME_WAIT")
 	t.Parallel()
 
 	client, _, api := coderdtest.NewWithAPI(t, &coderdtest.Options{
@@ -13064,10 +13076,10 @@ func TestEditMessageCancelsToolCallsOnAgent(t *testing.T) {
 		ProvisionApply: echo.ApplyComplete,
 		ProvisionGraph: echo.ProvisionGraphWithAgent(agentToken),
 	})
-	coderdtest.AwaitTemplateVersionJobCompleted(t, client, version.ID)
+	coderdtest.AwaitTemplateVersionJobCompletedWithTimeout(t, client, version.ID, testutil.WaitSuperLong)
 	template := coderdtest.CreateTemplate(t, client, user.OrganizationID, version.ID)
 	workspace := coderdtest.CreateWorkspace(t, client, template.ID)
-	coderdtest.AwaitWorkspaceBuildJobCompleted(t, client, workspace.LatestBuild.ID)
+	coderdtest.AwaitWorkspaceBuildJobCompletedWithTimeout(t, client, workspace.LatestBuild.ID, testutil.WaitSuperLong)
 	_ = agenttest.New(t, client.URL, agentToken)
 	resources := coderdtest.NewWorkspaceAgentWaiter(t, client, workspace.ID).Wait()
 	agentID := resources[0].Agents[0].ID
@@ -13091,6 +13103,7 @@ func TestEditMessageCancelsToolCallsOnAgent(t *testing.T) {
 		prompt            string
 		editedPrompt      string
 		executeChunk      chattest.OpenAIChunk
+		promptServed      chan struct{}
 		editedTurnRequest chan modelRequest
 		// deletedProcess is the agent process of the execute call the edit
 		// deletes. The subtest stores it before the edit.
@@ -13110,6 +13123,7 @@ func TestEditMessageCancelsToolCallsOnAgent(t *testing.T) {
 		})
 		require.NoError(t, err)
 		tc.executeChunk = chattest.OpenAIToolCallChunk("execute", string(executeArgs))
+		tc.promptServed = make(chan struct{}, 1)
 		tc.editedTurnRequest = make(chan modelRequest, 1)
 	}
 
@@ -13132,6 +13146,10 @@ func TestEditMessageCancelsToolCallsOnAgent(t *testing.T) {
 				}
 				return chattest.OpenAIStreamingResponse(chattest.OpenAITextChunks("done")...)
 			case strings.Contains(body, tc.prompt):
+				select {
+				case tc.promptServed <- struct{}{}:
+				default:
+				}
 				return chattest.OpenAIStreamingResponse(tc.executeChunk)
 			}
 		}
@@ -13141,9 +13159,7 @@ func TestEditMessageCancelsToolCallsOnAgent(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			ctx := testutil.Context(t, testutil.WaitSuperLong)
+			ctx := testutil.Context(t, 3*testutil.WaitSuperLong)
 			var dynamicTools []codersdk.DynamicTool
 			for _, name := range tc.dynamicTools {
 				dynamicTools = append(dynamicTools, codersdk.DynamicTool{
@@ -13164,25 +13180,33 @@ func TestEditMessageCancelsToolCallsOnAgent(t *testing.T) {
 			})
 			require.NoError(t, err)
 
+			// Dial while chatd runs the initial turn, then wait for the
+			// assistant tool call before polling ListProcesses so we do
+			// not flood the agent netstack with TIME_WAIT connections.
 			conn := dialAgentForChat(ctx, t, client, agentID, chat.ID)
-			proc := awaitRunningChatProcess(ctx, t, conn)
+			testutil.RequireReceive(ctx, t, tc.promptServed)
 
 			providerToolCallID := tc.executeChunk.Choices[0].ToolCalls[0].ID
-			messages, err := expClient.GetChatMessages(ctx, chat.ID, nil)
-			require.NoError(t, err)
 			var userMessageID, assistantMessageID int64
-			for _, message := range messages.Messages {
-				if message.Role == codersdk.ChatMessageRoleUser && userMessageID == 0 {
-					userMessageID = message.ID
+			testutil.Eventually(ctx, t, func(ctx context.Context) bool {
+				messages, err := expClient.GetChatMessages(ctx, chat.ID, nil)
+				if err != nil {
+					return false
 				}
-				for _, part := range message.Content {
-					if part.Type == codersdk.ChatMessagePartTypeToolCall && part.ToolCallID == providerToolCallID {
-						assistantMessageID = message.ID
+				for _, message := range messages.Messages {
+					if message.Role == codersdk.ChatMessageRoleUser && userMessageID == 0 {
+						userMessageID = message.ID
+					}
+					for _, part := range message.Content {
+						if part.Type == codersdk.ChatMessagePartTypeToolCall && part.ToolCallID == providerToolCallID {
+							assistantMessageID = message.ID
+						}
 					}
 				}
-			}
-			require.NotZero(t, userMessageID)
-			require.NotZero(t, assistantMessageID)
+				return userMessageID != 0 && assistantMessageID != 0
+			}, testutil.IntervalFast, "assistant execute tool call should be persisted")
+
+			proc := awaitRunningChatProcess(ctx, t, conn)
 			require.Equal(t, chattool.ToolCallID(chat.ID, assistantMessageID, providerToolCallID).String(), proc.ID,
 				"the agent should run the execute call under its tool call ID")
 			tc.deletedProcess.Store(&agentProcess{conn: conn, id: proc.ID})
@@ -13236,7 +13260,7 @@ func awaitRunningChatProcess(ctx context.Context, t *testing.T, conn workspacesd
 		}
 		proc = list.Processes[0]
 		return true
-	}, testutil.IntervalFast, "execute should start a process on the agent")
+	}, testutil.IntervalMedium, "execute should start a process on the agent")
 	return proc
 }
 
@@ -13765,7 +13789,7 @@ func TestAdvisorHappyPath_RootChat(t *testing.T) {
 		switch streamedCallCount.Add(1) {
 		case 1:
 			// Parent turn 1: call advisor solo.
-			require.True(t, slices.ContainsFunc(req.Tools, func(tool chattest.OpenAITool) bool {
+			assert.True(t, slices.ContainsFunc(req.Tools, func(tool chattest.OpenAITool) bool {
 				return tool.Function.Name == chatadvisor.ToolName
 			}), "parent request must offer advisor")
 			streamedCallsMu.Lock()
@@ -13781,7 +13805,7 @@ func TestAdvisorHappyPath_RootChat(t *testing.T) {
 			// Nested advisor turn. The nested call has no tools because
 			// chatadvisor.RunAdvisor runs with MaxSteps=1 and no tool
 			// set.
-			require.Empty(t, req.Tools,
+			assert.Empty(t, req.Tools,
 				"advisor's nested call must run without tools")
 			streamedCallsMu.Lock()
 			advisorMessages = append([]chattest.OpenAIMessage(nil), req.Messages...)
@@ -13798,19 +13822,31 @@ func TestAdvisorHappyPath_RootChat(t *testing.T) {
 			chunks := make(chan chattest.OpenAIChunk)
 			go func() {
 				defer close(chunks)
-				chunks <- chattest.OpenAIChunk{Choices: []chattest.OpenAIChunkChoice{{ReasoningDelta: advisorReasoning}}}
+				select {
+				case chunks <- chattest.OpenAIChunk{Choices: []chattest.OpenAIChunkChoice{{ReasoningDelta: advisorReasoning}}}:
+				case <-req.Context().Done():
+					return
+				}
 				for _, chunk := range chattest.OpenAITextChunks(advisorDeltas...) {
-					chunks <- chunk
+					select {
+					case chunks <- chunk:
+					case <-req.Context().Done():
+						return
+					}
 				}
 				deadline := time.NewTimer(testutil.WaitLong)
 				defer deadline.Stop()
+				ticker := time.NewTicker(testutil.IntervalFast)
+				defer ticker.Stop()
 				for !liveDeltasCaptured() {
 					select {
+					case <-req.Context().Done():
+						return
 					case <-deadline.C:
 						// Give up and let the assertions below report the
 						// failure instead of hanging the stream forever.
 						return
-					case <-time.After(testutil.IntervalFast):
+					case <-ticker.C:
 					}
 				}
 			}()
