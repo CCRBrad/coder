@@ -51,24 +51,24 @@ For changes under `site/src/`, also read [FRONTEND_PATTERNS.md](.claude/docs/FRO
 
 ## Essential commands
 
-| Task                  | Command                                                            |
-|-----------------------|--------------------------------------------------------------------|
-| Setup hooks           | `git config core.hooksPath scripts/githooks`                       |
-| Develop               | `./scripts/develop.sh`                                             |
-| Build                 | `make build`                                                       |
-| Build slim            | `make build-slim`                                                  |
-| Build slim CLI        | `go build -tags slim ./cmd/coder`                                  |
-| Test                  | `make test`                                                        |
-| Test one              | `make test RUN=TestName`                                           |
-| Test Go package       | `go test -race -count=1 ./path/to/pkg`                             |
-| Race test             | `make test-race`                                                   |
-| Lint                  | `make lint`                                                        |
-| Check architecture    | `./scripts/check_architecture.sh`                                  |
-| Generate              | `make gen`                                                         |
-| Format                | `make fmt`                                                         |
-| Pre-commit checks     | `make pre-commit`                                                  |
-| Pre-push checks       | `make pre-push`                                                    |
-| Validate factory pack | `python3 -B docs/factory/_working/validate_pack.py --worktree .`   |
+| Task                  | Command                                                          |
+|-----------------------|------------------------------------------------------------------|
+| Setup hooks           | `git config core.hooksPath scripts/githooks`                     |
+| Develop               | `./scripts/develop.sh`                                           |
+| Build                 | `make build`                                                     |
+| Build slim            | `make build-slim`                                                |
+| Build slim CLI        | `go build -tags slim ./cmd/coder`                                |
+| Test                  | `make test`                                                      |
+| Test one              | `make test RUN=TestName`                                         |
+| Test Go package       | `go test -race -count=1 ./path/to/pkg`                           |
+| Race test             | `make test-race`                                                 |
+| Lint                  | `make lint`                                                      |
+| Check architecture    | `./scripts/check_architecture.sh`                                |
+| Generate              | `make gen`                                                       |
+| Format                | `make fmt`                                                       |
+| Pre-commit checks     | `make pre-commit`                                                |
+| Pre-push checks       | `make pre-push`                                                  |
+| Validate factory pack | `python3 -B docs/factory/_working/validate_pack.py --worktree .` |
 
 Targeted Go slim builds can pass `-o /tmp/coder-slim` (and `-buildvcs=false` when a linked worktree sits under an ancestor `.git` directory). On macOS, `./scripts/check_architecture.sh` requires GNU `getopt` and GNU `make` 4.0+ on `PATH`. Docs use `pnpm run format-docs` and `pnpm run lint-docs`. Frontend commands live in `site/AGENTS.md`.
 
