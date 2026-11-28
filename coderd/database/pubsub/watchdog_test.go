@@ -1,12 +1,12 @@
 package pubsub_test
 
 import (
-	"errors"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
 	"cdr.dev/slog/v3/sloggers/slogtest"
@@ -141,7 +141,7 @@ func TestWatchdog_SurvivesTransientError(t *testing.T) {
 		defer mu.Unlock()
 		pubCalls++
 		if pubCalls == 1 {
-			return errors.New("transient db error")
+			return xerrors.New("transient db error")
 		}
 		return nil
 	}

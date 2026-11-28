@@ -2367,7 +2367,7 @@ func TestExecutorAutostartSkipsWhenNoProvisionersAvailable(t *testing.T) {
 	assert.Len(t, stats.Transitions, 1, "should create builds when provisioners are available")
 }
 
-var errInjectedRollback = errors.New("injected serialization rollback")
+var errInjectedRollback = xerrors.New("injected serialization rollback")
 
 // serializationRetryStore wraps a database.Store to inject a PostgreSQL
 // serialization failure (40001) on the first armed lifecycle InTx attempt

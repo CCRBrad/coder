@@ -100,7 +100,8 @@ func (a *MockAuditor) diff(old, newVal any) Map {
 // the expected values. Returns false otherwise.
 func (a *MockAuditor) Contains(t interface {
 	Logf(format string, args ...any)
-}, expected database.AuditLog) bool {
+}, expected database.AuditLog,
+) bool {
 	a.mutex.Lock()
 	defer a.mutex.Unlock()
 	for idx, al := range a.auditLogs {
