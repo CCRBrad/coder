@@ -4913,6 +4913,21 @@ func (mr *MockStoreMockRecorder) GetMCPServerConfigByOrganizationAndSlug(ctx, ar
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetMCPServerConfigByOrganizationAndSlug", reflect.TypeOf((*MockStore)(nil).GetMCPServerConfigByOrganizationAndSlug), ctx, arg)
 }
 
+// GetMCPServerConfigs mocks base method.
+func (m *MockStore) GetMCPServerConfigs(ctx context.Context) ([]database.MCPServerConfig, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetMCPServerConfigs", ctx)
+	ret0, _ := ret[0].([]database.MCPServerConfig)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetMCPServerConfigs indicates an expected call of GetMCPServerConfigs.
+func (mr *MockStoreMockRecorder) GetMCPServerConfigs(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetMCPServerConfigs", reflect.TypeOf((*MockStore)(nil).GetMCPServerConfigs), ctx)
+}
+
 // GetMCPServerConfigsByOrganization mocks base method.
 func (m *MockStore) GetMCPServerConfigsByOrganization(ctx context.Context, organizationID uuid.UUID) ([]database.MCPServerConfig, error) {
 	m.ctrl.T.Helper()
@@ -4956,6 +4971,21 @@ func (m *MockStore) GetMCPServerUserTokenByID(ctx context.Context, id uuid.UUID)
 func (mr *MockStoreMockRecorder) GetMCPServerUserTokenByID(ctx, id any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetMCPServerUserTokenByID", reflect.TypeOf((*MockStore)(nil).GetMCPServerUserTokenByID), ctx, id)
+}
+
+// GetMCPServerUserTokens mocks base method.
+func (m *MockStore) GetMCPServerUserTokens(ctx context.Context) ([]database.MCPServerUserToken, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetMCPServerUserTokens", ctx)
+	ret0, _ := ret[0].([]database.MCPServerUserToken)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetMCPServerUserTokens indicates an expected call of GetMCPServerUserTokens.
+func (mr *MockStoreMockRecorder) GetMCPServerUserTokens(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetMCPServerUserTokens", reflect.TypeOf((*MockStore)(nil).GetMCPServerUserTokens), ctx)
 }
 
 // GetMCPServerUserTokensByUserID mocks base method.
@@ -11124,6 +11154,51 @@ func (m *MockStore) UpdateEncryptedChatMCPServerHeaders(ctx context.Context, arg
 func (mr *MockStoreMockRecorder) UpdateEncryptedChatMCPServerHeaders(ctx, arg any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateEncryptedChatMCPServerHeaders", reflect.TypeOf((*MockStore)(nil).UpdateEncryptedChatMCPServerHeaders), ctx, arg)
+}
+
+// UpdateEncryptedCryptoKey mocks base method.
+func (m *MockStore) UpdateEncryptedCryptoKey(ctx context.Context, arg database.UpdateEncryptedCryptoKeyParams) (database.CryptoKey, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateEncryptedCryptoKey", ctx, arg)
+	ret0, _ := ret[0].(database.CryptoKey)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpdateEncryptedCryptoKey indicates an expected call of UpdateEncryptedCryptoKey.
+func (mr *MockStoreMockRecorder) UpdateEncryptedCryptoKey(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateEncryptedCryptoKey", reflect.TypeOf((*MockStore)(nil).UpdateEncryptedCryptoKey), ctx, arg)
+}
+
+// UpdateEncryptedMCPServerConfigSecrets mocks base method.
+func (m *MockStore) UpdateEncryptedMCPServerConfigSecrets(ctx context.Context, arg database.UpdateEncryptedMCPServerConfigSecretsParams) (database.MCPServerConfig, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateEncryptedMCPServerConfigSecrets", ctx, arg)
+	ret0, _ := ret[0].(database.MCPServerConfig)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpdateEncryptedMCPServerConfigSecrets indicates an expected call of UpdateEncryptedMCPServerConfigSecrets.
+func (mr *MockStoreMockRecorder) UpdateEncryptedMCPServerConfigSecrets(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateEncryptedMCPServerConfigSecrets", reflect.TypeOf((*MockStore)(nil).UpdateEncryptedMCPServerConfigSecrets), ctx, arg)
+}
+
+// UpdateEncryptedMCPServerUserToken mocks base method.
+func (m *MockStore) UpdateEncryptedMCPServerUserToken(ctx context.Context, arg database.UpdateEncryptedMCPServerUserTokenParams) (database.MCPServerUserToken, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateEncryptedMCPServerUserToken", ctx, arg)
+	ret0, _ := ret[0].(database.MCPServerUserToken)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpdateEncryptedMCPServerUserToken indicates an expected call of UpdateEncryptedMCPServerUserToken.
+func (mr *MockStoreMockRecorder) UpdateEncryptedMCPServerUserToken(ctx, arg any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateEncryptedMCPServerUserToken", reflect.TypeOf((*MockStore)(nil).UpdateEncryptedMCPServerUserToken), ctx, arg)
 }
 
 // UpdateEncryptedUserAIProviderKey mocks base method.

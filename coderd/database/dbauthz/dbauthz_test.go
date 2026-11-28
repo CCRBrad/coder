@@ -5236,6 +5236,54 @@ func (s *MethodTestSuite) TestDBCrypt() {
 			Asserts(rbac.ResourceSystem, policy.ActionUpdate).
 			Returns()
 	}))
+	s.Run("UpdateEncryptedCryptoKey", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		key := testutil.Fake(s.T(), faker, database.CryptoKey{Feature: database.CryptoKeyFeatureWorkspaceAppsAPIKey, Sequence: 1})
+		arg := database.UpdateEncryptedCryptoKeyParams{
+			Feature:  key.Feature,
+			Sequence: key.Sequence,
+			Secret:   sql.NullString{String: "encrypted-secret", Valid: true},
+		}
+		dbm.EXPECT().UpdateEncryptedCryptoKey(gomock.Any(), arg).Return(key, nil).AnyTimes()
+		check.Args(arg).
+			Asserts(rbac.ResourceSystem, policy.ActionUpdate).
+			Returns(key)
+	}))
+	s.Run("GetMCPServerConfigs", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		cfgs := []database.MCPServerConfig{testutil.Fake(s.T(), faker, database.MCPServerConfig{})}
+		dbm.EXPECT().GetMCPServerConfigs(gomock.Any()).Return(cfgs, nil).AnyTimes()
+		check.Args().
+			Asserts(rbac.ResourceSystem, policy.ActionRead).
+			Returns(cfgs)
+	}))
+	s.Run("UpdateEncryptedMCPServerConfigSecrets", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		cfg := testutil.Fake(s.T(), faker, database.MCPServerConfig{})
+		arg := database.UpdateEncryptedMCPServerConfigSecretsParams{
+			ID:                 cfg.ID,
+			OAuth2ClientSecret: "encrypted-secret",
+		}
+		dbm.EXPECT().UpdateEncryptedMCPServerConfigSecrets(gomock.Any(), arg).Return(cfg, nil).AnyTimes()
+		check.Args(arg).
+			Asserts(rbac.ResourceSystem, policy.ActionUpdate).
+			Returns(cfg)
+	}))
+	s.Run("GetMCPServerUserTokens", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		toks := []database.MCPServerUserToken{testutil.Fake(s.T(), faker, database.MCPServerUserToken{})}
+		dbm.EXPECT().GetMCPServerUserTokens(gomock.Any()).Return(toks, nil).AnyTimes()
+		check.Args().
+			Asserts(rbac.ResourceSystem, policy.ActionRead).
+			Returns(toks)
+	}))
+	s.Run("UpdateEncryptedMCPServerUserToken", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		tok := testutil.Fake(s.T(), faker, database.MCPServerUserToken{})
+		arg := database.UpdateEncryptedMCPServerUserTokenParams{
+			ID:          tok.ID,
+			AccessToken: "encrypted-token",
+		}
+		dbm.EXPECT().UpdateEncryptedMCPServerUserToken(gomock.Any(), arg).Return(tok, nil).AnyTimes()
+		check.Args(arg).
+			Asserts(rbac.ResourceSystem, policy.ActionUpdate).
+			Returns(tok)
+	}))
 }
 
 func (s *MethodTestSuite) TestCryptoKeys() {
