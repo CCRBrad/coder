@@ -102,7 +102,7 @@ Classify a counted section from its footer, in this order:
    A section that names several checks still counts once.
 3. Anything else: the section is planned.
 
-So the 20 rows in the table above name 23 checks, because the markdownlint row bundles 4, and those 23 checks cover 22 sections: each check counts under the section that owns it rather than under every section that mentions it.
+So the 21 rows in the table above name 24 checks, because the markdownlint row bundles 4, and those 24 checks cover 23 sections: each check counts under the section that owns it rather than under every section that mentions it.
 
 A rule marked `(planned)` in a section footer names the rule that would enforce it if it existed.
 It isn't running today.

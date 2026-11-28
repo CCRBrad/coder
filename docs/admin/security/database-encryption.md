@@ -25,6 +25,16 @@ The following database fields are currently encrypted:
 - `user_secrets.value`
 - `gitsshkeys.private_key`
 - `chat_mcp_servers.headers`
+- `ai_providers.settings`
+- `ai_provider_keys.api_key`
+- `user_ai_provider_keys.api_key`
+- `mcp_server_configs.oauth2_client_secret`
+- `mcp_server_configs.api_key_value`
+- `mcp_server_configs.custom_headers`
+- `mcp_server_configs.signing_secret`
+- `mcp_server_user_tokens.access_token`
+- `mcp_server_user_tokens.refresh_token`
+- `workspace_secrets.value`
 
 Additional database fields may be encrypted in the future.
 

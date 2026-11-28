@@ -129,6 +129,6 @@ See [data retention](./setup.md#data-retention) to configure how long session da
 
 ## Next steps
 
-- [Monitoring](./monitoring.md) — Dashboards, data export, and tracing
-- [Setup](./setup.md) — Configure AI Gateway and data retention
-- [Reference](./reference.md) — API and technical reference
+- [Monitoring](./monitoring.md): Dashboards, data export, and tracing
+- [Setup](./setup.md): Configure AI Gateway and data retention
+- [Reference](./reference.md): API and technical reference

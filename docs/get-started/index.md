@@ -328,9 +328,9 @@ If you don't have a project in mind, ask the agent to generate something small y
 
 ### Make the workspace fit how you work
 
-The Quickstart template is a starting point.
-[Customize your template](./customize-your-template/index.md) walks you through adding a language, installing your own command-line tools, and cloning private repositories.
-Each task takes about 10 minutes.
+The `my-docker-template` you created in [Step 4](#step-4-create-your-first-template-and-workspace) uses the minimal **Docker** base template.
+[Customize your template](./customize-your-template/index.md) walks you through adding a language, installing your own command-line tools, and cloning private repositories using the **Coder Quickstart** (`quickstart`) template (which adds preconfigured language parameters, `install-languages.sh.tftpl`, `git_repo`, and presets), and explains how the steps map back to `my-docker-template`.
+Each task takes about 10&nbsp;minutes.
 
 To carry your shell and editor settings into every workspace without editing the template, use [dotfiles](../user-guides/workspace-dotfiles.md).
 

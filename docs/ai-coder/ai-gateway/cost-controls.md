@@ -337,15 +337,16 @@ For the full metric list, including types and labels, see [Prometheus metrics](.
 ## Migrate from Coder Agents Cost Control
 
 In v2.36, AI Governance Cost Control replaces Coder Agents Cost Control.
-The legacy Coder Agents Spend page remains available until v2.37.
+Native chat usage limits, legacy aggregate cost endpoints, and the legacy Coder Agents Spend page are removed.
+The **Admin settings** > **AI** > **Spend** page now displays AI Governance spend.
 
 > [!WARNING]
-> Spend limits configured under **Admin settings** > **AI** > **Spend** are no longer enforced by Coder Agents.
+> Legacy Coder Agents spend limits are no longer enforced or configurable.
 > To enforce spend, set an AI Governance budget.
 
 To migrate existing limits:
 
-1. Record the limits currently set under **Admin settings** > **AI** > **Spend**, including the default limit and any group or user overrides.
+1. Export legacy cost data before upgrading per [Spend management](../agents/platform-controls/spend-management.md#budgets), and note your previous limits.
 1. Recreate group limits as [group budgets](#group-budget).
 1. Recreate per-user limits as [user overrides](#user-override).
 

@@ -2,8 +2,9 @@
 title: Customize your template
 ---
 
-In [Launch your first workspace](../index.md), you installed the `coder` CLI, started the control plane, and built a workspace from the Quickstart template.
-That template is a good starting point, but it has gaps:
+In [Launch your first workspace](../index.md), you installed the `coder` CLI, started the control plane, and built a workspace from the minimal **Docker** base template (`my-docker-template`).
+These guides customize the **Coder Quickstart** (`quickstart`) template instead, because it includes preconfigured language parameters (`languages`), `install-languages.sh.tftpl`, `git_repo`, `module "git-clone"`, and workspace presets that `my-docker-template` omits.
+Even with the **Coder Quickstart** template, there are gaps:
 
 - It may not include every language in which you write code.
 - It comes with a base toolset, but not the personal command-line tools you install on every machine.
@@ -56,16 +57,19 @@ To go deeper on any of these, visit the [Terraform documentation](https://develo
 
 ## Open the template for editing
 
-Most guides in this part edit the Quickstart template.
-Open it for editing now, either in the Coder web editor or in your local editor with the `coder` CLI.
+Most guides in this part edit the **Coder Quickstart** (`quickstart`) template.
+If you created `my-docker-template` from the **Docker** base in [Launch your first workspace](../index.md), create a **Coder Quickstart** template named `quickstart` before starting [Add a programming language](./add-a-language.md) or [Clone private repositories](./authenticate-to-github.md).
+[Install your own command-line tools](./install-command-line-tools.md) works directly on either `quickstart` or `my-docker-template` (`coder templates pull my-docker-template`).
+Open `quickstart` for editing now, either in the Coder web editor or in your local editor with the `coder` CLI.
 
 <div class="tabs">
 
 ### UI
 
 1. Log in to Coder and select **Templates**.
-2. Find the **Coder Quickstart** template you created and open it.
-3. Select the three-dots menu next to **Create Workspace**, then select **Edit files**.
+1. If you only created `my-docker-template`, select **New Template** > **Coder Quickstart** and name it `quickstart`.
+1. Open the **Coder Quickstart** template.
+1. Select the three-dots menu next to **Create Workspace**, then select **Edit files**.
 
 The template web editor opens:
 
@@ -73,6 +77,7 @@ The template web editor opens:
 
 ### CLI
 
+If you have not created `quickstart` yet, create it first from **Templates** > **New Template** > **Coder Quickstart** in the web UI and name it `quickstart`.
 Pull the template to your local filesystem so you can edit it in your own editor.
 With the control plane running in your existing terminal, open a second terminal and log in:
 
