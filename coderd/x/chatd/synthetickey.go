@@ -94,9 +94,10 @@ func (p *Server) mintSyntheticAPIKey(ctx context.Context, ownerID uuid.UUID) (st
 			LifetimeSeconds: int64(syntheticAPIKeyLifetime.Seconds()),
 			TokenName:       tokenName,
 			// The key only attributes gateway requests; the secret is
-			// discarded, so it is never usable as a bearer credential. The
-			// minimal scope is defense in depth on top of that.
-			Scopes: database.APIKeyScopes{database.ApiKeyScopeApiKeyRead},
+			// discarded, so it is never usable as a bearer credential. Scoping
+			// it to aibridge_interception:create is defense in depth on top of
+			// that.
+			Scopes: database.APIKeyScopes{database.ApiKeyScopeAibridgeInterceptionCreate},
 		})
 		if err != nil {
 			return xerrors.Errorf("generate synthetic API key: %w", err)

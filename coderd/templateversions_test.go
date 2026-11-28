@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -2858,4 +2859,69 @@ func TestTemplateVersion_EmptyJobsAndInTxSingleWrite(t *testing.T) {
 		})
 		require.Equal(t, http.StatusInternalServerError, coderdtest.SDKError(t, err).StatusCode())
 	})
+}
+
+func TestDynamicTemplateVersionTags_ScopedTokenWithoutUserRead(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitLong)
+	client := coderdtest.New(t, nil)
+	owner := coderdtest.CreateFirstUser(t, client)
+	templateAdmin, _ := coderdtest.CreateAnotherUser(t, client, owner.OrganizationID, rbac.RoleTemplateAdmin())
+
+	// Mint a template-authoring token without user:read or organization_member:read.
+	tok, err := templateAdmin.CreateToken(ctx, codersdk.Me, codersdk.CreateTokenRequest{
+		TokenName: "template-push-scoped",
+		Lifetime:  time.Hour,
+		Scopes: []codersdk.APIKeyScope{
+			codersdk.APIKeyScopeCoderTemplatesAuthor,
+			codersdk.APIKeyScopeOrganizationRead,
+		},
+	})
+	require.NoError(t, err)
+
+	scopedClient := codersdk.New(client.URL)
+	scopedClient.SetSessionToken(tok.Key)
+
+	tarFile := testutil.CreateTar(t, map[string]string{
+		"main.tf": `
+			data "coder_parameter" "env" {
+				name    = "env"
+				type    = "string"
+				default = "dev"
+			}
+			data "coder_workspace_tags" "tags" {
+				tags = {
+					"env" = data.coder_parameter.env.value
+				}
+			}`,
+	})
+
+	file, err := scopedClient.Upload(ctx, codersdk.ContentTypeTar, bytes.NewReader(tarFile))
+	require.NoError(t, err)
+
+	tv, err := scopedClient.CreateTemplateVersion(ctx, owner.OrganizationID, codersdk.CreateTemplateVersionRequest{
+		Name:          "scoped-v1",
+		StorageMethod: codersdk.ProvisionerStorageMethodFile,
+		Provisioner:   codersdk.ProvisionerTypeTerraform,
+		FileID:        file.ID,
+	})
+	require.NoError(t, err)
+
+	tpl, err := scopedClient.CreateTemplate(ctx, owner.OrganizationID, codersdk.CreateTemplateRequest{
+		Name:      "scoped-dynamic-tpl",
+		VersionID: tv.ID,
+	})
+	require.NoError(t, err)
+
+	tv2, err := scopedClient.CreateTemplateVersion(ctx, owner.OrganizationID, codersdk.CreateTemplateVersionRequest{
+		Name:          "scoped-v2",
+		TemplateID:    tpl.ID,
+		StorageMethod: codersdk.ProvisionerStorageMethodFile,
+		Provisioner:   codersdk.ProvisionerTypeTerraform,
+		FileID:        file.ID,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, tv2.TemplateID)
+	require.Equal(t, tpl.ID, *tv2.TemplateID)
 }
