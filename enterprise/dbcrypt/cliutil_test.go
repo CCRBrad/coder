@@ -826,6 +826,7 @@ func TestRotateCryptoKeys(t *testing.T) {
 		t.Parallel()
 		f := newRotateFixture(t)
 
+		//nolint:gosec // test fixture credential
 		const wantSecret = "crypto-key-secret-value"
 		live := dbgen.CryptoKey(t, f.cryptDBA, database.CryptoKey{
 			Feature:  database.CryptoKeyFeatureWorkspaceAppsAPIKey,
@@ -913,7 +914,8 @@ func TestRotateMCPServerConfigs(t *testing.T) {
 
 		const (
 			//nolint:gosec // test credentials
-			wantOAuthSecret   = "oauth-client-secret"
+			wantOAuthSecret = "oauth-client-secret"
+			//nolint:gosec // test fixture credential
 			wantAPIKey        = "mcp-api-key"
 			wantCustomHeaders = `{"X-Test":"secret-header"}`
 			//nolint:gosec // test credential
@@ -1687,6 +1689,7 @@ func TestDecryptCryptoKeys(t *testing.T) {
 		t.Parallel()
 		f := newDecryptFixture(t)
 
+		//nolint:gosec // test fixture credential
 		const wantSecret = "crypto-key-secret"
 		enc := dbgen.CryptoKey(t, f.cryptDBA, database.CryptoKey{
 			Feature:  database.CryptoKeyFeatureWorkspaceAppsAPIKey,
