@@ -44,6 +44,16 @@ components:
         scope: { type: string }
         expires_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
+    ChatDiffContents:
+      type: object
+      x-contract-status: AS-IS
+      properties:
+        chat_id: { type: string, format: uuid }
+        provider: { type: string }
+        remote_origin: { type: string }
+        branch: { type: string }
+        pull_request_url: { type: string }
+        diff: { type: string }
 paths:
   /api/v2/entitlements:
     get:
@@ -84,9 +94,10 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/APIKeyWithOwner" }
-  /api/v2/chats/{chat}/diff-contents:
+  /api/v2/chats/{chat}/diff:
     get:
-      summary: Fetch before/after diff contents for a chat Git ref
+      summary: Fetch resolved diff contents and metadata for a chat Git ref
+      operationId: get-chat-diff-contents
       x-contract-status: PROPOSED
       x-remediation-note: External Git OAuth token resolution restricted to chat.OwnerID and exact origin host match (SEC-001, T-0002).
       security:
@@ -96,13 +107,35 @@ paths:
           in: path
           required: true
           schema: { type: string, format: uuid }
+        - name: origin
+          in: query
+          required: false
+          schema: { type: string }
+        - name: branch
+          in: query
+          required: false
+          schema: { type: string }
       responses:
         "200":
-          description: Resolved diff contents
-        "403":
-          description: Forbidden or non-owner external credential access denied
+          description: Resolved diff contents for chat owner, or stored metadata with empty diff when caller is a non-owner shared reader or lacks external Git token access
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatDiffContents" }
+        "400":
+          description: Invalid query parameters (origin and branch must both be set or both omitted)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Response" }
+        "401":
+          description: Missing or invalid CoderSessionToken
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Response" }
         "404":
-          description: Chat or diff ref not found
+          description: Chat not found, caller lacks read access, or chat does not track requested diff ref
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Response" }
   /oauth2/register:
     post:
       summary: RFC 7591 Dynamic Client Registration
