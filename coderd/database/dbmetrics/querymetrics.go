@@ -2616,6 +2616,14 @@ func (m queryMetricsStore) GetMCPServerConfigByOrganizationAndSlug(ctx context.C
 	return r0, r1
 }
 
+func (m queryMetricsStore) GetMCPServerConfigs(ctx context.Context) ([]database.MCPServerConfig, error) {
+	start := time.Now()
+	r0, r1 := m.s.GetMCPServerConfigs(ctx)
+	m.queryLatencies.WithLabelValues("GetMCPServerConfigs").Observe(time.Since(start).Seconds())
+	m.queryCounts.WithLabelValues(httpmw.ExtractHTTPRoute(ctx), httpmw.ExtractHTTPMethod(ctx), "GetMCPServerConfigs").Inc()
+	return r0, r1
+}
+
 func (m queryMetricsStore) GetMCPServerConfigsByOrganization(ctx context.Context, organizationID uuid.UUID) ([]database.MCPServerConfig, error) {
 	start := time.Now()
 	r0, r1 := m.s.GetMCPServerConfigsByOrganization(ctx, organizationID)
@@ -2637,6 +2645,14 @@ func (m queryMetricsStore) GetMCPServerUserTokenByID(ctx context.Context, id uui
 	r0, r1 := m.s.GetMCPServerUserTokenByID(ctx, id)
 	m.queryLatencies.WithLabelValues("GetMCPServerUserTokenByID").Observe(time.Since(start).Seconds())
 	m.queryCounts.WithLabelValues(httpmw.ExtractHTTPRoute(ctx), httpmw.ExtractHTTPMethod(ctx), "GetMCPServerUserTokenByID").Inc()
+	return r0, r1
+}
+
+func (m queryMetricsStore) GetMCPServerUserTokens(ctx context.Context) ([]database.MCPServerUserToken, error) {
+	start := time.Now()
+	r0, r1 := m.s.GetMCPServerUserTokens(ctx)
+	m.queryLatencies.WithLabelValues("GetMCPServerUserTokens").Observe(time.Since(start).Seconds())
+	m.queryCounts.WithLabelValues(httpmw.ExtractHTTPRoute(ctx), httpmw.ExtractHTTPMethod(ctx), "GetMCPServerUserTokens").Inc()
 	return r0, r1
 }
 
@@ -5871,6 +5887,30 @@ func (m queryMetricsStore) UpdateEncryptedChatMCPServerHeaders(ctx context.Conte
 	m.queryLatencies.WithLabelValues("UpdateEncryptedChatMCPServerHeaders").Observe(time.Since(start).Seconds())
 	m.queryCounts.WithLabelValues(httpmw.ExtractHTTPRoute(ctx), httpmw.ExtractHTTPMethod(ctx), "UpdateEncryptedChatMCPServerHeaders").Inc()
 	return r0
+}
+
+func (m queryMetricsStore) UpdateEncryptedCryptoKey(ctx context.Context, arg database.UpdateEncryptedCryptoKeyParams) (database.CryptoKey, error) {
+	start := time.Now()
+	r0, r1 := m.s.UpdateEncryptedCryptoKey(ctx, arg)
+	m.queryLatencies.WithLabelValues("UpdateEncryptedCryptoKey").Observe(time.Since(start).Seconds())
+	m.queryCounts.WithLabelValues(httpmw.ExtractHTTPRoute(ctx), httpmw.ExtractHTTPMethod(ctx), "UpdateEncryptedCryptoKey").Inc()
+	return r0, r1
+}
+
+func (m queryMetricsStore) UpdateEncryptedMCPServerConfigSecrets(ctx context.Context, arg database.UpdateEncryptedMCPServerConfigSecretsParams) (database.MCPServerConfig, error) {
+	start := time.Now()
+	r0, r1 := m.s.UpdateEncryptedMCPServerConfigSecrets(ctx, arg)
+	m.queryLatencies.WithLabelValues("UpdateEncryptedMCPServerConfigSecrets").Observe(time.Since(start).Seconds())
+	m.queryCounts.WithLabelValues(httpmw.ExtractHTTPRoute(ctx), httpmw.ExtractHTTPMethod(ctx), "UpdateEncryptedMCPServerConfigSecrets").Inc()
+	return r0, r1
+}
+
+func (m queryMetricsStore) UpdateEncryptedMCPServerUserToken(ctx context.Context, arg database.UpdateEncryptedMCPServerUserTokenParams) (database.MCPServerUserToken, error) {
+	start := time.Now()
+	r0, r1 := m.s.UpdateEncryptedMCPServerUserToken(ctx, arg)
+	m.queryLatencies.WithLabelValues("UpdateEncryptedMCPServerUserToken").Observe(time.Since(start).Seconds())
+	m.queryCounts.WithLabelValues(httpmw.ExtractHTTPRoute(ctx), httpmw.ExtractHTTPMethod(ctx), "UpdateEncryptedMCPServerUserToken").Inc()
+	return r0, r1
 }
 
 func (m queryMetricsStore) UpdateEncryptedUserAIProviderKey(ctx context.Context, arg database.UpdateEncryptedUserAIProviderKeyParams) (database.UserAIProviderKey, error) {

@@ -179,12 +179,11 @@ func (api *API) listMCPServerConfigs(rw http.ResponseWriter, r *http.Request) {
 	} else if api.mcpServerConfigReadInKeyScope(r, organization.ID) {
 		seen := make(map[uuid.UUID]struct{})
 		for _, action := range []policy.Action{policy.ActionRead, policy.ActionUpdate, policy.ActionDelete, policy.ActionShare} {
-			prepared, prepareErr := api.HTTPAuth.AuthorizeSQLFilter(r, action, rbac.ResourceMCPServerConfig.Type)
-			if prepareErr != nil {
-				httpapi.InternalServerError(rw, prepareErr)
-				return
-			}
-			authorized, queryErr := api.Database.GetAuthorizedMCPServerConfigs(ctx, organization.ID, prepared)
+			authorized, queryErr := api.Database.GetAuthorizedMCPServerConfigs(
+				dbauthz.WithMCPServerConfigAction(ctx, action),
+				organization.ID,
+				nil,
+			)
 			if queryErr != nil {
 				err = queryErr
 				break

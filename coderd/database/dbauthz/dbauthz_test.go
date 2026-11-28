@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/brianvoe/gofakeit/v7"
 	"github.com/google/uuid"
+	"github.com/open-policy-agent/opa/topdown"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/require"
@@ -30,6 +32,8 @@ import (
 	"github.com/coder/coder/v2/coderd/notifications"
 	"github.com/coder/coder/v2/coderd/rbac"
 	"github.com/coder/coder/v2/coderd/rbac/policy"
+	"github.com/coder/coder/v2/coderd/rbac/regosql"
+	"github.com/coder/coder/v2/coderd/rbac/regosql/sqltypes"
 	"github.com/coder/coder/v2/coderd/util/slice"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/provisionersdk"
@@ -1127,8 +1131,7 @@ func (s *MethodTestSuite) TestChats() {
 		ids := []uuid.UUID{chatA.ID, chatB.ID}
 		diffStatusA := testutil.Fake(s.T(), faker, database.ChatDiffStatus{ChatID: chatA.ID})
 		diffStatusB := testutil.Fake(s.T(), faker, database.ChatDiffStatus{ChatID: chatB.ID})
-		dbm.EXPECT().GetChatByID(gomock.Any(), chatA.ID).Return(chatA, nil).AnyTimes()
-		dbm.EXPECT().GetChatByID(gomock.Any(), chatB.ID).Return(chatB, nil).AnyTimes()
+		dbm.EXPECT().GetChatsByIDsForRunnerSync(gomock.Any(), ids).Return([]database.Chat{chatA, chatB}, nil).AnyTimes()
 		dbm.EXPECT().GetChatDiffStatusesByChatIDs(gomock.Any(), ids).Return([]database.ChatDiffStatus{diffStatusA, diffStatusB}, nil).AnyTimes()
 		check.Args(ids).
 			Asserts(chatA, policy.ActionRead, chatB, policy.ActionRead).
@@ -3031,6 +3034,13 @@ func (s *MethodTestSuite) TestTemplate() {
 		dbm.EXPECT().GetPreviousTemplateVersion(gomock.Any(), arg).Return(b, nil).AnyTimes()
 		check.Args(arg).Asserts(t1, policy.ActionRead).Returns(b)
 	}))
+	s.Run("GetPreviousTemplateVersion#Orphaned", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		orgID := uuid.New()
+		b := testutil.Fake(s.T(), faker, database.TemplateVersion{OrganizationID: orgID, TemplateID: uuid.NullUUID{Valid: false}})
+		arg := database.GetPreviousTemplateVersionParams{Name: b.Name, OrganizationID: orgID, TemplateID: uuid.NullUUID{Valid: false}}
+		dbm.EXPECT().GetPreviousTemplateVersion(gomock.Any(), arg).Return(b, nil).AnyTimes()
+		check.Args(arg).Asserts(rbac.ResourceTemplate.InOrg(orgID), policy.ActionRead).Returns(b)
+	}))
 	s.Run("GetTemplateByID", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 		t1 := testutil.Fake(s.T(), faker, database.Template{})
 		dbm.EXPECT().GetTemplateByID(gomock.Any(), t1.ID).Return(t1, nil).AnyTimes()
@@ -4322,12 +4332,15 @@ func (s *MethodTestSuite) TestWorkspace() {
 		check.Args(ws.ID).Asserts(ws, policy.ActionRead).Returns([]database.WorkspaceAgent{agt})
 	}))
 	s.Run("GetWorkspaceAgentsInLatestBuildByWorkspaceIDs", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
-		ws := testutil.Fake(s.T(), faker, database.Workspace{})
+		ws := testutil.Fake(s.T(), faker, database.GetWorkspacesRow{})
 		unauthorizedWorkspaceID := uuid.New()
 		ids := []uuid.UUID{ws.ID, unauthorizedWorkspaceID}
-		dbm.EXPECT().GetWorkspaceByID(gomock.Any(), ws.ID).Return(ws, nil).AnyTimes()
-		dbm.EXPECT().GetWorkspaceByID(gomock.Any(), unauthorizedWorkspaceID).Return(database.Workspace{}, sql.ErrNoRows).AnyTimes()
-		check.Args(ids).Asserts(ws, policy.ActionRead).Errors(xerrors.Errorf("fetch object: %w", sql.ErrNoRows))
+		expected := []database.GetWorkspaceAgentsInLatestBuildByWorkspaceIDsRow{
+			{WorkspaceID: ws.ID, BuildID: uuid.New()},
+		}
+		dbm.EXPECT().GetAuthorizedWorkspaces(gomock.Any(), database.GetWorkspacesParams{WorkspaceIds: ids}, gomock.Any()).Return([]database.GetWorkspacesRow{ws}, nil).AnyTimes()
+		dbm.EXPECT().GetWorkspaceAgentsInLatestBuildByWorkspaceIDs(gomock.Any(), []uuid.UUID{ws.ID}).Return(expected, nil).AnyTimes()
+		check.Args(ids).Asserts().Returns(expected)
 	}))
 	s.Run("GetWorkspaceByOwnerIDAndName", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 		ws := testutil.Fake(s.T(), faker, database.Workspace{})
@@ -5223,6 +5236,54 @@ func (s *MethodTestSuite) TestDBCrypt() {
 			Asserts(rbac.ResourceSystem, policy.ActionUpdate).
 			Returns()
 	}))
+	s.Run("UpdateEncryptedCryptoKey", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		key := testutil.Fake(s.T(), faker, database.CryptoKey{Feature: database.CryptoKeyFeatureWorkspaceAppsAPIKey, Sequence: 1})
+		arg := database.UpdateEncryptedCryptoKeyParams{
+			Feature:  key.Feature,
+			Sequence: key.Sequence,
+			Secret:   sql.NullString{String: "encrypted-secret", Valid: true},
+		}
+		dbm.EXPECT().UpdateEncryptedCryptoKey(gomock.Any(), arg).Return(key, nil).AnyTimes()
+		check.Args(arg).
+			Asserts(rbac.ResourceSystem, policy.ActionUpdate).
+			Returns(key)
+	}))
+	s.Run("GetMCPServerConfigs", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		cfgs := []database.MCPServerConfig{testutil.Fake(s.T(), faker, database.MCPServerConfig{})}
+		dbm.EXPECT().GetMCPServerConfigs(gomock.Any()).Return(cfgs, nil).AnyTimes()
+		check.Args().
+			Asserts(rbac.ResourceSystem, policy.ActionRead).
+			Returns(cfgs)
+	}))
+	s.Run("UpdateEncryptedMCPServerConfigSecrets", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		cfg := testutil.Fake(s.T(), faker, database.MCPServerConfig{})
+		arg := database.UpdateEncryptedMCPServerConfigSecretsParams{
+			ID:                 cfg.ID,
+			OAuth2ClientSecret: "encrypted-secret",
+		}
+		dbm.EXPECT().UpdateEncryptedMCPServerConfigSecrets(gomock.Any(), arg).Return(cfg, nil).AnyTimes()
+		check.Args(arg).
+			Asserts(rbac.ResourceSystem, policy.ActionUpdate).
+			Returns(cfg)
+	}))
+	s.Run("GetMCPServerUserTokens", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		toks := []database.MCPServerUserToken{testutil.Fake(s.T(), faker, database.MCPServerUserToken{})}
+		dbm.EXPECT().GetMCPServerUserTokens(gomock.Any()).Return(toks, nil).AnyTimes()
+		check.Args().
+			Asserts(rbac.ResourceSystem, policy.ActionRead).
+			Returns(toks)
+	}))
+	s.Run("UpdateEncryptedMCPServerUserToken", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		tok := testutil.Fake(s.T(), faker, database.MCPServerUserToken{})
+		arg := database.UpdateEncryptedMCPServerUserTokenParams{
+			ID:          tok.ID,
+			AccessToken: "encrypted-token",
+		}
+		dbm.EXPECT().UpdateEncryptedMCPServerUserToken(gomock.Any(), arg).Return(tok, nil).AnyTimes()
+		check.Args(arg).
+			Asserts(rbac.ResourceSystem, policy.ActionUpdate).
+			Returns(tok)
+	}))
 }
 
 func (s *MethodTestSuite) TestCryptoKeys() {
@@ -5584,20 +5645,21 @@ func (s *MethodTestSuite) TestSystemFunctions() {
 	}))
 	s.Run("InsertProvisionerJob", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
 		arg := database.InsertProvisionerJobParams{
-			ID:            uuid.New(),
-			Provisioner:   database.ProvisionerTypeEcho,
-			StorageMethod: database.ProvisionerStorageMethodFile,
-			Type:          database.ProvisionerJobTypeWorkspaceBuild,
-			Input:         json.RawMessage("{}"),
+			ID:             uuid.New(),
+			OrganizationID: uuid.New(),
+			Provisioner:    database.ProvisionerTypeEcho,
+			StorageMethod:  database.ProvisionerStorageMethodFile,
+			Type:           database.ProvisionerJobTypeWorkspaceBuild,
+			Input:          json.RawMessage("{}"),
 		}
 		dbm.EXPECT().InsertProvisionerJob(gomock.Any(), arg).Return(testutil.Fake(s.T(), gofakeit.New(0), database.ProvisionerJob{}), nil).AnyTimes()
-		check.Args(arg).Asserts( /* rbac.ResourceProvisionerJobs, policy.ActionCreate */ )
+		check.Args(arg).Asserts(rbac.ResourceProvisionerJobs.InOrg(arg.OrganizationID), policy.ActionCreate)
 	}))
 	s.Run("InsertProvisionerJobLogs", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 		j := testutil.Fake(s.T(), faker, database.ProvisionerJob{})
 		arg := database.InsertProvisionerJobLogsParams{JobID: j.ID}
 		dbm.EXPECT().InsertProvisionerJobLogs(gomock.Any(), arg).Return([]database.ProvisionerJobLog{}, nil).AnyTimes()
-		check.Args(arg).Asserts( /* rbac.ResourceProvisionerJobs, policy.ActionUpdate */ )
+		check.Args(arg).Asserts(rbac.ResourceProvisionerJobs, policy.ActionUpdate)
 	}))
 	s.Run("InsertProvisionerJobTimings", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
 		j := testutil.Fake(s.T(), faker, database.ProvisionerJob{})
@@ -5678,15 +5740,21 @@ func (s *MethodTestSuite) TestSystemFunctions() {
 		dbm.EXPECT().InsertWorkspaceAgentMetadata(gomock.Any(), arg).Return(nil).AnyTimes()
 		check.Args(arg).Asserts(rbac.ResourceSystem, policy.ActionCreate)
 	}))
-	s.Run("InsertWorkspaceAgentLogs", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
-		arg := database.InsertWorkspaceAgentLogsParams{}
+	s.Run("InsertWorkspaceAgentLogs", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		ws := testutil.Fake(s.T(), faker, database.Workspace{})
+		agentID := uuid.New()
+		arg := database.InsertWorkspaceAgentLogsParams{AgentID: agentID}
+		dbm.EXPECT().GetWorkspaceByAgentID(gomock.Any(), agentID).Return(ws, nil).AnyTimes()
 		dbm.EXPECT().InsertWorkspaceAgentLogs(gomock.Any(), arg).Return([]database.WorkspaceAgentLog{}, nil).AnyTimes()
-		check.Args(arg).Asserts()
+		check.Args(arg).Asserts(ws, policy.ActionUpdate)
 	}))
-	s.Run("InsertWorkspaceAgentLogSources", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
-		arg := database.InsertWorkspaceAgentLogSourcesParams{}
+	s.Run("InsertWorkspaceAgentLogSources", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		ws := testutil.Fake(s.T(), faker, database.Workspace{})
+		agentID := uuid.New()
+		arg := database.InsertWorkspaceAgentLogSourcesParams{WorkspaceAgentID: agentID}
+		dbm.EXPECT().GetWorkspaceByAgentID(gomock.Any(), agentID).Return(ws, nil).AnyTimes()
 		dbm.EXPECT().InsertWorkspaceAgentLogSources(gomock.Any(), arg).Return([]database.WorkspaceAgentLogSource{}, nil).AnyTimes()
-		check.Args(arg).Asserts()
+		check.Args(arg).Asserts(ws, policy.ActionUpdate)
 	}))
 	s.Run("GetActiveWorkspaceBuildsByTemplateID", s.Mocked(func(dbm *dbmock.MockStore, _ *gofakeit.Faker, check *expects) {
 		id := uuid.New()
@@ -6305,9 +6373,19 @@ func (s *MethodTestSuite) TestPrebuilds() {
 		req := database.UpdatePresetPrebuildStatusParams{PresetID: presetID, Status: database.PrebuildStatusHealthy}
 
 		dbm.EXPECT().GetPresetByID(gomock.Any(), presetID).Return(prow, nil).AnyTimes()
+		dbm.EXPECT().GetTemplateByID(gomock.Any(), tpl.ID).Return(tpl, nil).AnyTimes()
 		dbm.EXPECT().UpdatePresetPrebuildStatus(gomock.Any(), req).Return(nil).AnyTimes()
-		// TODO: This does not check the acl list on the template. Should it?
-		check.Args(req).Asserts(rbac.ResourceTemplate.WithID(tpl.ID).InOrg(org.ID), policy.ActionUpdate)
+		check.Args(req).Asserts(tpl, policy.ActionUpdate)
+	}))
+	s.Run("UpdatePresetPrebuildStatus#NoTemplateID", s.Mocked(func(dbm *dbmock.MockStore, faker *gofakeit.Faker, check *expects) {
+		org := testutil.Fake(s.T(), faker, database.Organization{})
+		presetID := uuid.New()
+		prow := database.GetPresetByIDRow{ID: presetID, TemplateID: uuid.NullUUID{Valid: false}, OrganizationID: org.ID}
+		req := database.UpdatePresetPrebuildStatusParams{PresetID: presetID, Status: database.PrebuildStatusHealthy}
+
+		dbm.EXPECT().GetPresetByID(gomock.Any(), presetID).Return(prow, nil).AnyTimes()
+		dbm.EXPECT().UpdatePresetPrebuildStatus(gomock.Any(), req).Return(nil).AnyTimes()
+		check.Args(req).Asserts(rbac.ResourceTemplate.InOrg(org.ID), policy.ActionUpdate)
 	}))
 }
 
@@ -8449,6 +8527,43 @@ func TestAsChatd(t *testing.T) {
 	})
 }
 
+func TestAsAIBridged(t *testing.T) {
+	t.Parallel()
+
+	ctx := dbauthz.AsAIBridged(context.Background())
+	actor, ok := dbauthz.ActorFromContext(ctx)
+	require.True(t, ok, "actor must be present")
+	require.Equal(t, rbac.SubjectAibridged, actor.Type)
+
+	auth := rbac.NewStrictCachingAuthorizer(prometheus.NewRegistry())
+
+	t.Run("AllowedActions", func(t *testing.T) {
+		t.Parallel()
+
+		orgID := uuid.New()
+		chatRes := rbac.ResourceChat.WithID(uuid.New()).InOrg(orgID).WithOwner(uuid.NewString())
+		require.NoError(t, auth.Authorize(ctx, actor, policy.ActionRead, chatRes), "chat read should be allowed")
+
+		orgMemberRes := rbac.ResourceOrganizationMember.WithID(uuid.New()).InOrg(orgID)
+		require.NoError(t, auth.Authorize(ctx, actor, policy.ActionRead, orgMemberRes), "organization member read should be allowed")
+	})
+
+	t.Run("DeniedActions", func(t *testing.T) {
+		t.Parallel()
+
+		orgID := uuid.New()
+		chatRes := rbac.ResourceChat.WithID(uuid.New()).InOrg(orgID).WithOwner(uuid.NewString())
+		for _, action := range []policy.Action{policy.ActionCreate, policy.ActionUpdate, policy.ActionDelete, policy.ActionShare} {
+			require.Error(t, auth.Authorize(ctx, actor, action, chatRes), "chat %s should be denied", action)
+		}
+
+		orgMemberRes := rbac.ResourceOrganizationMember.WithID(uuid.New()).InOrg(orgID)
+		for _, action := range []policy.Action{policy.ActionCreate, policy.ActionUpdate, policy.ActionDelete} {
+			require.Error(t, auth.Authorize(ctx, actor, action, orgMemberRes), "organization member %s should be denied", action)
+		}
+	})
+}
+
 func TestAsWorkspaceSecretManager(t *testing.T) {
 	t.Parallel()
 
@@ -8518,5 +8633,763 @@ func TestAsExternalAuthChecker(t *testing.T) {
 			err := auth.Authorize(ctx, actor, policy.ActionRead, res)
 			require.Error(t, err, "%s read should be denied", res.Type)
 		}
+	})
+}
+
+func TestAsKeyReader_ReadOnly(t *testing.T) {
+	t.Parallel()
+
+	ctx := dbauthz.AsKeyReader(context.Background())
+	actor, ok := dbauthz.ActorFromContext(ctx)
+	require.True(t, ok, "actor must be present")
+	require.Equal(t, rbac.SubjectTypeCryptoKeyReader, actor.Type)
+
+	t.Run("RoleMetadata", func(t *testing.T) {
+		t.Parallel()
+		require.Equal(t, []rbac.RoleIdentifier{{Name: "keyreader"}}, actor.SafeRoleNames())
+		roles, err := actor.Roles.Expand()
+		require.NoError(t, err)
+		require.Len(t, roles, 1)
+		require.Equal(t, "Key Reader", roles[0].DisplayName)
+	})
+
+	newQuerier := func(t *testing.T) (*dbmock.MockStore, database.Store) {
+		t.Helper()
+		db := dbmock.NewMockStore(gomock.NewController(t))
+		db.EXPECT().Wrappers().Return([]string{}).Times(1)
+		auth := rbac.NewStrictCachingAuthorizer(prometheus.NewRegistry())
+		return db, dbauthz.New(db, auth, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+	}
+
+	t.Run("GetCryptoKeys_Allowed", func(t *testing.T) {
+		t.Parallel()
+		db, q := newQuerier(t)
+		db.EXPECT().GetCryptoKeys(gomock.Any()).Return([]database.CryptoKey{}, nil).Times(1)
+
+		keys, err := q.GetCryptoKeys(ctx)
+		require.NoError(t, err)
+		require.Empty(t, keys)
+	})
+
+	t.Run("InsertCryptoKey_Denied", func(t *testing.T) {
+		t.Parallel()
+		db, q := newQuerier(t)
+		arg := database.InsertCryptoKeyParams{Feature: database.CryptoKeyFeatureWorkspaceAppsAPIKey}
+		db.EXPECT().InsertCryptoKey(gomock.Any(), arg).Return(database.CryptoKey{}, nil).AnyTimes()
+
+		_, err := q.InsertCryptoKey(ctx, arg)
+		require.Error(t, err)
+		require.ErrorAs(t, err, &dbauthz.NotAuthorizedError{})
+	})
+
+	t.Run("UpdateCryptoKeyDeletesAt_Denied", func(t *testing.T) {
+		t.Parallel()
+		db, q := newQuerier(t)
+		arg := database.UpdateCryptoKeyDeletesAtParams{
+			Feature:   database.CryptoKeyFeatureWorkspaceAppsAPIKey,
+			Sequence:  4,
+			DeletesAt: sql.NullTime{Time: time.Now(), Valid: true},
+		}
+		db.EXPECT().UpdateCryptoKeyDeletesAt(gomock.Any(), arg).Return(database.CryptoKey{}, nil).AnyTimes()
+
+		_, err := q.UpdateCryptoKeyDeletesAt(ctx, arg)
+		require.Error(t, err)
+		require.ErrorAs(t, err, &dbauthz.NotAuthorizedError{})
+	})
+
+	t.Run("DeleteCryptoKey_Denied", func(t *testing.T) {
+		t.Parallel()
+		db, q := newQuerier(t)
+		arg := database.DeleteCryptoKeyParams{
+			Feature:  database.CryptoKeyFeatureWorkspaceAppsAPIKey,
+			Sequence: 4,
+		}
+		db.EXPECT().DeleteCryptoKey(gomock.Any(), arg).Return(database.CryptoKey{}, nil).AnyTimes()
+
+		_, err := q.DeleteCryptoKey(ctx, arg)
+		require.Error(t, err)
+		require.ErrorAs(t, err, &dbauthz.NotAuthorizedError{})
+	})
+}
+
+func TestLogNotAuthorizedError_NonCancelTopdown(t *testing.T) {
+	t.Parallel()
+
+	t.Run("NonCancelTopdownNotCanceled", func(t *testing.T) {
+		t.Parallel()
+		db := dbmock.NewMockStore(gomock.NewController(t))
+		db.EXPECT().Wrappers().Return([]string{}).Times(1)
+		topErr := &topdown.Error{Code: topdown.InternalErr, Message: "internal evaluation failure"}
+		az := (&coderdtest.FakeAuthorizer{}).AlwaysReturn(
+			rbac.ForbiddenWithInternal(topErr, rbac.Subject{ID: "u1"}, policy.ActionRead, rbac.ResourceCryptoKey, nil),
+		)
+		q := dbauthz.New(db, az, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+		ctx := dbauthz.As(context.Background(), coderdtest.RandomRBACSubject())
+
+		_, err := q.GetCryptoKeys(ctx)
+		require.Error(t, err)
+		require.False(t, errors.Is(err, context.Canceled), "non-cancel topdown error must not become context.Canceled: %v", err)
+		require.ErrorAs(t, err, &dbauthz.NotAuthorizedError{})
+	})
+
+	t.Run("CancelTopdownConvertedToCanceled", func(t *testing.T) {
+		t.Parallel()
+		db := dbmock.NewMockStore(gomock.NewController(t))
+		db.EXPECT().Wrappers().Return([]string{}).Times(1)
+		topErr := &topdown.Error{Code: topdown.CancelErr, Message: "canceled"}
+		az := (&coderdtest.FakeAuthorizer{}).AlwaysReturn(
+			rbac.ForbiddenWithInternal(topErr, rbac.Subject{ID: "u1"}, policy.ActionRead, rbac.ResourceCryptoKey, nil),
+		)
+		q := dbauthz.New(db, az, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+		ctx := dbauthz.As(context.Background(), coderdtest.RandomRBACSubject())
+
+		_, err := q.GetCryptoKeys(ctx)
+		require.Error(t, err)
+		require.ErrorIs(t, err, context.Canceled)
+	})
+}
+
+// TestAuthorizedMethods_RequireActorAndRejectSpoofedFilter verifies that the
+// 7 *Authorized* store methods hardened in T-0011 reject unauthenticated calls
+// with dbauthz.ErrNoActor and ignore or filter out caller-supplied permissive
+// PreparedAuthorized filters for unprivileged actors.
+func TestAuthorizedMethods_RequireActorAndRejectSpoofedFilter(t *testing.T) {
+	t.Parallel()
+
+	authorizer := rbac.NewAuthorizer(prometheus.NewRegistry())
+	unprivilegedSubject := rbac.Subject{
+		ID:     uuid.NewString(),
+		Roles:  rbac.RoleIdentifiers{rbac.RoleMember()},
+		Groups: []string{},
+		Scope:  rbac.ScopeAll,
+	}
+	unprivilegedCtx := dbauthz.As(context.Background(), unprivilegedSubject)
+	foreignOrgID := uuid.New()
+	foreignOwnerID := uuid.NewString()
+
+	newStore := func(t *testing.T) (*dbmock.MockStore, database.Store) {
+		t.Helper()
+		db := dbmock.NewMockStore(gomock.NewController(t))
+		db.EXPECT().Wrappers().Return([]string{}).Times(1)
+		q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+		return db, q
+	}
+
+	assertDeniedPrepared := func(t *testing.T, prep rbac.PreparedAuthorized, conv *sqltypes.VariableConverter, foreignObj rbac.Object) {
+		t.Helper()
+		require.NotNil(t, prep)
+		_, isSpoofed := prep.(permissivePreparedAuthorized)
+		require.False(t, isSpoofed, "spoofed PreparedAuthorized must not be forwarded to db")
+		require.Error(t, prep.Authorize(unprivilegedCtx, foreignObj))
+		sqlWhere, err := prep.CompileToSQL(unprivilegedCtx, regosql.ConvertConfig{VariableConverter: conv})
+		require.NoError(t, err)
+		require.NotEqual(t, "TRUE", sqlWhere)
+	}
+
+	type testCase struct {
+		noActor      func(t *testing.T, q database.Store) error
+		spoofedActor func(t *testing.T, db *dbmock.MockStore, q database.Store)
+	}
+
+	cases := map[string]testCase{
+		"ListAuthorizedAIBridgeSessions": {
+			noActor: func(_ *testing.T, q database.Store) error {
+				_, err := q.ListAuthorizedAIBridgeSessions(context.Background(), database.ListAIBridgeSessionsParams{}, permissivePreparedAuthorized{})
+				return err
+			},
+			spoofedActor: func(t *testing.T, db *dbmock.MockStore, q database.Store) {
+				params := database.ListAIBridgeSessionsParams{}
+				db.EXPECT().ListAuthorizedAIBridgeSessions(gomock.Any(), params, gomock.Any()).DoAndReturn(
+					func(_ context.Context, _ database.ListAIBridgeSessionsParams, prep rbac.PreparedAuthorized) ([]database.ListAIBridgeSessionsRow, error) {
+						assertDeniedPrepared(t, prep, regosql.AIBridgeInterceptionConverter(), rbac.ResourceAibridgeInterception.InOrg(foreignOrgID).WithOwner(foreignOwnerID))
+						return []database.ListAIBridgeSessionsRow{}, nil
+					},
+				).Times(1)
+				got, err := q.ListAuthorizedAIBridgeSessions(unprivilegedCtx, params, permissivePreparedAuthorized{})
+				require.NoError(t, err)
+				require.Empty(t, got)
+			},
+		},
+		"CountAuthorizedAIBridgeSessions": {
+			noActor: func(_ *testing.T, q database.Store) error {
+				_, err := q.CountAuthorizedAIBridgeSessions(context.Background(), database.CountAIBridgeSessionsParams{}, permissivePreparedAuthorized{})
+				return err
+			},
+			spoofedActor: func(t *testing.T, db *dbmock.MockStore, q database.Store) {
+				params := database.CountAIBridgeSessionsParams{}
+				db.EXPECT().CountAuthorizedAIBridgeSessions(gomock.Any(), params, gomock.Any()).DoAndReturn(
+					func(_ context.Context, _ database.CountAIBridgeSessionsParams, prep rbac.PreparedAuthorized) (int64, error) {
+						assertDeniedPrepared(t, prep, regosql.AIBridgeInterceptionConverter(), rbac.ResourceAibridgeInterception.InOrg(foreignOrgID).WithOwner(foreignOwnerID))
+						return 0, nil
+					},
+				).Times(1)
+				got, err := q.CountAuthorizedAIBridgeSessions(unprivilegedCtx, params, permissivePreparedAuthorized{})
+				require.NoError(t, err)
+				require.Zero(t, got)
+			},
+		},
+		"ListAuthorizedAIBridgeSessionThreads": {
+			noActor: func(_ *testing.T, q database.Store) error {
+				_, err := q.ListAuthorizedAIBridgeSessionThreads(context.Background(), database.ListAIBridgeSessionThreadsParams{}, permissivePreparedAuthorized{})
+				return err
+			},
+			spoofedActor: func(t *testing.T, db *dbmock.MockStore, q database.Store) {
+				params := database.ListAIBridgeSessionThreadsParams{}
+				db.EXPECT().ListAuthorizedAIBridgeSessionThreads(gomock.Any(), params, gomock.Any()).DoAndReturn(
+					func(_ context.Context, _ database.ListAIBridgeSessionThreadsParams, prep rbac.PreparedAuthorized) ([]database.ListAIBridgeSessionThreadsRow, error) {
+						assertDeniedPrepared(t, prep, regosql.AIBridgeInterceptionConverter(), rbac.ResourceAibridgeInterception.InOrg(foreignOrgID).WithOwner(foreignOwnerID))
+						return []database.ListAIBridgeSessionThreadsRow{}, nil
+					},
+				).Times(1)
+				got, err := q.ListAuthorizedAIBridgeSessionThreads(unprivilegedCtx, params, permissivePreparedAuthorized{})
+				require.NoError(t, err)
+				require.Empty(t, got)
+			},
+		},
+		"GetAuthorizedChatsByChatFileID": {
+			noActor: func(_ *testing.T, q database.Store) error {
+				_, err := q.GetAuthorizedChatsByChatFileID(context.Background(), uuid.New(), permissivePreparedAuthorized{})
+				return err
+			},
+			spoofedActor: func(t *testing.T, db *dbmock.MockStore, q database.Store) {
+				fileID := uuid.New()
+				db.EXPECT().GetAuthorizedChatsByChatFileID(gomock.Any(), fileID, gomock.Any()).DoAndReturn(
+					func(_ context.Context, _ uuid.UUID, prep rbac.PreparedAuthorized) ([]database.Chat, error) {
+						assertDeniedPrepared(t, prep, regosql.ChatConverter(), rbac.ResourceChat.InOrg(foreignOrgID).WithOwner(foreignOwnerID))
+						return []database.Chat{}, nil
+					},
+				).Times(1)
+				got, err := q.GetAuthorizedChatsByChatFileID(unprivilegedCtx, fileID, permissivePreparedAuthorized{})
+				require.NoError(t, err)
+				require.Empty(t, got)
+			},
+		},
+		"GetAuthorizedChatModelConfigs": {
+			noActor: func(_ *testing.T, q database.Store) error {
+				_, err := q.GetAuthorizedChatModelConfigs(context.Background(), uuid.New(), permissivePreparedAuthorized{})
+				return err
+			},
+			spoofedActor: func(t *testing.T, db *dbmock.MockStore, q database.Store) {
+				db.EXPECT().GetAuthorizedChatModelConfigs(gomock.Any(), foreignOrgID, gomock.Any()).DoAndReturn(
+					func(_ context.Context, _ uuid.UUID, prep rbac.PreparedAuthorized) ([]database.ChatModelConfig, error) {
+						assertDeniedPrepared(t, prep, regosql.ChatModelConfigConverter(), rbac.ResourceChatModelConfig.InOrg(foreignOrgID))
+						return []database.ChatModelConfig{}, nil
+					},
+				).Times(1)
+				got, err := q.GetAuthorizedChatModelConfigs(unprivilegedCtx, foreignOrgID, permissivePreparedAuthorized{})
+				require.NoError(t, err)
+				require.Empty(t, got)
+			},
+		},
+		"GetAuthorizedMCPServerConfigs": {
+			noActor: func(_ *testing.T, q database.Store) error {
+				_, err := q.GetAuthorizedMCPServerConfigs(context.Background(), uuid.New(), permissivePreparedAuthorized{})
+				return err
+			},
+			spoofedActor: func(t *testing.T, db *dbmock.MockStore, q database.Store) {
+				db.EXPECT().GetAuthorizedMCPServerConfigs(gomock.Any(), foreignOrgID, gomock.Any()).DoAndReturn(
+					func(_ context.Context, _ uuid.UUID, prep rbac.PreparedAuthorized) ([]database.MCPServerConfig, error) {
+						assertDeniedPrepared(t, prep, regosql.MCPServerConfigConverter(), rbac.ResourceMCPServerConfig.InOrg(foreignOrgID))
+						return []database.MCPServerConfig{}, nil
+					},
+				).Times(1)
+				got, err := q.GetAuthorizedMCPServerConfigs(unprivilegedCtx, foreignOrgID, permissivePreparedAuthorized{})
+				require.NoError(t, err)
+				require.Empty(t, got)
+			},
+		},
+		"GetAuthorizedOrganizationSkillMetadata": {
+			noActor: func(_ *testing.T, q database.Store) error {
+				_, err := q.GetAuthorizedOrganizationSkillMetadata(context.Background(), uuid.New(), permissivePreparedAuthorized{})
+				return err
+			},
+			spoofedActor: func(t *testing.T, db *dbmock.MockStore, q database.Store) {
+				db.EXPECT().GetAuthorizedOrganizationSkillMetadata(gomock.Any(), foreignOrgID, gomock.Any()).DoAndReturn(
+					func(_ context.Context, _ uuid.UUID, prep rbac.PreparedAuthorized) ([]database.ListOrganizationSkillMetadataByOrganizationIDRow, error) {
+						assertDeniedPrepared(t, prep, regosql.OrganizationSkillConverter(), rbac.ResourceOrganizationSkill.InOrg(foreignOrgID))
+						return []database.ListOrganizationSkillMetadataByOrganizationIDRow{}, nil
+					},
+				).Times(1)
+				got, err := q.GetAuthorizedOrganizationSkillMetadata(unprivilegedCtx, foreignOrgID, permissivePreparedAuthorized{})
+				require.NoError(t, err)
+				require.Empty(t, got)
+			},
+		},
+	}
+
+	for methodName, tc := range cases {
+		require.Contains(t, noActorCheckedMethods, methodName)
+		t.Run(methodName+"/NoActor", func(t *testing.T) {
+			t.Parallel()
+			_, q := newStore(t)
+			err := tc.noActor(t, q)
+			require.ErrorIs(t, err, dbauthz.ErrNoActor)
+		})
+		t.Run(methodName+"/RejectSpoofedFilter", func(t *testing.T) {
+			t.Parallel()
+			db, q := newStore(t)
+			tc.spoofedActor(t, db, q)
+		})
+	}
+}
+
+func TestUpdatePresetPrebuildStatus_TemplateACL(t *testing.T) {
+	t.Parallel()
+
+	authorizer := rbac.NewAuthorizer(prometheus.NewRegistry())
+	orgID := uuid.New()
+	userID := uuid.New()
+	otherUserID := uuid.New()
+	presetID := uuid.New()
+
+	tpl := database.Template{
+		ID:             uuid.New(),
+		OrganizationID: orgID,
+		UserACL: database.TemplateACL{
+			userID.String(): {policy.ActionUpdate},
+		},
+	}
+	prow := database.GetPresetByIDRow{
+		ID:             presetID,
+		TemplateID:     uuid.NullUUID{UUID: tpl.ID, Valid: true},
+		OrganizationID: orgID,
+	}
+	req := database.UpdatePresetPrebuildStatusParams{
+		PresetID: presetID,
+		Status:   database.PrebuildStatusHealthy,
+	}
+
+	orgMemberRole := rbac.Role{
+		Identifier: rbac.ScopedRoleOrgMember(orgID),
+		ByOrgID: map[string]rbac.OrgPermissions{
+			orgID.String(): {},
+		},
+	}
+	memberRole, err := rbac.RoleByName(rbac.RoleMember())
+	require.NoError(t, err)
+
+	t.Run("AllowedByTemplateACL", func(t *testing.T) {
+		t.Parallel()
+		db := dbmock.NewMockStore(gomock.NewController(t))
+		db.EXPECT().Wrappers().Return([]string{}).Times(1)
+		db.EXPECT().GetPresetByID(gomock.Any(), presetID).Return(prow, nil).Times(1)
+		db.EXPECT().GetTemplateByID(gomock.Any(), tpl.ID).Return(tpl, nil).Times(1)
+		db.EXPECT().UpdatePresetPrebuildStatus(gomock.Any(), req).Return(nil).Times(1)
+
+		q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+		ctx := dbauthz.As(context.Background(), rbac.Subject{
+			ID:    userID.String(),
+			Roles: rbac.Roles{memberRole, orgMemberRole},
+			Scope: rbac.ScopeAll,
+		})
+		require.NoError(t, q.UpdatePresetPrebuildStatus(ctx, req))
+	})
+
+	t.Run("DeniedWithoutTemplateACL", func(t *testing.T) {
+		t.Parallel()
+		db := dbmock.NewMockStore(gomock.NewController(t))
+		db.EXPECT().Wrappers().Return([]string{}).Times(1)
+		db.EXPECT().GetPresetByID(gomock.Any(), presetID).Return(prow, nil).Times(1)
+		db.EXPECT().GetTemplateByID(gomock.Any(), tpl.ID).Return(tpl, nil).Times(1)
+
+		q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+		ctx := dbauthz.As(context.Background(), rbac.Subject{
+			ID:    otherUserID.String(),
+			Roles: rbac.Roles{memberRole, orgMemberRole},
+			Scope: rbac.ScopeAll,
+		})
+		err := q.UpdatePresetPrebuildStatus(ctx, req)
+		require.ErrorAs(t, err, &dbauthz.NotAuthorizedError{})
+	})
+}
+
+func TestGetChatDiffStatusesByChatIDs_MissingChatError(t *testing.T) {
+	t.Parallel()
+
+	db := dbmock.NewMockStore(gomock.NewController(t))
+	db.EXPECT().Wrappers().Return([]string{}).Times(1)
+
+	chatA := database.Chat{ID: uuid.New(), OwnerID: uuid.New(), OrganizationID: uuid.New()}
+	missingID := uuid.New()
+	ids := []uuid.UUID{chatA.ID, missingID}
+
+	db.EXPECT().GetChatsByIDsForRunnerSync(gomock.Any(), ids).Return([]database.Chat{chatA}, nil).Times(1)
+
+	q := dbauthz.New(db, &coderdtest.FakeAuthorizer{}, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+	ctx := dbauthz.As(context.Background(), rbac.Subject{
+		ID:    chatA.OwnerID.String(),
+		Roles: rbac.RoleIdentifiers{rbac.RoleOwner()},
+		Scope: rbac.ScopeAll,
+	})
+	_, err := q.GetChatDiffStatusesByChatIDs(ctx, ids)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+}
+
+func TestInsertWorkspaceAgentLogSources_ProvisionerdNoWorkspaceFallback(t *testing.T) {
+	t.Parallel()
+
+	db := dbmock.NewMockStore(gomock.NewController(t))
+	db.EXPECT().Wrappers().Return([]string{}).Times(1)
+
+	agentID := uuid.New()
+	arg := database.InsertWorkspaceAgentLogSourcesParams{WorkspaceAgentID: agentID}
+
+	db.EXPECT().GetWorkspaceByAgentID(gomock.Any(), agentID).Return(database.Workspace{}, sql.ErrNoRows).Times(1)
+	db.EXPECT().InsertWorkspaceAgentLogSources(gomock.Any(), arg).Return([]database.WorkspaceAgentLogSource{}, nil).Times(1)
+
+	authorizer := rbac.NewAuthorizer(prometheus.NewRegistry())
+	q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+	ctx := dbauthz.AsProvisionerd(context.Background())
+
+	_, err := q.InsertWorkspaceAgentLogSources(ctx, arg)
+	require.NoError(t, err)
+}
+
+func TestInsertProvisionerJobLogs_EnforcesActorAndRBAC(t *testing.T) {
+	t.Parallel()
+
+	authorizer := rbac.NewAuthorizer(prometheus.NewRegistry())
+	arg := database.InsertProvisionerJobLogsParams{JobID: uuid.New()}
+
+	t.Run("NoActor", func(t *testing.T) {
+		t.Parallel()
+		db := dbmock.NewMockStore(gomock.NewController(t))
+		db.EXPECT().Wrappers().Return([]string{}).Times(1)
+		q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+
+		_, err := q.InsertProvisionerJobLogs(context.Background(), arg)
+		require.ErrorIs(t, err, dbauthz.ErrNoActor)
+	})
+
+	t.Run("UnauthorizedMember", func(t *testing.T) {
+		t.Parallel()
+		db := dbmock.NewMockStore(gomock.NewController(t))
+		db.EXPECT().Wrappers().Return([]string{}).Times(1)
+		q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+
+		ctx := dbauthz.As(context.Background(), rbac.Subject{
+			ID:    uuid.NewString(),
+			Roles: rbac.RoleIdentifiers{rbac.RoleMember()},
+			Scope: rbac.ScopeAll,
+		})
+		_, err := q.InsertProvisionerJobLogs(ctx, arg)
+		require.True(t, dbauthz.IsNotAuthorizedError(err), "expected NotAuthorizedError, got %v", err)
+	})
+
+	t.Run("JobReaperAllowed", func(t *testing.T) {
+		t.Parallel()
+		db := dbmock.NewMockStore(gomock.NewController(t))
+		db.EXPECT().Wrappers().Return([]string{}).Times(1)
+		db.EXPECT().InsertProvisionerJobLogs(gomock.Any(), arg).Return([]database.ProvisionerJobLog{}, nil).Times(1)
+		q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+
+		_, err := q.InsertProvisionerJobLogs(dbauthz.AsJobReaper(context.Background()), arg)
+		require.NoError(t, err)
+	})
+}
+
+func TestInsertProvisionerJob_EnforcesActorAndRBAC(t *testing.T) {
+	t.Parallel()
+
+	authorizer := rbac.NewAuthorizer(prometheus.NewRegistry())
+	orgID := uuid.New()
+	memberID := uuid.New()
+	otherUserID := uuid.New()
+
+	memberRole, err := rbac.RoleByName(rbac.RoleMember())
+	require.NoError(t, err)
+	templateAdminRole, err := rbac.RoleByName(rbac.RoleTemplateAdmin())
+	require.NoError(t, err)
+	orgWorkspaceAccessRole, err := rbac.RoleByName(rbac.ScopedRoleOrgWorkspaceAccess(orgID))
+	require.NoError(t, err)
+	orgWorkspaceBanRole, err := rbac.RoleByName(rbac.ScopedRoleOrgWorkspaceCreationBan(orgID))
+	require.NoError(t, err)
+
+	mustScope := func(name rbac.ScopeName) rbac.ExpandableScope {
+		s, err := name.Expand()
+		require.NoError(t, err)
+		return s
+	}
+
+	makeParams := func(jobType database.ProvisionerJobType, initiatorID uuid.UUID) database.InsertProvisionerJobParams {
+		return database.InsertProvisionerJobParams{
+			ID:             uuid.New(),
+			OrganizationID: orgID,
+			InitiatorID:    initiatorID,
+			Provisioner:    database.ProvisionerTypeEcho,
+			StorageMethod:  database.ProvisionerStorageMethodFile,
+			Type:           jobType,
+			Input:          json.RawMessage("{}"),
+		}
+	}
+
+	memberSubj := rbac.Subject{
+		ID:    memberID.String(),
+		Roles: rbac.Roles{memberRole, orgWorkspaceAccessRole},
+		Scope: rbac.ScopeAll,
+	}
+
+	t.Run("NoActor", func(t *testing.T) {
+		t.Parallel()
+		for _, jobType := range database.AllProvisionerJobTypeValues() {
+			db := dbmock.NewMockStore(gomock.NewController(t))
+			db.EXPECT().Wrappers().Return([]string{}).Times(1)
+			q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+
+			_, err := q.InsertProvisionerJob(context.Background(), makeParams(jobType, memberID))
+			require.ErrorIs(t, err, dbauthz.ErrNoActor)
+		}
+	})
+
+	t.Run("WorkspaceBuild", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("MemberSelfAllowed", func(t *testing.T) {
+			t.Parallel()
+			arg := makeParams(database.ProvisionerJobTypeWorkspaceBuild, memberID)
+			db := dbmock.NewMockStore(gomock.NewController(t))
+			db.EXPECT().Wrappers().Return([]string{}).Times(1)
+			db.EXPECT().InsertProvisionerJob(gomock.Any(), arg).Return(database.ProvisionerJob{ID: arg.ID}, nil).Times(1)
+			q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+
+			_, err := q.InsertProvisionerJob(dbauthz.As(context.Background(), memberSubj), arg)
+			require.NoError(t, err)
+		})
+
+		t.Run("MemberSpoofedInitiatorDenied", func(t *testing.T) {
+			t.Parallel()
+			arg := makeParams(database.ProvisionerJobTypeWorkspaceBuild, otherUserID)
+			db := dbmock.NewMockStore(gomock.NewController(t))
+			db.EXPECT().Wrappers().Return([]string{}).Times(1)
+			q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+
+			_, err := q.InsertProvisionerJob(dbauthz.As(context.Background(), memberSubj), arg)
+			require.True(t, dbauthz.IsNotAuthorizedError(err), "expected NotAuthorizedError, got %v", err)
+		})
+
+		t.Run("WorkspacesDeleteScopeAllowed", func(t *testing.T) {
+			t.Parallel()
+			arg := makeParams(database.ProvisionerJobTypeWorkspaceBuild, memberID)
+			db := dbmock.NewMockStore(gomock.NewController(t))
+			db.EXPECT().Wrappers().Return([]string{}).Times(1)
+			db.EXPECT().InsertProvisionerJob(gomock.Any(), arg).Return(database.ProvisionerJob{ID: arg.ID}, nil).Times(1)
+			q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+
+			subj := memberSubj
+			subj.Scope = mustScope(rbac.ScopeName(codersdk.APIKeyScopeCoderWorkspacesDelete))
+			_, err := q.InsertProvisionerJob(dbauthz.As(context.Background(), subj), arg)
+			require.NoError(t, err)
+		})
+
+		t.Run("WorkspacesAccessScopeDenied", func(t *testing.T) {
+			t.Parallel()
+			arg := makeParams(database.ProvisionerJobTypeWorkspaceBuild, memberID)
+			db := dbmock.NewMockStore(gomock.NewController(t))
+			db.EXPECT().Wrappers().Return([]string{}).Times(1)
+			q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+
+			subj := memberSubj
+			subj.Scope = mustScope(rbac.ScopeName(codersdk.APIKeyScopeCoderWorkspacesAccess))
+			_, err := q.InsertProvisionerJob(dbauthz.As(context.Background(), subj), arg)
+			require.True(t, dbauthz.IsNotAuthorizedError(err), "expected NotAuthorizedError, got %v", err)
+		})
+
+		t.Run("AutostartAndPrebuildsOrchestratorAllowed", func(t *testing.T) {
+			t.Parallel()
+			for _, wrap := range []func(context.Context) context.Context{
+				dbauthz.AsAutostart,
+				dbauthz.AsPrebuildsOrchestrator,
+			} {
+				arg := makeParams(database.ProvisionerJobTypeWorkspaceBuild, memberID)
+				db := dbmock.NewMockStore(gomock.NewController(t))
+				db.EXPECT().Wrappers().Return([]string{}).Times(1)
+				db.EXPECT().InsertProvisionerJob(gomock.Any(), arg).Return(database.ProvisionerJob{ID: arg.ID}, nil).Times(1)
+				q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+
+				_, err := q.InsertProvisionerJob(wrap(context.Background()), arg)
+				require.NoError(t, err)
+			}
+		})
+	})
+
+	t.Run("TemplateVersionDryRun", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("MemberAllowed", func(t *testing.T) {
+			t.Parallel()
+			arg := makeParams(database.ProvisionerJobTypeTemplateVersionDryRun, memberID)
+			db := dbmock.NewMockStore(gomock.NewController(t))
+			db.EXPECT().Wrappers().Return([]string{}).Times(1)
+			db.EXPECT().InsertProvisionerJob(gomock.Any(), arg).Return(database.ProvisionerJob{ID: arg.ID}, nil).Times(1)
+			q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+
+			_, err := q.InsertProvisionerJob(dbauthz.As(context.Background(), memberSubj), arg)
+			require.NoError(t, err)
+		})
+
+		t.Run("CreationBanDenied", func(t *testing.T) {
+			t.Parallel()
+			arg := makeParams(database.ProvisionerJobTypeTemplateVersionDryRun, memberID)
+			db := dbmock.NewMockStore(gomock.NewController(t))
+			db.EXPECT().Wrappers().Return([]string{}).Times(1)
+			q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+
+			bannedSubj := rbac.Subject{
+				ID:    memberID.String(),
+				Roles: rbac.Roles{memberRole, orgWorkspaceAccessRole, orgWorkspaceBanRole},
+				Scope: rbac.ScopeAll,
+			}
+			_, err := q.InsertProvisionerJob(dbauthz.As(context.Background(), bannedSubj), arg)
+			require.True(t, dbauthz.IsNotAuthorizedError(err), "expected NotAuthorizedError, got %v", err)
+		})
+
+		t.Run("WorkspacesDeleteScopeDenied", func(t *testing.T) {
+			t.Parallel()
+			arg := makeParams(database.ProvisionerJobTypeTemplateVersionDryRun, memberID)
+			db := dbmock.NewMockStore(gomock.NewController(t))
+			db.EXPECT().Wrappers().Return([]string{}).Times(1)
+			q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+
+			subj := memberSubj
+			subj.Scope = mustScope(rbac.ScopeName(codersdk.APIKeyScopeCoderWorkspacesDelete))
+			_, err := q.InsertProvisionerJob(dbauthz.As(context.Background(), subj), arg)
+			require.True(t, dbauthz.IsNotAuthorizedError(err), "expected NotAuthorizedError, got %v", err)
+		})
+	})
+
+	t.Run("TemplateVersionImport", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("TemplateAdminAllowed", func(t *testing.T) {
+			t.Parallel()
+			arg := makeParams(database.ProvisionerJobTypeTemplateVersionImport, memberID)
+			db := dbmock.NewMockStore(gomock.NewController(t))
+			db.EXPECT().Wrappers().Return([]string{}).Times(1)
+			db.EXPECT().InsertProvisionerJob(gomock.Any(), arg).Return(database.ProvisionerJob{ID: arg.ID}, nil).Times(1)
+			q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+
+			taSubj := rbac.Subject{
+				ID:    memberID.String(),
+				Roles: rbac.Roles{memberRole, templateAdminRole},
+				Scope: rbac.ScopeAll,
+			}
+			_, err := q.InsertProvisionerJob(dbauthz.As(context.Background(), taSubj), arg)
+			require.NoError(t, err)
+		})
+
+		t.Run("MemberDenied", func(t *testing.T) {
+			t.Parallel()
+			arg := makeParams(database.ProvisionerJobTypeTemplateVersionImport, memberID)
+			db := dbmock.NewMockStore(gomock.NewController(t))
+			db.EXPECT().Wrappers().Return([]string{}).Times(1)
+			q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+
+			_, err := q.InsertProvisionerJob(dbauthz.As(context.Background(), memberSubj), arg)
+			require.True(t, dbauthz.IsNotAuthorizedError(err), "expected NotAuthorizedError, got %v", err)
+		})
+	})
+}
+
+func TestGetAuthorizedMCPServerConfigs_SingleActionRePrepared(t *testing.T) {
+	t.Parallel()
+
+	authorizer := rbac.NewAuthorizer(prometheus.NewRegistry())
+	orgID := uuid.New()
+	foreignOrgID := uuid.New()
+	memberID := uuid.New()
+
+	memberRole, err := rbac.RoleByName(rbac.RoleMember())
+	require.NoError(t, err)
+
+	singleActionCtx := func(action policy.Action) context.Context {
+		role := rbac.Role{
+			Identifier: rbac.RoleIdentifier{Name: "mcp-" + string(action), OrganizationID: orgID},
+			ByOrgID: map[string]rbac.OrgPermissions{
+				orgID.String(): {
+					Org: rbac.Permissions(map[string][]policy.Action{
+						rbac.ResourceMCPServerConfig.Type: {action},
+					}),
+				},
+			},
+		}
+		return dbauthz.As(context.Background(), rbac.Subject{
+			ID:    memberID.String(),
+			Roles: rbac.Roles{memberRole, role},
+			Scope: rbac.ScopeAll,
+		})
+	}
+
+	actions := []policy.Action{policy.ActionRead, policy.ActionUpdate, policy.ActionDelete, policy.ActionShare}
+	for _, action := range actions {
+		t.Run("RejectsSpoofedFilter/"+string(action), func(t *testing.T) {
+			t.Parallel()
+			db := dbmock.NewMockStore(gomock.NewController(t))
+			db.EXPECT().Wrappers().Return([]string{}).Times(1)
+			q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+
+			// Actorless context must fail even with an action in context and a permissive prepared filter.
+			_, err := q.GetAuthorizedMCPServerConfigs(
+				dbauthz.WithMCPServerConfigAction(context.Background(), action),
+				orgID,
+				permissivePreparedAuthorized{},
+			)
+			require.ErrorIs(t, err, dbauthz.ErrNoActor)
+
+			// Unprivileged member passing a permissive prepared filter must receive a re-prepared filter that denies foreign orgs.
+			unprivilegedCtx := dbauthz.WithMCPServerConfigAction(dbauthz.As(context.Background(), rbac.Subject{
+				ID:    memberID.String(),
+				Roles: rbac.Roles{memberRole},
+				Scope: rbac.ScopeAll,
+			}), action)
+			foreignCfg := rbac.ResourceMCPServerConfig.InOrg(foreignOrgID)
+			db.EXPECT().GetAuthorizedMCPServerConfigs(gomock.Any(), foreignOrgID, gomock.Any()).DoAndReturn(
+				func(_ context.Context, _ uuid.UUID, prep rbac.PreparedAuthorized) ([]database.MCPServerConfig, error) {
+					require.NotNil(t, prep)
+					_, isSpoofed := prep.(permissivePreparedAuthorized)
+					require.False(t, isSpoofed, "spoofed PreparedAuthorized must not be forwarded to db")
+					require.Error(t, prep.Authorize(unprivilegedCtx, foreignCfg))
+					sqlWhere, compileErr := prep.CompileToSQL(unprivilegedCtx, regosql.ConvertConfig{VariableConverter: regosql.MCPServerConfigConverter()})
+					require.NoError(t, compileErr)
+					require.NotEqual(t, "TRUE", sqlWhere)
+					return []database.MCPServerConfig{}, nil
+				},
+			).Times(1)
+
+			got, err := q.GetAuthorizedMCPServerConfigs(unprivilegedCtx, foreignOrgID, permissivePreparedAuthorized{})
+			require.NoError(t, err)
+			require.Empty(t, got)
+		})
+
+		t.Run("AllowsMatchingSingleActionRole/"+string(action), func(t *testing.T) {
+			t.Parallel()
+			db := dbmock.NewMockStore(gomock.NewController(t))
+			db.EXPECT().Wrappers().Return([]string{}).Times(1)
+			q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+
+			ctx := dbauthz.WithMCPServerConfigAction(singleActionCtx(action), action)
+			orgCfg := rbac.ResourceMCPServerConfig.InOrg(orgID)
+			foreignCfg := rbac.ResourceMCPServerConfig.InOrg(foreignOrgID)
+			db.EXPECT().GetAuthorizedMCPServerConfigs(gomock.Any(), orgID, gomock.Any()).DoAndReturn(
+				func(_ context.Context, _ uuid.UUID, prep rbac.PreparedAuthorized) ([]database.MCPServerConfig, error) {
+					require.NoError(t, prep.Authorize(ctx, orgCfg))
+					require.Error(t, prep.Authorize(ctx, foreignCfg))
+					return []database.MCPServerConfig{}, nil
+				},
+			).Times(1)
+
+			_, err := q.GetAuthorizedMCPServerConfigs(ctx, orgID, nil)
+			require.NoError(t, err)
+		})
+	}
+
+	t.Run("RejectsUnsupportedAction", func(t *testing.T) {
+		t.Parallel()
+		db := dbmock.NewMockStore(gomock.NewController(t))
+		db.EXPECT().Wrappers().Return([]string{}).Times(1)
+		q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+
+		ctx := dbauthz.WithMCPServerConfigAction(singleActionCtx(policy.ActionCreate), policy.ActionCreate)
+		_, err := q.GetAuthorizedMCPServerConfigs(ctx, orgID, nil)
+		require.ErrorContains(t, err, "unsupported mcp server config action")
 	})
 }

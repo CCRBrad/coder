@@ -80,7 +80,7 @@ func logNotAuthorizedError(ctx context.Context, logger slog.Logger, err error) e
 	internalError := new(rbac.UnauthorizedError)
 	if err != nil && xerrors.As(err, &internalError) {
 		e := new(topdown.Error)
-		if xerrors.As(err, &e) || e.Code == topdown.CancelErr {
+		if xerrors.As(err, &e) && e != nil && e.Code == topdown.CancelErr {
 			// For some reason rego changes a canceled context to a topdown.CancelErr. We
 			// expect to check for canceled context errors if the user cancels the request,
 			// so we should change the error to a context.Canceled error.
@@ -290,6 +290,7 @@ var (
 					rbac.ResourceOrganizationMember.Type:  {policy.ActionRead},
 					rbac.ResourceFile.Type:                {policy.ActionRead}, // Required to read terraform files
 					rbac.ResourceNotificationMessage.Type: {policy.ActionCreate, policy.ActionRead},
+					rbac.ResourceProvisionerJobs.Type:     {policy.ActionCreate},
 					rbac.ResourceSystem.Type:              {policy.WildcardSymbol},
 					rbac.ResourceTemplate.Type:            {policy.ActionRead, policy.ActionUpdate},
 					rbac.ResourceUser.Type:                {policy.ActionRead},
@@ -352,10 +353,10 @@ var (
 		ID:           uuid.Nil.String(),
 		Roles: rbac.Roles([]rbac.Role{
 			{
-				Identifier:  rbac.RoleIdentifier{Name: "keyrotator"},
-				DisplayName: "Key Rotator",
+				Identifier:  rbac.RoleIdentifier{Name: "keyreader"},
+				DisplayName: "Key Reader",
 				Site: rbac.Permissions(map[string][]policy.Action{
-					rbac.ResourceCryptoKey.Type: {policy.WildcardSymbol},
+					rbac.ResourceCryptoKey.Type: {policy.ActionRead},
 				}),
 				User:    []rbac.Permission{},
 				ByOrgID: map[string]rbac.OrgPermissions{},
@@ -631,6 +632,9 @@ var (
 					rbac.ResourcePrebuiltWorkspace.Type: {
 						policy.ActionUpdate, policy.ActionDelete,
 					},
+					rbac.ResourceProvisionerJobs.Type: {
+						policy.ActionCreate,
+					},
 					// Reads organization membership rows when reconciling the prebuilds user's memberships.
 					rbac.ResourceOrganizationMember.Type: {
 						policy.ActionRead,
@@ -722,8 +726,10 @@ var (
 					rbac.ResourceAiModelPrice.Type:         {policy.ActionRead, policy.ActionUpdate}, // Read: per-interception cost lookup. Update: startup price seeder.
 					rbac.ResourceAiSeat.Type:               {policy.ActionCreate},                    // Required for UpsertAISeatState.
 					rbac.ResourceAIProvider.Type:           {policy.ActionRead},                      // Required to load the provider snapshot (and per-provider keys) at startup.
+					rbac.ResourceChat.Type:                 {policy.ActionRead},                      // Required to resolve the organization of a chat.
 					rbac.ResourceGroup.Type:                {policy.ActionRead},                      // Required to read the effective group.
 					rbac.ResourceOrganization.Type:         {policy.ActionRead},                      // Required to name the organization in budget notification links and to check org membership.
+					rbac.ResourceOrganizationMember.Type:   {policy.ActionRead},                      // Required to scope budget notifications to organization admins.
 					rbac.ResourceWorkspace.Type:            {policy.ActionRead},                      // Required to resolve the organization of a workspace session token.
 				}),
 				User:    []rbac.Permission{},
@@ -1648,17 +1654,11 @@ func (q *querier) customRoleCheck(ctx context.Context, role database.CustomRole,
 		return ErrNoActor
 	}
 
-	// Org and org member permissions require an org role.
-	if role.OrganizationID.UUID == uuid.Nil && (len(role.OrgPermissions) > 0 || len(role.MemberPermissions) > 0) {
-		return xerrors.Errorf("organization and member permissions require specifying an organization id")
-	}
-
-	// Org roles can only specify org permissions; system roles can also specify orgMember ones.
-	if role.OrganizationID.UUID != uuid.Nil && (len(role.SitePermissions) > 0 || len(role.UserPermissions) > 0) {
+	// Custom roles are always organization-scoped; only system roles may specify member permissions.
+	if len(role.SitePermissions) > 0 || len(role.UserPermissions) > 0 {
 		return xerrors.Errorf("organization roles specify site or user permissions")
 	}
 
-	// For now only system roles can specify orgMember permissions.
 	if !role.IsSystem && len(role.MemberPermissions) > 0 {
 		return xerrors.Errorf("non-system roles specify member permissions")
 	}
@@ -1683,20 +1683,6 @@ func (q *querier) customRoleCheck(ctx context.Context, role database.CustomRole,
 		return xerrors.Errorf("invalid role: %w", err)
 	}
 
-	if len(rbacRole.ByOrgID) > 0 && (len(rbacRole.Site) > 0 || len(rbacRole.User) > 0) {
-		// This is a choice to keep roles simple. If we allow mixing site and org
-		// scoped perms, then knowing who can do what gets more complicated. Roles
-		// should either be entirely org-scoped or entirely unrelated to
-		// organizations.
-		return xerrors.Errorf("invalid custom role, cannot assign both org-scoped and site/user permissions at the same time")
-	}
-
-	if len(rbacRole.ByOrgID) > 1 {
-		// Again to avoid more complexity in our roles. Roles are limited to one
-		// organization.
-		return xerrors.Errorf("invalid custom role, cannot assign permissions to more than 1 org at a time")
-	}
-
 	// System roles are managed internally and may include permissions
 	// (including negative ones) that user-facing custom role APIs
 	// should reject. Still validate that the role shape and perms
@@ -1708,37 +1694,12 @@ func (q *querier) customRoleCheck(ctx context.Context, role database.CustomRole,
 	}
 
 	// Prevent escalation
-	for _, sitePerm := range rbacRole.Site {
-		err := q.customRoleEscalationCheck(ctx, act, sitePerm, rbac.Object{Type: sitePerm.ResourceType})
-		if err != nil {
-			return xerrors.Errorf("site permission: %w", err)
-		}
-	}
-
 	for orgID, perms := range rbacRole.ByOrgID {
 		for _, orgPerm := range perms.Org {
 			err := q.customRoleEscalationCheck(ctx, act, orgPerm, rbac.Object{OrgID: orgID, Type: orgPerm.ResourceType})
 			if err != nil {
 				return xerrors.Errorf("org=%q: org: %w", orgID, err)
 			}
-		}
-		for _, memberPerm := range perms.Member {
-			// The person giving the permission should still be required to have
-			// the permissions throughout the org in order to give individuals the
-			// same permission among their own resources, since the role can be given
-			// to anyone. The `Owner` is intentionally omitted from the `Object` to
-			// enforce this.
-			err := q.customRoleEscalationCheck(ctx, act, memberPerm, rbac.Object{OrgID: orgID, Type: memberPerm.ResourceType})
-			if err != nil {
-				return xerrors.Errorf("org=%q: member: %w", orgID, err)
-			}
-		}
-	}
-
-	for _, userPerm := range rbacRole.User {
-		err := q.customRoleEscalationCheck(ctx, act, userPerm, rbac.Object{Type: userPerm.ResourceType, Owner: act.ID})
-		if err != nil {
-			return xerrors.Errorf("user permission: %w", err)
 		}
 	}
 
@@ -1830,6 +1791,104 @@ func (q *querier) authorizeChatProjectMemory(ctx context.Context, action policy.
 		return err
 	}
 	return q.authorizeContext(ctx, action, memory.RBACObject(project))
+}
+
+func (q *querier) authorizeInsertProvisionerJob(ctx context.Context, arg database.InsertProvisionerJobParams) error {
+	if _, ok := ActorFromContext(ctx); !ok {
+		return ErrNoActor
+	}
+
+	err := q.authorizeContext(ctx, policy.ActionCreate, rbac.ResourceProvisionerJobs.InOrg(arg.OrganizationID))
+	if err == nil || errors.Is(err, context.Canceled) {
+		return err
+	}
+
+	switch arg.Type {
+	case database.ProvisionerJobTypeWorkspaceBuild:
+		wsObj := rbac.ResourceWorkspace.InOrg(arg.OrganizationID)
+		if arg.InitiatorID != uuid.Nil {
+			wsObj = wsObj.WithOwner(arg.InitiatorID.String())
+		}
+		var lastErr error
+		for _, action := range []policy.Action{
+			policy.ActionCreate,
+			policy.ActionUpdate,
+			policy.ActionDelete,
+			policy.ActionWorkspaceStart,
+			policy.ActionWorkspaceStop,
+		} {
+			lastErr = q.authorizeContext(ctx, action, wsObj)
+			if lastErr == nil || errors.Is(lastErr, context.Canceled) {
+				return lastErr
+			}
+		}
+		// Prebuilt workspaces may be deleted by template admins who hold
+		// prebuilt_workspace:delete rather than workspace:delete.
+		prebuiltObj := rbac.ResourcePrebuiltWorkspace.InOrg(arg.OrganizationID).
+			WithOwner(database.PrebuildsSystemUserID.String())
+		if prebuiltErr := q.authorizeContext(ctx, policy.ActionDelete, prebuiltObj); prebuiltErr == nil || errors.Is(prebuiltErr, context.Canceled) {
+			return prebuiltErr
+		}
+		return lastErr
+
+	case database.ProvisionerJobTypeTemplateVersionDryRun:
+		wsObj := rbac.ResourceWorkspace.InOrg(arg.OrganizationID)
+		if arg.InitiatorID != uuid.Nil {
+			wsObj = wsObj.WithOwner(arg.InitiatorID.String())
+		}
+		return q.authorizeContext(ctx, policy.ActionCreate, wsObj)
+
+	case database.ProvisionerJobTypeTemplateVersionImport:
+		var tmp struct {
+			TemplateID uuid.NullUUID `json:"template_id"`
+		}
+		if len(arg.Input) > 0 {
+			if err := json.Unmarshal(arg.Input, &tmp); err != nil {
+				return xerrors.Errorf("template version import unmarshal: %w", err)
+			}
+		}
+		if tmp.TemplateID.Valid {
+			tpl, err := q.db.GetTemplateByID(ctx, tmp.TemplateID.UUID)
+			if err != nil {
+				return err
+			}
+			if tpl.OrganizationID != arg.OrganizationID {
+				return NotAuthorizedError{
+					Err: xerrors.Errorf("template %s organization %s does not match job organization %s",
+						tpl.ID, tpl.OrganizationID, arg.OrganizationID),
+				}
+			}
+			return q.authorizeContext(ctx, policy.ActionCreate, tpl)
+		}
+		return q.authorizeContext(ctx, policy.ActionCreate, rbac.ResourceTemplate.InOrg(arg.OrganizationID))
+
+	default:
+		return NotAuthorizedError{
+			Err: xerrors.Errorf("unknown provisioner job type: %q", arg.Type),
+		}
+	}
+}
+
+type mcpServerConfigActionContextKey struct{}
+
+// WithMCPServerConfigAction returns a context that directs
+// GetAuthorizedMCPServerConfigs to prepare its SQL filter for action
+// (Read, Update, Delete, or Share) instead of defaulting to Read.
+func WithMCPServerConfigAction(ctx context.Context, action policy.Action) context.Context {
+	return context.WithValue(ctx, mcpServerConfigActionContextKey{}, action)
+}
+
+func mcpServerConfigActionFromContext(ctx context.Context) (policy.Action, error) {
+	action, ok := ctx.Value(mcpServerConfigActionContextKey{}).(policy.Action)
+	if !ok {
+		return policy.ActionRead, nil
+	}
+	switch action {
+	case policy.ActionRead, policy.ActionUpdate, policy.ActionDelete, policy.ActionShare:
+		return action, nil
+	default:
+		return "", xerrors.Errorf("unsupported mcp server config action %q", action)
+	}
 }
 
 func (q *querier) AcquireExternalAuthLinkRefreshLease(ctx context.Context, arg database.AcquireExternalAuthLinkRefreshLeaseParams) (database.ExternalAuthLink, error) {
@@ -3470,14 +3529,28 @@ func (q *querier) GetChatDiffStatusesByChatIDs(ctx context.Context, chatIDs []uu
 	}
 
 	actor, ok := ActorFromContext(ctx)
-	if ok && actor.Type == rbac.SubjectTypeSystemRestricted {
+	if !ok {
+		return nil, ErrNoActor
+	}
+	if actor.Type == rbac.SubjectTypeSystemRestricted {
 		return q.db.GetChatDiffStatusesByChatIDs(ctx, chatIDs)
 	}
 
-	for _, chatID := range chatIDs {
-		// Authorize read on each parent chat.
-		_, err := q.GetChatByID(ctx, chatID)
-		if err != nil {
+	uniqueIDs := slice.Unique(chatIDs)
+	chats, err := q.db.GetChatsByIDsForRunnerSync(ctx, uniqueIDs)
+	if err != nil {
+		return nil, xerrors.Errorf("fetch chats: %w", err)
+	}
+	chatsByID := make(map[uuid.UUID]database.Chat, len(chats))
+	for _, chat := range chats {
+		chatsByID[chat.ID] = chat
+	}
+	for _, chatID := range uniqueIDs {
+		chat, found := chatsByID[chatID]
+		if !found {
+			return nil, xerrors.Errorf("fetch object: %w", sql.ErrNoRows)
+		}
+		if err := q.authorizeContext(ctx, policy.ActionRead, chat); err != nil {
 			return nil, err
 		}
 	}
@@ -4506,6 +4579,14 @@ func (q *querier) GetMCPServerConfigByOrganizationAndSlug(ctx context.Context, a
 	return fetch(q.log, q.auth, q.db.GetMCPServerConfigByOrganizationAndSlug)(ctx, arg)
 }
 
+func (q *querier) GetMCPServerConfigs(ctx context.Context) ([]database.MCPServerConfig, error) {
+	// Only used by dbcrypt key rotation, which operates on every row.
+	if err := q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceSystem); err != nil {
+		return nil, err
+	}
+	return q.db.GetMCPServerConfigs(ctx)
+}
+
 func (q *querier) GetMCPServerConfigsByOrganization(ctx context.Context, organizationID uuid.UUID) ([]database.MCPServerConfig, error) {
 	prepared, err := prepareSQLFilter(ctx, q.auth, policy.ActionRead, rbac.ResourceMCPServerConfig.Type)
 	if err != nil {
@@ -4520,6 +4601,14 @@ func (q *querier) GetMCPServerUserToken(ctx context.Context, arg database.GetMCP
 
 func (q *querier) GetMCPServerUserTokenByID(ctx context.Context, id uuid.UUID) (database.MCPServerUserToken, error) {
 	return fetchWithAction(q.log, q.auth, policy.ActionReadPersonal, q.db.GetMCPServerUserTokenByID)(ctx, id)
+}
+
+func (q *querier) GetMCPServerUserTokens(ctx context.Context) ([]database.MCPServerUserToken, error) {
+	// Only used by dbcrypt key rotation, which operates on every row.
+	if err := q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceSystem); err != nil {
+		return nil, err
+	}
+	return q.db.GetMCPServerUserTokens(ctx)
 }
 
 func (q *querier) GetMCPServerUserTokensByUserID(ctx context.Context, userID uuid.UUID) ([]database.MCPServerUserToken, error) {
@@ -4884,8 +4973,7 @@ func (q *querier) GetPreviousTemplateVersion(ctx context.Context, arg database.G
 		if err := q.authorizeContext(ctx, policy.ActionRead, rbac.ResourceTemplate.InOrg(arg.OrganizationID)); err != nil {
 			return database.TemplateVersion{}, err
 		}
-	}
-	if _, err := q.GetTemplateByID(ctx, arg.TemplateID.UUID); err != nil {
+	} else if _, err := q.GetTemplateByID(ctx, arg.TemplateID.UUID); err != nil {
 		return database.TemplateVersion{}, err
 	}
 	return q.db.GetPreviousTemplateVersion(ctx, arg)
@@ -6010,13 +6098,26 @@ func (q *querier) GetWorkspaceAgentsInLatestBuildByWorkspaceID(ctx context.Conte
 }
 
 func (q *querier) GetWorkspaceAgentsInLatestBuildByWorkspaceIDs(ctx context.Context, workspaceIDs []uuid.UUID) ([]database.GetWorkspaceAgentsInLatestBuildByWorkspaceIDsRow, error) {
-	for _, workspaceID := range workspaceIDs {
-		if _, err := q.GetWorkspaceByID(ctx, workspaceID); err != nil {
-			return nil, err
-		}
+	if len(workspaceIDs) == 0 {
+		return []database.GetWorkspaceAgentsInLatestBuildByWorkspaceIDsRow{}, nil
 	}
 
-	return q.db.GetWorkspaceAgentsInLatestBuildByWorkspaceIDs(ctx, workspaceIDs)
+	uniqueIDs := slice.Unique(workspaceIDs)
+	authorizedWorkspaces, err := q.GetWorkspaces(ctx, database.GetWorkspacesParams{
+		WorkspaceIds: uniqueIDs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(authorizedWorkspaces) == 0 {
+		return []database.GetWorkspaceAgentsInLatestBuildByWorkspaceIDsRow{}, nil
+	}
+
+	authorizedIDs := make([]uuid.UUID, 0, len(authorizedWorkspaces))
+	for _, ws := range authorizedWorkspaces {
+		authorizedIDs = append(authorizedIDs, ws.ID)
+	}
+	return q.db.GetWorkspaceAgentsInLatestBuildByWorkspaceIDs(ctx, authorizedIDs)
 }
 
 func (q *querier) GetWorkspaceAppByAgentIDAndSlug(ctx context.Context, arg database.GetWorkspaceAppByAgentIDAndSlugParams) (database.WorkspaceApp, error) {
@@ -6819,14 +6920,16 @@ func (q *querier) InsertProjectSkill(ctx context.Context, arg database.InsertPro
 }
 
 func (q *querier) InsertProvisionerJob(ctx context.Context, arg database.InsertProvisionerJobParams) (database.ProvisionerJob, error) {
-	// TODO: Remove this once we have a proper rbac check for provisioner jobs.
-	// Details in https://github.com/coder/coder/issues/16160
+	if err := q.authorizeInsertProvisionerJob(ctx, arg); err != nil {
+		return database.ProvisionerJob{}, err
+	}
 	return q.db.InsertProvisionerJob(ctx, arg)
 }
 
 func (q *querier) InsertProvisionerJobLogs(ctx context.Context, arg database.InsertProvisionerJobLogsParams) ([]database.ProvisionerJobLog, error) {
-	// TODO: Remove this once we have a proper rbac check for provisioner jobs.
-	// Details in https://github.com/coder/coder/issues/16160
+	if err := q.authorizeContext(ctx, policy.ActionUpdate, rbac.ResourceProvisionerJobs); err != nil {
+		return nil, err
+	}
 	return q.db.InsertProvisionerJobLogs(ctx, arg)
 }
 
@@ -7021,12 +7124,25 @@ func (q *querier) InsertWorkspaceAgentDevcontainers(ctx context.Context, arg dat
 }
 
 func (q *querier) InsertWorkspaceAgentLogSources(ctx context.Context, arg database.InsertWorkspaceAgentLogSourcesParams) ([]database.WorkspaceAgentLogSource, error) {
-	// TODO: This is used by the agent, should we have an rbac check here?
+	err := q.authorizeWorkspaceByAgentID(ctx, arg.WorkspaceAgentID, policy.ActionUpdate)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			if actor, ok := ActorFromContext(ctx); ok && actor.Type == rbac.SubjectTypeProvisionerd {
+				if sysErr := q.authorizeContext(ctx, policy.ActionCreate, rbac.ResourceSystem); sysErr != nil {
+					return nil, sysErr
+				}
+				return q.db.InsertWorkspaceAgentLogSources(ctx, arg)
+			}
+		}
+		return nil, err
+	}
 	return q.db.InsertWorkspaceAgentLogSources(ctx, arg)
 }
 
 func (q *querier) InsertWorkspaceAgentLogs(ctx context.Context, arg database.InsertWorkspaceAgentLogsParams) ([]database.WorkspaceAgentLog, error) {
-	// TODO: This is used by the agent, should we have an rbac check here?
+	if err := q.authorizeWorkspaceByAgentID(ctx, arg.AgentID, policy.ActionUpdate); err != nil {
+		return nil, err
+	}
 	return q.db.InsertWorkspaceAgentLogs(ctx, arg)
 }
 
@@ -8257,6 +8373,30 @@ func (q *querier) UpdateEncryptedChatMCPServerHeaders(ctx context.Context, arg d
 	return q.db.UpdateEncryptedChatMCPServerHeaders(ctx, arg)
 }
 
+func (q *querier) UpdateEncryptedCryptoKey(ctx context.Context, arg database.UpdateEncryptedCryptoKeyParams) (database.CryptoKey, error) {
+	// Only used by dbcrypt key rotation, which operates on every row.
+	if err := q.authorizeContext(ctx, policy.ActionUpdate, rbac.ResourceSystem); err != nil {
+		return database.CryptoKey{}, err
+	}
+	return q.db.UpdateEncryptedCryptoKey(ctx, arg)
+}
+
+func (q *querier) UpdateEncryptedMCPServerConfigSecrets(ctx context.Context, arg database.UpdateEncryptedMCPServerConfigSecretsParams) (database.MCPServerConfig, error) {
+	// Only used by dbcrypt key rotation, which operates on every row.
+	if err := q.authorizeContext(ctx, policy.ActionUpdate, rbac.ResourceSystem); err != nil {
+		return database.MCPServerConfig{}, err
+	}
+	return q.db.UpdateEncryptedMCPServerConfigSecrets(ctx, arg)
+}
+
+func (q *querier) UpdateEncryptedMCPServerUserToken(ctx context.Context, arg database.UpdateEncryptedMCPServerUserTokenParams) (database.MCPServerUserToken, error) {
+	// Only used by dbcrypt key rotation, which operates on every row.
+	if err := q.authorizeContext(ctx, policy.ActionUpdate, rbac.ResourceSystem); err != nil {
+		return database.MCPServerUserToken{}, err
+	}
+	return q.db.UpdateEncryptedMCPServerUserToken(ctx, arg)
+}
+
 func (q *querier) UpdateEncryptedUserAIProviderKey(ctx context.Context, arg database.UpdateEncryptedUserAIProviderKeyParams) (database.UserAIProviderKey, error) {
 	// Encrypted user-owned provider keys can be rewritten on any row so
 	// dbcrypt rotation can move every key to a new digest. This is a
@@ -8500,10 +8640,16 @@ func (q *querier) UpdatePresetPrebuildStatus(ctx context.Context, arg database.U
 		return err
 	}
 
-	// TODO: This does not check the acl list on the template. Should it?
-	object := rbac.ResourceTemplate.
-		WithID(preset.TemplateID.UUID).
-		InOrg(preset.OrganizationID)
+	var object rbac.Objecter
+	if preset.TemplateID.Valid {
+		tpl, err := q.db.GetTemplateByID(ctx, preset.TemplateID.UUID)
+		if err != nil {
+			return err
+		}
+		object = tpl
+	} else {
+		object = rbac.ResourceTemplate.InOrg(preset.OrganizationID)
+	}
 
 	err = q.authorizeContext(ctx, policy.ActionUpdate, object)
 	if err != nil {
@@ -10047,16 +10193,16 @@ func (q *querier) ListAuthorizedAIBridgeClients(ctx context.Context, arg databas
 	return q.ListAIBridgeClients(ctx, arg)
 }
 
-func (q *querier) ListAuthorizedAIBridgeSessions(ctx context.Context, arg database.ListAIBridgeSessionsParams, prepared rbac.PreparedAuthorized) ([]database.ListAIBridgeSessionsRow, error) {
-	return q.db.ListAuthorizedAIBridgeSessions(ctx, arg, prepared)
+func (q *querier) ListAuthorizedAIBridgeSessions(ctx context.Context, arg database.ListAIBridgeSessionsParams, _ rbac.PreparedAuthorized) ([]database.ListAIBridgeSessionsRow, error) {
+	return q.ListAIBridgeSessions(ctx, arg)
 }
 
-func (q *querier) CountAuthorizedAIBridgeSessions(ctx context.Context, arg database.CountAIBridgeSessionsParams, prepared rbac.PreparedAuthorized) (int64, error) {
-	return q.db.CountAuthorizedAIBridgeSessions(ctx, arg, prepared)
+func (q *querier) CountAuthorizedAIBridgeSessions(ctx context.Context, arg database.CountAIBridgeSessionsParams, _ rbac.PreparedAuthorized) (int64, error) {
+	return q.CountAIBridgeSessions(ctx, arg)
 }
 
-func (q *querier) ListAuthorizedAIBridgeSessionThreads(ctx context.Context, arg database.ListAIBridgeSessionThreadsParams, prepared rbac.PreparedAuthorized) ([]database.ListAIBridgeSessionThreadsRow, error) {
-	return q.db.ListAuthorizedAIBridgeSessionThreads(ctx, arg, prepared)
+func (q *querier) ListAuthorizedAIBridgeSessionThreads(ctx context.Context, arg database.ListAIBridgeSessionThreadsParams, _ rbac.PreparedAuthorized) ([]database.ListAIBridgeSessionThreadsRow, error) {
+	return q.ListAIBridgeSessionThreads(ctx, arg)
 }
 
 func (q *querier) DeleteOldChatFiles(ctx context.Context, arg database.DeleteOldChatFilesParams) (int64, error) {
@@ -10081,18 +10227,30 @@ func (q *querier) GetAuthorizedChats(ctx context.Context, arg database.GetChatsP
 	return q.GetChats(ctx, arg)
 }
 
-func (q *querier) GetAuthorizedChatsByChatFileID(ctx context.Context, fileID uuid.UUID, prepared rbac.PreparedAuthorized) ([]database.Chat, error) {
-	return q.db.GetAuthorizedChatsByChatFileID(ctx, fileID, prepared)
+func (q *querier) GetAuthorizedChatsByChatFileID(ctx context.Context, fileID uuid.UUID, _ rbac.PreparedAuthorized) ([]database.Chat, error) {
+	prep, err := prepareSQLFilter(ctx, q.auth, policy.ActionRead, rbac.ResourceChat.Type)
+	if err != nil {
+		return nil, xerrors.Errorf("(dev error) prepare sql filter: %w", err)
+	}
+	return q.db.GetAuthorizedChatsByChatFileID(ctx, fileID, prep)
 }
 
-func (q *querier) GetAuthorizedChatModelConfigs(ctx context.Context, organizationID uuid.UUID, prepared rbac.PreparedAuthorized) ([]database.ChatModelConfig, error) {
-	return q.db.GetAuthorizedChatModelConfigs(ctx, organizationID, prepared)
+func (q *querier) GetAuthorizedChatModelConfigs(ctx context.Context, organizationID uuid.UUID, _ rbac.PreparedAuthorized) ([]database.ChatModelConfig, error) {
+	return q.GetChatModelConfigs(ctx, organizationID)
 }
 
-func (q *querier) GetAuthorizedMCPServerConfigs(ctx context.Context, organizationID uuid.UUID, prepared rbac.PreparedAuthorized) ([]database.MCPServerConfig, error) {
+func (q *querier) GetAuthorizedMCPServerConfigs(ctx context.Context, organizationID uuid.UUID, _ rbac.PreparedAuthorized) ([]database.MCPServerConfig, error) {
+	action, err := mcpServerConfigActionFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	prepared, err := prepareSQLFilter(ctx, q.auth, action, rbac.ResourceMCPServerConfig.Type)
+	if err != nil {
+		return nil, xerrors.Errorf("prepare sql filter: %w", err)
+	}
 	return q.db.GetAuthorizedMCPServerConfigs(ctx, organizationID, prepared)
 }
 
-func (q *querier) GetAuthorizedOrganizationSkillMetadata(ctx context.Context, organizationID uuid.UUID, prepared rbac.PreparedAuthorized) ([]database.ListOrganizationSkillMetadataByOrganizationIDRow, error) {
-	return q.db.GetAuthorizedOrganizationSkillMetadata(ctx, organizationID, prepared)
+func (q *querier) GetAuthorizedOrganizationSkillMetadata(ctx context.Context, organizationID uuid.UUID, _ rbac.PreparedAuthorized) ([]database.ListOrganizationSkillMetadataByOrganizationIDRow, error) {
+	return q.ListOrganizationSkillMetadataByOrganizationID(ctx, organizationID)
 }

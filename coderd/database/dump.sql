@@ -1521,6 +1521,23 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION protect_system_users() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+	IF OLD.is_system THEN
+		IF TG_OP = 'UPDATE' AND (to_jsonb(OLD) - ARRAY['last_seen_at', 'updated_at']) = (to_jsonb(NEW) - ARRAY['last_seen_at', 'updated_at']) THEN
+			RETURN NEW;
+		END IF;
+		RAISE EXCEPTION 'Cannot modify or delete system users';
+	END IF;
+	IF TG_OP = 'DELETE' THEN
+		RETURN OLD;
+	END IF;
+	RETURN NEW;
+END;
+$$;
+
 CREATE FUNCTION provisioner_tagset_contains(provisioner_tags tagset, job_tags tagset) RETURNS boolean
     LANGUAGE plpgsql
     AS $$
@@ -2800,7 +2817,6 @@ CREATE VIEW group_members_expanded AS
  SELECT users.id AS user_id,
     users.email AS user_email,
     users.username AS user_username,
-    users.hashed_password AS user_hashed_password,
     users.created_at AS user_created_at,
     users.updated_at AS user_updated_at,
     users.status AS user_status,
@@ -2821,6 +2837,8 @@ CREATE VIEW group_members_expanded AS
      JOIN users ON ((users.id = all_members.user_id)))
      JOIN groups ON ((groups.id = all_members.group_id)))
   WHERE (users.deleted = false);
+
+COMMENT ON VIEW group_members_expanded IS 'Joins group members with user information, organization ID, group name. Includes both regular group members and organization members (as part of the "Everyone" group).';
 
 CREATE TABLE inbox_notifications (
     id uuid NOT NULL,
@@ -5503,6 +5521,8 @@ CREATE TRIGGER trigger_insert_apikeys BEFORE INSERT ON api_keys FOR EACH ROW EXE
 CREATE TRIGGER trigger_insert_organization_system_roles AFTER INSERT ON organizations FOR EACH ROW EXECUTE FUNCTION insert_organization_system_roles();
 
 CREATE TRIGGER trigger_nullify_next_start_at_on_workspace_autostart_modificati AFTER UPDATE ON workspaces FOR EACH ROW EXECUTE FUNCTION nullify_next_start_at_on_workspace_autostart_modification();
+
+CREATE TRIGGER trigger_protect_system_users BEFORE DELETE OR UPDATE ON users FOR EACH ROW WHEN ((old.is_system = true)) EXECUTE FUNCTION protect_system_users();
 
 CREATE TRIGGER trigger_set_chat_message_revision_on_insert BEFORE INSERT ON chat_messages FOR EACH ROW EXECUTE FUNCTION set_chat_message_revision_before();
 

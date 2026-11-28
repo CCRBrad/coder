@@ -1,3 +1,13 @@
+-- GetMCPServerConfigs is used by dbcrypt key rotation. Request paths should
+-- use organization-scoped lookups instead of this bulk accessor.
+-- name: GetMCPServerConfigs :many
+SELECT
+    *
+FROM
+    mcp_server_configs
+ORDER BY
+    id ASC;
+
 -- name: GetMCPServerConfigByID :one
 SELECT
     *
@@ -198,11 +208,38 @@ SET
 WHERE
     id = @id::uuid;
 
+-- name: UpdateEncryptedMCPServerConfigSecrets :one
+UPDATE
+    mcp_server_configs
+SET
+    oauth2_client_secret = @oauth2_client_secret::text,
+    oauth2_client_secret_key_id = sqlc.narg('oauth2_client_secret_key_id')::text,
+    api_key_value = @api_key_value::text,
+    api_key_value_key_id = sqlc.narg('api_key_value_key_id')::text,
+    custom_headers = @custom_headers::text,
+    custom_headers_key_id = sqlc.narg('custom_headers_key_id')::text,
+    signing_secret = @signing_secret::text,
+    signing_secret_key_id = sqlc.narg('signing_secret_key_id')::text
+WHERE
+    id = @id::uuid
+RETURNING
+    *;
+
 -- name: DeleteMCPServerConfigByID :exec
 DELETE FROM
     mcp_server_configs
 WHERE
     id = @id::uuid;
+
+-- GetMCPServerUserTokens is used by dbcrypt key rotation. Request paths
+-- should use user-scoped lookups instead of this bulk accessor.
+-- name: GetMCPServerUserTokens :many
+SELECT
+    *
+FROM
+    mcp_server_user_tokens
+ORDER BY
+    id ASC;
 
 -- name: GetMCPServerUserToken :one
 SELECT
@@ -279,6 +316,19 @@ SET
 WHERE
     id = @id::uuid
     AND updated_at = @updated_at::timestamptz
+RETURNING
+    *;
+
+-- name: UpdateEncryptedMCPServerUserToken :one
+UPDATE
+    mcp_server_user_tokens
+SET
+    access_token = @access_token::text,
+    access_token_key_id = sqlc.narg('access_token_key_id')::text,
+    refresh_token = @refresh_token::text,
+    refresh_token_key_id = sqlc.narg('refresh_token_key_id')::text
+WHERE
+    id = @id::uuid
 RETURNING
     *;
 

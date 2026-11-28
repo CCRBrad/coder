@@ -120,11 +120,11 @@ WHERE
 	(
 		(
 			@allow_access_url :: bool = true AND
-			url SIMILAR TO '[^:]*://' || @hostname :: text || '([:/]%)*'
+			url SIMILAR TO '[^:]*://' || replace(@hostname :: text, '_', '\_') || '([:/]%)*' ESCAPE '\'
 		) OR
 		(
 			@allow_wildcard_hostname :: bool = true AND
-			@hostname :: text LIKE replace(wildcard_hostname, '*', '%')
+			@hostname :: text LIKE replace(replace(replace(replace(wildcard_hostname, '\', '\\'), '%', '\%'), '_', '\_'), '*', '%') ESCAPE '\'
 		)
 	)
 LIMIT
