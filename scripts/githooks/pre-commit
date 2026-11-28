@@ -37,9 +37,15 @@ while IFS= read -r var; do
 	unset "$var"
 done < <(git rev-parse --local-env-vars)
 
-# In linked worktrees, set worktree-scoped hooksPath to override shared config.
+# In linked worktrees, enable worktree config and set worktree-scoped hooksPath
+# to override shared config, and disable Go VCS stamping to avoid git exit 128
+# when .git is a pointer file.
 if [[ "$(git rev-parse --git-dir)" != "$(git rev-parse --git-common-dir)" ]]; then
-	git config --worktree core.hooksPath scripts/githooks
+	git config extensions.worktreeConfig true 2>/dev/null || true
+	git config --worktree core.hooksPath scripts/githooks 2>/dev/null || true
+	if [[ ${GOFLAGS:-} != *-buildvcs* ]]; then
+		export GOFLAGS="${GOFLAGS:+${GOFLAGS} }-buildvcs=false"
+	fi
 fi
 
 # Explicit opt-in/opt-out via git config (overrides allowlist).
