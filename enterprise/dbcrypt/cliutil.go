@@ -646,11 +646,15 @@ func rotateMCPServerConfigs(ctx context.Context, log slog.Logger, cryptDB databa
 			continue
 		}
 		if _, err := cryptDB.UpdateEncryptedMCPServerConfigSecrets(ctx, database.UpdateEncryptedMCPServerConfigSecretsParams{
-			ID:                 cfg.ID,
-			OAuth2ClientSecret: cfg.OAuth2ClientSecret,
-			APIKeyValue:        cfg.APIKeyValue,
-			CustomHeaders:      cfg.CustomHeaders,
-			SigningSecret:      cfg.SigningSecret,
+			ID:                      cfg.ID,
+			OAuth2ClientSecret:      cfg.OAuth2ClientSecret,
+			OAuth2ClientSecretKeyID: sql.NullString{},
+			APIKeyValue:             cfg.APIKeyValue,
+			APIKeyValueKeyID:        sql.NullString{},
+			CustomHeaders:           cfg.CustomHeaders,
+			CustomHeadersKeyID:      sql.NullString{},
+			SigningSecret:           cfg.SigningSecret,
+			SigningSecretKeyID:      sql.NullString{},
 		}); err != nil {
 			if xerrors.Is(err, sql.ErrNoRows) {
 				log.Debug(ctx, "skipping deleted mcp server config", slog.F("mcp_server_config_id", cfg.ID), slog.F("slug", cfg.Slug))
@@ -678,11 +682,15 @@ func decryptMCPServerConfigs(ctx context.Context, log slog.Logger, cryptDB datab
 			continue
 		}
 		if _, err := cryptDB.UpdateEncryptedMCPServerConfigSecrets(ctx, database.UpdateEncryptedMCPServerConfigSecretsParams{
-			ID:                 cfg.ID,
-			OAuth2ClientSecret: cfg.OAuth2ClientSecret,
-			APIKeyValue:        cfg.APIKeyValue,
-			CustomHeaders:      cfg.CustomHeaders,
-			SigningSecret:      cfg.SigningSecret,
+			ID:                      cfg.ID,
+			OAuth2ClientSecret:      cfg.OAuth2ClientSecret,
+			OAuth2ClientSecretKeyID: sql.NullString{},
+			APIKeyValue:             cfg.APIKeyValue,
+			APIKeyValueKeyID:        sql.NullString{},
+			CustomHeaders:           cfg.CustomHeaders,
+			CustomHeadersKeyID:      sql.NullString{},
+			SigningSecret:           cfg.SigningSecret,
+			SigningSecretKeyID:      sql.NullString{},
 		}); err != nil {
 			if xerrors.Is(err, sql.ErrNoRows) {
 				log.Debug(ctx, "skipping deleted mcp server config", slog.F("mcp_server_config_id", cfg.ID), slog.F("slug", cfg.Slug))
@@ -708,9 +716,11 @@ func rotateMCPServerUserTokens(ctx context.Context, log slog.Logger, cryptDB dat
 			continue
 		}
 		if _, err := cryptDB.UpdateEncryptedMCPServerUserToken(ctx, database.UpdateEncryptedMCPServerUserTokenParams{
-			ID:           tok.ID,
-			AccessToken:  tok.AccessToken,
-			RefreshToken: tok.RefreshToken,
+			ID:                tok.ID,
+			AccessToken:       tok.AccessToken,
+			AccessTokenKeyID:  sql.NullString{},
+			RefreshToken:      tok.RefreshToken,
+			RefreshTokenKeyID: sql.NullString{},
 		}); err != nil {
 			if xerrors.Is(err, sql.ErrNoRows) {
 				log.Debug(ctx, "skipping deleted mcp server user token", slog.F("token_id", tok.ID), slog.F("mcp_server_config_id", tok.MCPServerConfigID), slog.F("user_id", tok.UserID))
@@ -735,9 +745,11 @@ func decryptMCPServerUserTokens(ctx context.Context, log slog.Logger, cryptDB da
 			continue
 		}
 		if _, err := cryptDB.UpdateEncryptedMCPServerUserToken(ctx, database.UpdateEncryptedMCPServerUserTokenParams{
-			ID:           tok.ID,
-			AccessToken:  tok.AccessToken,
-			RefreshToken: tok.RefreshToken,
+			ID:                tok.ID,
+			AccessToken:       tok.AccessToken,
+			AccessTokenKeyID:  sql.NullString{},
+			RefreshToken:      tok.RefreshToken,
+			RefreshTokenKeyID: sql.NullString{},
 		}); err != nil {
 			if xerrors.Is(err, sql.ErrNoRows) {
 				log.Debug(ctx, "skipping deleted mcp server user token", slog.F("token_id", tok.ID), slog.F("mcp_server_config_id", tok.MCPServerConfigID), slog.F("user_id", tok.UserID))

@@ -183,57 +183,55 @@ func (s *MethodTestSuite) Subtest(testCaseF func(db database.Store, check *expec
 	return s.SubtestWithDB(db, testCaseF)
 }
 
-var (
-	// noActorCheckedMethods lists empty-Asserts methods in dbauthz that already
-	// enforce ActorFromContext (either via prepareSQLFilter or explicit checks)
-	// and must fail with dbauthz.ErrNoActor when called without an actor.
-	noActorCheckedMethods = []string{
-		"GetAuthorizedWorkspaces",
-		"GetAuthorizedTemplates",
-		"GetDefaultChatModelConfig",
-		// Already-actor-guarded SQL-filtered methods:
-		"GetTemplatesWithFilter",
-		"GetWorkspaces",
-		"GetWorkspacesAndAgentsByOwnerID",
-		"GetAuthorizedWorkspacesAndAgentsByOwnerID",
-		"GetUsers",
-		"GetAuthorizedUsers",
-		"GetChats",
-		"GetAuthorizedChats",
-		"GetChatModelConfigs",
-		"GetMCPServerConfigsByOrganization",
-		"ListOrganizationSkillMetadataByOrganizationID",
-		"ListAIBridgeModels",
-		"ListAuthorizedAIBridgeModels",
-		"ListAIBridgeClients",
-		"ListAuthorizedAIBridgeClients",
-		"ListAIBridgeSessions",
-		"CountAIBridgeSessions",
-		"ListAIBridgeSessionThreads",
-		// 7 *Authorized* methods hardened in T-0011:
-		"ListAuthorizedAIBridgeSessions",
-		"CountAuthorizedAIBridgeSessions",
-		"ListAuthorizedAIBridgeSessionThreads",
-		"GetAuthorizedChatsByChatFileID",
-		"GetAuthorizedChatModelConfigs",
-		"GetAuthorizedMCPServerConfigs",
-		"GetAuthorizedOrganizationSkillMetadata",
-		// SQL-filtered batch workspace lookup:
-		"GetWorkspaceAgentsInLatestBuildByWorkspaceIDs",
-		// Already-actor-guarded deployment-wide chat config reads:
-		"GetChatAdvisorConfig",
-		"GetChatAutoArchiveDays",
-		"GetChatDebugLoggingAllowUsers",
-		"GetChatDebugRetentionDays",
-		"GetChatDesktopEnabled",
-		"GetChatIncludeDefaultSystemPrompt",
-		"GetChatPersonalModelOverridesEnabled",
-		"GetChatRetentionDays",
-		"GetChatSystemPrompt",
-		"GetChatSystemPromptConfig",
-		"GetChatWorkspaceTTL",
-	}
-)
+// noActorCheckedMethods lists empty-Asserts methods in dbauthz that already
+// enforce ActorFromContext (either via prepareSQLFilter or explicit checks)
+// and must fail with dbauthz.ErrNoActor when called without an actor.
+var noActorCheckedMethods = []string{
+	"GetAuthorizedWorkspaces",
+	"GetAuthorizedTemplates",
+	"GetDefaultChatModelConfig",
+	// Already-actor-guarded SQL-filtered methods:
+	"GetTemplatesWithFilter",
+	"GetWorkspaces",
+	"GetWorkspacesAndAgentsByOwnerID",
+	"GetAuthorizedWorkspacesAndAgentsByOwnerID",
+	"GetUsers",
+	"GetAuthorizedUsers",
+	"GetChats",
+	"GetAuthorizedChats",
+	"GetChatModelConfigs",
+	"GetMCPServerConfigsByOrganization",
+	"ListOrganizationSkillMetadataByOrganizationID",
+	"ListAIBridgeModels",
+	"ListAuthorizedAIBridgeModels",
+	"ListAIBridgeClients",
+	"ListAuthorizedAIBridgeClients",
+	"ListAIBridgeSessions",
+	"CountAIBridgeSessions",
+	"ListAIBridgeSessionThreads",
+	// 7 *Authorized* methods hardened in T-0011:
+	"ListAuthorizedAIBridgeSessions",
+	"CountAuthorizedAIBridgeSessions",
+	"ListAuthorizedAIBridgeSessionThreads",
+	"GetAuthorizedChatsByChatFileID",
+	"GetAuthorizedChatModelConfigs",
+	"GetAuthorizedMCPServerConfigs",
+	"GetAuthorizedOrganizationSkillMetadata",
+	// SQL-filtered batch workspace lookup:
+	"GetWorkspaceAgentsInLatestBuildByWorkspaceIDs",
+	// Already-actor-guarded deployment-wide chat config reads:
+	"GetChatAdvisorConfig",
+	"GetChatAutoArchiveDays",
+	"GetChatDebugLoggingAllowUsers",
+	"GetChatDebugRetentionDays",
+	"GetChatDesktopEnabled",
+	"GetChatIncludeDefaultSystemPrompt",
+	"GetChatPersonalModelOverridesEnabled",
+	"GetChatRetentionDays",
+	"GetChatSystemPrompt",
+	"GetChatSystemPromptConfig",
+	"GetChatWorkspaceTTL",
+}
 
 // SubtestWithDB is a helper function that returns a function that can be passed to
 // s.Run(). This function will run the test case for the method that is being
