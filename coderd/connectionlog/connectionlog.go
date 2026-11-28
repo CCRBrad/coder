@@ -55,7 +55,8 @@ func (m *FakeConnectionLogger) Upsert(_ context.Context, clog database.UpsertCon
 
 func (m *FakeConnectionLogger) Contains(t interface {
 	Logf(format string, args ...any)
-}, expected database.UpsertConnectionLogParams) bool {
+}, expected database.UpsertConnectionLogParams,
+) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for idx, cl := range m.upsertions {

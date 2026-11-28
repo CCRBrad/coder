@@ -802,7 +802,7 @@ externalAuthLoop:
 }
 
 // IsAuthorized validates a given Coder API key and returns the user ID to which it belongs (if valid).
-// It also returns the organization the request resolves to, as determined by [Server.resolveOrganization], and
+// It also returns the organization the request resolves to, as determined by [Server.ResolveOrganization], and
 // rejects the request when that resolution fails.
 //
 // SECURITY: KeyId-only delegated requests skip the key-secret check ONLY when
@@ -875,7 +875,7 @@ func (s *Server) IsAuthorized(ctx context.Context, in *proto.IsAuthorizedRequest
 	}
 
 	// Key scope permits AI Gateway access.
-	if !hasAIGatewayScope(key, delegated) {
+	if !hasAIGatewayScope(key) && !(delegated && isDelegatedChatdSessionKey(key)) {
 		return nil, ErrInvalidKey
 	}
 
@@ -926,7 +926,7 @@ func (s *Server) IsAuthorized(ctx context.Context, in *proto.IsAuthorizedRequest
 		}
 	}
 
-	org, err := s.resolveOrganization(ctx, user.ID, orgResolverInput{
+	org, err := s.ResolveOrganization(ctx, user.ID, OrgResolverInput{
 		WorkspaceID: workspaceID,
 		ChatID:      chatID,
 	})
@@ -946,20 +946,18 @@ func (s *Server) now() time.Time {
 	return quartz.NewReal().Now()
 }
 
-func hasAIGatewayScope(key database.APIKey, delegated bool) bool {
-	if key.Scopes.Has(database.ApiKeyScopeCoderAll) ||
+func hasAIGatewayScope(key database.APIKey) bool {
+	return key.Scopes.Has(database.ApiKeyScopeCoderAll) ||
 		key.Scopes.Has(database.ApiKeyScopeAibridgeInterceptionCreate) ||
-		key.Scopes.Has(database.ApiKeyScopeAibridgeInterception) {
-		return true
-	}
+		key.Scopes.Has(database.ApiKeyScopeAibridgeInterception)
+}
+
+func isDelegatedChatdSessionKey(key database.APIKey) bool {
 	// chatd mints per-user synthetic attribution keys with minimal
 	// api_key:read scope for in-process delegated requests only.
-	if delegated && key.LoginType != database.LoginTypeToken &&
+	return key.LoginType != database.LoginTypeToken &&
 		key.TokenName == "chatd_"+key.UserID.String()+"_session_token" &&
-		key.Scopes.Has(database.ApiKeyScopeApiKeyRead) {
-		return true
-	}
-	return false
+		key.Scopes.Has(database.ApiKeyScopeApiKeyRead)
 }
 
 // workspaceAttribution parses the workspace UUID from a strict server-minted

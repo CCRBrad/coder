@@ -1,11 +1,13 @@
 package cachecompress
 
 import (
+	"bufio"
 	"bytes"
 	"compress/flate"
 	"compress/gzip"
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3/sloggers/slogtest"
 	"github.com/coder/coder/v2/testutil"
@@ -271,6 +274,19 @@ func (w *writeHeaderCountingResponseWriter) WriteHeader(statusCode int) {
 	w.ResponseWriter.WriteHeader(statusCode)
 }
 
+func (w *writeHeaderCountingResponseWriter) Flush() {
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (w *writeHeaderCountingResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if hijacker, ok := w.ResponseWriter.(http.Hijacker); ok {
+		return hijacker.Hijack()
+	}
+	return nil, nil, xerrors.New("underlying ResponseWriter does not implement http.Hijacker")
+}
+
 func TestServeRef_FallbackOnMissingCacheFile(t *testing.T) {
 	t.Parallel()
 
@@ -309,4 +325,3 @@ func TestServeRef_FallbackOnMissingCacheFile(t *testing.T) {
 	require.Empty(t, rec.Header().Get("Content-Encoding"))
 	require.Empty(t, rec.Header().Values("Vary"))
 }
-

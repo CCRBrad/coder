@@ -497,8 +497,11 @@ func ParsePortRange(s, e string) ([]uint16, error) {
 		return nil, xerrors.Errorf("range end port %v is less than start port %v", end, start)
 	}
 	ports := make([]uint16, 0, int(end)-int(start)+1)
-	for p := int(start); p <= int(end); p++ {
-		ports = append(ports, uint16(p))
+	for p := start; ; p++ {
+		ports = append(ports, p)
+		if p == end {
+			break
+		}
 	}
 	return ports, nil
 }
