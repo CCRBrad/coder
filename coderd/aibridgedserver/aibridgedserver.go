@@ -61,6 +61,7 @@ var (
 	ErrUnknownWorkspace          = xerrors.New("unknown workspace")
 	ErrUnknownOrganizationMember = xerrors.New("user is not a member of the workspace organization")
 	ErrNoOrganization            = xerrors.New("no organization could be resolved for the user")
+	ErrInvalidChatID             = xerrors.New("invalid chat_id")
 
 	ErrNoExternalAuthLinkFound = xerrors.New("no external auth link found")
 )
@@ -88,6 +89,7 @@ type store interface {
 	GetUserAISpendSince(ctx context.Context, arg database.GetUserAISpendSinceParams) (database.GetUserAISpendSinceRow, error)
 	GetGroupByID(ctx context.Context, id uuid.UUID) (database.Group, error)
 	GetOrganizationByID(ctx context.Context, id uuid.UUID) (database.Organization, error)
+	OrganizationMembers(ctx context.Context, arg database.OrganizationMembersParams) ([]database.OrganizationMembersRow, error)
 	GetUsers(ctx context.Context, arg database.GetUsersParams) ([]database.GetUsersRow, error)
 
 	// MCPConfigurator-related queries.
@@ -97,6 +99,7 @@ type store interface {
 	GetAPIKeyByID(ctx context.Context, id string) (database.APIKey, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (database.User, error)
 	GetWorkspaceByID(ctx context.Context, id uuid.UUID) (database.Workspace, error)
+	GetChatByID(ctx context.Context, id uuid.UUID) (database.Chat, error)
 	GetOrganizationsByUserID(ctx context.Context, arg database.GetOrganizationsByUserIDParams) ([]database.Organization, error)
 	// ProviderConfigurator-related queries. InTx wraps the provider and key
 	// reads in a single read-only transaction.
@@ -912,7 +915,21 @@ func (s *Server) IsAuthorized(ctx context.Context, in *proto.IsAuthorizedRequest
 		}
 	}
 
-	org, err := s.resolveOrganization(ctx, user.ID, orgResolverInput{WorkspaceID: workspaceID})
+	var chatID uuid.NullUUID
+	if raw := in.GetChatId(); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			return nil, xerrors.Errorf("%w %q: %s", ErrInvalidChatID, raw, err)
+		}
+		if id != uuid.Nil {
+			chatID = uuid.NullUUID{UUID: id, Valid: true}
+		}
+	}
+
+	org, err := s.resolveOrganization(ctx, user.ID, orgResolverInput{
+		WorkspaceID: workspaceID,
+		ChatID:      chatID,
+	})
 	if err != nil {
 		s.logger.Warn(ctx, "failed to resolve request organization", slog.F("key_id", keyID), slog.F("user_id", user.ID), slog.Error(err))
 		return nil, err

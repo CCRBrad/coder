@@ -3354,6 +3354,97 @@ func TestBudgetNotificationAuthorized(t *testing.T) {
 	require.Equal(t, org.Name, sent[0].Labels["organization_name"])
 }
 
+// TestBudgetNotificationAdminsAuthorized exercises org-scoped admin budget
+// notifications end-to-end against a real database through dbauthz as
+// subjectAibridged, verifying that deployment owners and same-org user admins
+// are notified while user admins from other organizations are excluded.
+func TestBudgetNotificationAdminsAuthorized(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitLong)
+	logger := testutil.Logger(t)
+
+	rawDB, _ := dbtestutil.NewDB(t)
+	authzDB := dbauthz.New(rawDB, rbac.NewStrictAuthorizer(prometheus.NewRegistry()), logger, coderdtest.AccessControlStorePointer())
+
+	orgA := dbgen.Organization(t, rawDB, database.Organization{})
+	orgB := dbgen.Organization(t, rawDB, database.Organization{})
+
+	user := dbgen.User(t, rawDB, database.User{})
+	dbgen.OrganizationMember(t, rawDB, database.OrganizationMember{OrganizationID: orgA.ID, UserID: user.ID})
+
+	owner := dbgen.User(t, rawDB, database.User{RBACRoles: []string{codersdk.RoleOwner}})
+	orgAAdmin := dbgen.User(t, rawDB, database.User{RBACRoles: []string{codersdk.RoleUserAdmin}})
+	dbgen.OrganizationMember(t, rawDB, database.OrganizationMember{OrganizationID: orgA.ID, UserID: orgAAdmin.ID})
+	orgBAdmin := dbgen.User(t, rawDB, database.User{RBACRoles: []string{codersdk.RoleUserAdmin}})
+	dbgen.OrganizationMember(t, rawDB, database.OrganizationMember{OrganizationID: orgB.ID, UserID: orgBAdmin.ID})
+
+	group := dbgen.Group(t, rawDB, database.Group{OrganizationID: orgA.ID})
+	dbgen.GroupMember(t, rawDB, database.GroupMemberTable{UserID: user.ID, GroupID: group.ID})
+
+	_, err := rawDB.UpsertGroupAIBudget(ctx, database.UpsertGroupAIBudgetParams{
+		GroupID:          group.ID,
+		SpendLimitMicros: 1_800,
+	})
+	require.NoError(t, err)
+
+	const provider, model = "anthropic", "claude-sonnet-4-6"
+	priceSeed, err := json.Marshal([]map[string]any{{
+		"provider":          provider,
+		"model":             model,
+		"input_price":       3_000_000,
+		"output_price":      6_000_000,
+		"cache_read_price":  300_000,
+		"cache_write_price": 4_000_000,
+	}})
+	require.NoError(t, err)
+	require.NoError(t, rawDB.UpsertAIModelPrices(ctx, database.UpsertAIModelPricesParams{Seed: priceSeed, Source: database.AIModelPriceSourceDefault}))
+
+	aiProvider := dbgen.AIProvider(t, rawDB, database.AIProvider{
+		Name: "anthropic-eu",
+		Type: database.AIProviderTypeAnthropic,
+	})
+	intc := dbgen.AIBridgeInterception(t, rawDB, database.InsertAIBridgeInterceptionParams{
+		InitiatorID:  user.ID,
+		Provider:     provider,
+		ProviderName: aiProvider.Name,
+		Model:        model,
+	}, nil)
+
+	enq := &notificationstest.FakeEnqueuer{}
+	srv, err := aibridgedserver.NewServer(ctx, aibridgedserver.Options{
+		Store:         authzDB,
+		AISeatTracker: agplaiseats.Noop{},
+		AccessURL:     "/",
+		GatewayCfg:    codersdk.AIBridgeConfig{},
+		Experiments:   requiredExperiments,
+		Enqueuer:      enq,
+		Logger:        logger,
+		Clock:         quartz.NewReal(),
+	})
+	require.NoError(t, err)
+
+	_, err = srv.RecordTokenUsage(ctx, &proto.RecordTokenUsageRequest{
+		InterceptionId:        intc.ID.String(),
+		MsgId:                 "msg_budget_admin_authz",
+		InputTokens:           100,
+		OutputTokens:          200,
+		CacheReadInputTokens:  50,
+		CacheWriteInputTokens: 10,
+		CreatedAt:             timestamppb.New(time.Date(2026, 6, 25, 14, 30, 0, 0, time.UTC)),
+	})
+	require.NoError(t, err)
+
+	adminSent := enq.Sent(notificationstest.WithTemplateID(notifications.TemplateAIBudgetWarningAdmin))
+	gotAdminIDs := make([]uuid.UUID, 0, len(adminSent))
+	for _, msg := range adminSent {
+		gotAdminIDs = append(gotAdminIDs, msg.UserID)
+	}
+	require.ElementsMatch(t, []uuid.UUID{owner.ID, orgAAdmin.ID}, gotAdminIDs)
+	require.NotContains(t, gotAdminIDs, orgBAdmin.ID)
+	require.NotContains(t, gotAdminIDs, user.ID)
+}
+
 // TestRecordTokenUsageModelPriceResolution covers which price an interception
 // snapshots when a model carries a price from the embedded book, a site-wide
 // price set through the API, a price of the interception's stored
@@ -4328,9 +4419,9 @@ func TestRecordTokenUsageBudgetAdminNotification(t *testing.T) {
 			intc := newTestInterception(uuid.New())
 			groupID := uuid.New()
 
-			admin := database.GetUsersRow{ID: uuid.New(), Username: "admin1"}
+			admin := database.GetUsersRow{ID: uuid.New(), Username: "admin1", RBACRoles: []string{codersdk.RoleOwner}}
 			// The affected user is also an admin; they must not receive the admin copy.
-			selfAdmin := database.GetUsersRow{ID: intc.InitiatorID, Username: "bob"}
+			selfAdmin := database.GetUsersRow{ID: intc.InitiatorID, Username: "bob", RBACRoles: []string{codersdk.RoleOwner}}
 
 			// Whether the limit comes from a group budget or a per-user override, the
 			// spend is attributed to the same effective group, so the group lookup and
@@ -6377,5 +6468,423 @@ func TestBudgetThreshold_BoundsPeriodEnd(t *testing.T) {
 		require.NoError(t, err)
 		sent := enq.Sent(notificationstest.WithTemplateID(notifications.TemplateAIBudgetWarningUser))
 		require.Len(t, sent, 1)
+	})
+}
+
+func TestIsAuthorized_ChatID(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name           string
+		delegated      bool
+		workspaceToken bool
+		chatID         string
+		setupMocks     func(db *dbmock.MockStore, userID, orgID, workspaceID, chatID uuid.UUID)
+		wantErr        error
+		wantOrgID      bool
+		wantSource     database.AIBridgeInterceptionOrganizationSource
+	}{
+		{
+			name:      "valid chat_id resolves chat organization",
+			delegated: true,
+			setupMocks: func(db *dbmock.MockStore, userID, orgID, _, chatID uuid.UUID) {
+				db.EXPECT().GetChatByID(gomock.Any(), chatID).Times(1).Return(database.Chat{
+					ID:             chatID,
+					OrganizationID: orgID,
+				}, nil)
+				db.EXPECT().GetOrganizationsByUserID(gomock.Any(), database.GetOrganizationsByUserIDParams{
+					UserID:  userID,
+					Deleted: sql.NullBool{Bool: false, Valid: true},
+				}).Times(1).Return([]database.Organization{{ID: orgID}}, nil)
+			},
+			wantOrgID:  true,
+			wantSource: database.AibridgeInterceptionOrganizationSourceChatd,
+		},
+		{
+			name:      "empty chat_id falls back to effective group",
+			delegated: true,
+			chatID:    "",
+			setupMocks: func(db *dbmock.MockStore, userID, orgID, _, _ uuid.UUID) {
+				expectSiteWideEveryoneBudgetFallback(db, userID, orgID)
+			},
+			wantOrgID:  true,
+			wantSource: database.AibridgeInterceptionOrganizationSourceEffectiveGroup,
+		},
+		{
+			name:      "nil uuid chat_id falls back to effective group",
+			delegated: true,
+			chatID:    uuid.Nil.String(),
+			setupMocks: func(db *dbmock.MockStore, userID, orgID, _, _ uuid.UUID) {
+				expectSiteWideEveryoneBudgetFallback(db, userID, orgID)
+			},
+			wantOrgID:  true,
+			wantSource: database.AibridgeInterceptionOrganizationSourceEffectiveGroup,
+		},
+		{
+			name:      "malformed chat_id returns ErrInvalidChatID",
+			delegated: true,
+			chatID:    "not-a-uuid",
+			wantErr:   aibridgedserver.ErrInvalidChatID,
+		},
+		{
+			name:      "unknown chat returns ErrUnknownChat",
+			delegated: true,
+			setupMocks: func(db *dbmock.MockStore, _, _, _, chatID uuid.UUID) {
+				db.EXPECT().GetChatByID(gomock.Any(), chatID).Times(1).Return(database.Chat{}, sql.ErrNoRows)
+			},
+			wantErr: aibridgedserver.ErrUnknownChat,
+		},
+		{
+			name:      "user not member of chat org returns ErrUnknownOrganizationMember",
+			delegated: true,
+			setupMocks: func(db *dbmock.MockStore, userID, orgID, _, chatID uuid.UUID) {
+				db.EXPECT().GetChatByID(gomock.Any(), chatID).Times(1).Return(database.Chat{
+					ID:             chatID,
+					OrganizationID: orgID,
+				}, nil)
+				db.EXPECT().GetOrganizationsByUserID(gomock.Any(), database.GetOrganizationsByUserIDParams{
+					UserID:  userID,
+					Deleted: sql.NullBool{Bool: false, Valid: true},
+				}).Times(1).Return([]database.Organization{{ID: uuid.New()}}, nil)
+			},
+			wantErr: aibridgedserver.ErrUnknownOrganizationMember,
+		},
+		{
+			name:           "workspace token and chat_id returns ErrAmbiguousOrganizationInput",
+			delegated:      false,
+			workspaceToken: true,
+			wantErr:        aibridgedserver.ErrAmbiguousOrganizationInput,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			db := dbmock.NewMockStore(ctrl)
+			logger := testutil.Logger(t)
+
+			user := database.User{
+				ID:       uuid.New(),
+				Email:    "chat@coder.com",
+				Username: "chatuser",
+				Status:   database.UserStatusActive,
+			}
+			orgID := uuid.New()
+			workspaceID := uuid.New()
+			chatID := uuid.New()
+			chatIDStr := tc.chatID
+			if chatIDStr == "" && tc.name != "empty chat_id falls back to effective group" {
+				chatIDStr = chatID.String()
+			}
+
+			keyID, err := cryptorand.String(10)
+			require.NoError(t, err)
+			secret, hashed, err := apikey.GenerateSecret(22)
+			require.NoError(t, err)
+
+			tokenName := ""
+			if tc.workspaceToken {
+				tokenName = provisionerdserver.WorkspaceSessionTokenName(user.ID, workspaceID)
+			}
+			db.EXPECT().GetAPIKeyByID(gomock.Any(), keyID).Times(1).Return(database.APIKey{
+				ID:           keyID,
+				UserID:       user.ID,
+				HashedSecret: hashed,
+				LoginType:    database.LoginTypePassword,
+				TokenName:    tokenName,
+				Scopes:       database.APIKeyScopes{database.ApiKeyScopeCoderAll},
+				ExpiresAt:    dbtime.Now().Add(time.Hour),
+			}, nil)
+			db.EXPECT().GetUserByID(gomock.Any(), user.ID).Times(1).Return(user, nil)
+			if tc.setupMocks != nil {
+				tc.setupMocks(db, user.ID, orgID, workspaceID, chatID)
+			}
+
+			srv, err := aibridgedserver.NewServer(t.Context(), aibridgedserver.Options{
+				Store:               db,
+				AISeatTracker:       agplaiseats.Noop{},
+				AccessURL:           "/",
+				GatewayCfg:          codersdk.AIBridgeConfig{},
+				Experiments:         requiredExperiments,
+				Logger:              logger,
+				Clock:               quartz.NewReal(),
+				AllowDelegatedKeyID: tc.delegated,
+			})
+			require.NoError(t, err)
+
+			req := &proto.IsAuthorizedRequest{
+				Key:    keyID + "-" + secret,
+				ChatId: chatIDStr,
+			}
+			if tc.delegated {
+				req = &proto.IsAuthorizedRequest{
+					KeyId:  keyID,
+					ChatId: chatIDStr,
+				}
+			}
+			resp, err := srv.IsAuthorized(t.Context(), req)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				require.Nil(t, resp)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, user.ID.String(), resp.GetOwnerId())
+			if tc.wantOrgID {
+				require.Equal(t, orgID.String(), resp.GetOrganizationId())
+			}
+			require.Equal(t, string(tc.wantSource), resp.GetOrganizationSource())
+			require.Empty(t, resp.GetWorkspaceId())
+		})
+	}
+}
+
+func TestAuthorization_ChatOrgResolution(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		setupChat func(t *testing.T, db database.Store, user database.User, orgA, orgB database.Organization) uuid.UUID
+		wantErr   error
+	}{
+		{
+			name: "delegated chat_id resolves chat organization",
+			setupChat: func(t *testing.T, db database.Store, user database.User, orgA, _ database.Organization) uuid.UUID {
+				modelCfg := dbgen.ChatModelConfig(t, db, database.ChatModelConfig{
+					OrganizationID: orgA.ID,
+				})
+				chat := dbgen.Chat(t, db, database.Chat{
+					OrganizationID:    orgA.ID,
+					OwnerID:           user.ID,
+					LastModelConfigID: modelCfg.ID,
+				})
+				return chat.ID
+			},
+		},
+		{
+			name: "unknown chat returns ErrUnknownChat",
+			setupChat: func(_ *testing.T, _ database.Store, _ database.User, _, _ database.Organization) uuid.UUID {
+				return uuid.New()
+			},
+			wantErr: aibridgedserver.ErrUnknownChat,
+		},
+		{
+			name: "chat in non-member org returns ErrUnknownOrganizationMember",
+			setupChat: func(t *testing.T, db database.Store, user database.User, _, orgB database.Organization) uuid.UUID {
+				modelCfg := dbgen.ChatModelConfig(t, db, database.ChatModelConfig{
+					OrganizationID: orgB.ID,
+				})
+				chat := dbgen.Chat(t, db, database.Chat{
+					OrganizationID:    orgB.ID,
+					OwnerID:           user.ID,
+					LastModelConfigID: modelCfg.ID,
+				})
+				return chat.ID
+			},
+			wantErr: aibridgedserver.ErrUnknownOrganizationMember,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := testutil.Context(t, testutil.WaitLong)
+			logger := testutil.Logger(t)
+
+			rawDB, _ := dbtestutil.NewDB(t)
+			authzDB := dbauthz.New(rawDB, rbac.NewStrictAuthorizer(prometheus.NewRegistry()), logger, coderdtest.AccessControlStorePointer())
+
+			orgA := dbgen.Organization(t, rawDB, database.Organization{})
+			orgB := dbgen.Organization(t, rawDB, database.Organization{})
+			user := dbgen.User(t, rawDB, database.User{})
+			dbgen.OrganizationMember(t, rawDB, database.OrganizationMember{OrganizationID: orgA.ID, UserID: user.ID})
+
+			chatID := tt.setupChat(t, rawDB, user, orgA, orgB)
+			key, _ := dbgen.APIKey(t, rawDB, database.APIKey{UserID: user.ID})
+
+			srv, err := aibridgedserver.NewServer(ctx, aibridgedserver.Options{
+				Store:               authzDB,
+				AISeatTracker:       agplaiseats.Noop{},
+				AccessURL:           "/",
+				GatewayCfg:          codersdk.AIBridgeConfig{},
+				Experiments:         requiredExperiments,
+				Logger:              logger,
+				Clock:               quartz.NewReal(),
+				AllowDelegatedKeyID: true,
+			})
+			require.NoError(t, err)
+
+			resp, err := srv.IsAuthorized(ctx, &proto.IsAuthorizedRequest{
+				KeyId:  key.ID,
+				ChatId: chatID.String(),
+			})
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				require.Nil(t, resp)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, orgA.ID.String(), resp.GetOrganizationId())
+			require.Equal(t, string(database.AibridgeInterceptionOrganizationSourceChatd), resp.GetOrganizationSource())
+		})
+	}
+}
+
+func TestBudgetNotificationAdmins_OrgScoped(t *testing.T) {
+	t.Parallel()
+
+	const (
+		dollar          int64 = 1_000_000
+		spendLimit      int64 = 100 * dollar
+		warnAt          int64 = 85 * dollar
+		inputPrice      int64 = dollar
+		tokensPerDollar int64 = 1_000_000
+	)
+	now := time.Date(2026, 6, 25, 14, 30, 0, 0, time.UTC)
+
+	t.Run("notifies owners and org member user admins only", func(t *testing.T) {
+		t.Parallel()
+
+		ctrl := gomock.NewController(t)
+		db := dbmock.NewMockStore(ctrl)
+		enq := &notificationstest.FakeEnqueuer{}
+
+		intc := newTestInterception(uuid.New())
+		groupID := uuid.New()
+		orgID := uuid.New()
+
+		ownerNotInOrg := database.GetUsersRow{ID: uuid.New(), Username: "owner", RBACRoles: []string{codersdk.RoleOwner}}
+		userAdminInOrg := database.GetUsersRow{ID: uuid.New(), Username: "org-admin", RBACRoles: []string{codersdk.RoleUserAdmin}}
+		userAdminOtherOrg := database.GetUsersRow{ID: uuid.New(), Username: "other-org-admin", RBACRoles: []string{codersdk.RoleUserAdmin}}
+		selfUserAdmin := database.GetUsersRow{ID: intc.InitiatorID, Username: "bob", RBACRoles: []string{codersdk.RoleUserAdmin}}
+
+		group := &database.GetHighestGroupAIBudgetByUserRow{GroupID: groupID, SpendLimitMicros: spendLimit}
+		price := &database.AIModelPrice{InputPrice: sql.NullInt64{Int64: inputPrice, Valid: true}}
+		expectTokenUsageCostLookups(db, intc, nil, group, nil, price)
+
+		db.EXPECT().InTx(gomock.Any(), nil).DoAndReturn(
+			func(fn func(database.Store) error, _ *database.TxOptions) error { return fn(db) },
+		)
+		db.EXPECT().InsertAIBridgeTokenUsage(gomock.Any(), gomock.Any()).
+			Return(database.AIBridgeTokenUsage{ID: uuid.New(), InterceptionID: intc.ID}, nil)
+		db.EXPECT().IncrementUserAIDailySpend(gomock.Any(), gomock.Any()).
+			Return(database.AIUserDailySpend{}, nil)
+		db.EXPECT().GetUserAISpendSince(gomock.Any(), gomock.Any()).
+			Return(database.GetUserAISpendSinceRow{SpendMicros: warnAt}, nil)
+		db.EXPECT().GetUserAISpendSince(gomock.Any(), gomock.Any()).
+			Return(database.GetUserAISpendSinceRow{SpendMicros: 0}, nil)
+		db.EXPECT().GetGroupByID(gomock.Any(), groupID).
+			Return(database.Group{ID: groupID, Name: "Engineering", OrganizationID: orgID}, nil)
+		db.EXPECT().GetOrganizationByID(gomock.Any(), orgID).
+			Return(database.Organization{ID: orgID, Name: "org-a"}, nil)
+		db.EXPECT().GetUserByID(gomock.Any(), intc.InitiatorID).
+			Return(database.User{ID: intc.InitiatorID, Username: "bob"}, nil)
+		db.EXPECT().GetUsers(gomock.Any(), database.GetUsersParams{
+			RbacRole: []string{codersdk.RoleOwner, codersdk.RoleUserAdmin},
+		}).Return([]database.GetUsersRow{ownerNotInOrg, userAdminInOrg, userAdminOtherOrg, selfUserAdmin}, nil)
+		db.EXPECT().OrganizationMembers(gomock.Any(), database.OrganizationMembersParams{
+			OrganizationID: orgID,
+		}).Return([]database.OrganizationMembersRow{
+			{OrganizationMember: database.OrganizationMember{OrganizationID: orgID, UserID: userAdminInOrg.ID}},
+			{OrganizationMember: database.OrganizationMember{OrganizationID: orgID, UserID: selfUserAdmin.ID}},
+		}, nil)
+
+		ctx := testutil.Context(t, testutil.WaitLong)
+		srv, err := aibridgedserver.NewServer(ctx, aibridgedserver.Options{
+			Store:         db,
+			AISeatTracker: agplaiseats.Noop{},
+			AccessURL:     "/",
+			GatewayCfg:    codersdk.AIBridgeConfig{},
+			Experiments:   requiredExperiments,
+			Enqueuer:      enq,
+			Logger:        testutil.Logger(t),
+			Clock:         quartz.NewReal(),
+		})
+		require.NoError(t, err)
+
+		_, err = srv.RecordTokenUsage(ctx, &proto.RecordTokenUsageRequest{
+			InterceptionId: intc.ID.String(),
+			MsgId:          "msg_org_scoped_admins",
+			InputTokens:    tokensPerDollar,
+			CreatedAt:      timestamppb.New(now),
+		})
+		require.NoError(t, err)
+
+		userSent := enq.Sent(notificationstest.WithTemplateID(notifications.TemplateAIBudgetWarningUser))
+		require.Len(t, userSent, 1)
+		require.Equal(t, intc.InitiatorID, userSent[0].UserID)
+
+		adminSent := enq.Sent(notificationstest.WithTemplateID(notifications.TemplateAIBudgetWarningAdmin))
+		gotAdminIDs := make([]uuid.UUID, 0, len(adminSent))
+		for _, msg := range adminSent {
+			gotAdminIDs = append(gotAdminIDs, msg.UserID)
+		}
+		require.ElementsMatch(t, []uuid.UUID{ownerNotInOrg.ID, userAdminInOrg.ID}, gotAdminIDs)
+	})
+
+	t.Run("organization members error is swallowed best effort", func(t *testing.T) {
+		t.Parallel()
+
+		ctrl := gomock.NewController(t)
+		db := dbmock.NewMockStore(ctrl)
+		enq := &notificationstest.FakeEnqueuer{}
+
+		intc := newTestInterception(uuid.New())
+		groupID := uuid.New()
+		orgID := uuid.New()
+		userAdmin := database.GetUsersRow{ID: uuid.New(), Username: "org-admin", RBACRoles: []string{codersdk.RoleUserAdmin}}
+
+		group := &database.GetHighestGroupAIBudgetByUserRow{GroupID: groupID, SpendLimitMicros: spendLimit}
+		price := &database.AIModelPrice{InputPrice: sql.NullInt64{Int64: inputPrice, Valid: true}}
+		expectTokenUsageCostLookups(db, intc, nil, group, nil, price)
+
+		db.EXPECT().InTx(gomock.Any(), nil).DoAndReturn(
+			func(fn func(database.Store) error, _ *database.TxOptions) error { return fn(db) },
+		)
+		db.EXPECT().InsertAIBridgeTokenUsage(gomock.Any(), gomock.Any()).
+			Return(database.AIBridgeTokenUsage{ID: uuid.New(), InterceptionID: intc.ID}, nil)
+		db.EXPECT().IncrementUserAIDailySpend(gomock.Any(), gomock.Any()).
+			Return(database.AIUserDailySpend{}, nil)
+		db.EXPECT().GetUserAISpendSince(gomock.Any(), gomock.Any()).
+			Return(database.GetUserAISpendSinceRow{SpendMicros: warnAt}, nil)
+		db.EXPECT().GetUserAISpendSince(gomock.Any(), gomock.Any()).
+			Return(database.GetUserAISpendSinceRow{SpendMicros: 0}, nil)
+		db.EXPECT().GetGroupByID(gomock.Any(), groupID).
+			Return(database.Group{ID: groupID, Name: "Engineering", OrganizationID: orgID}, nil)
+		db.EXPECT().GetOrganizationByID(gomock.Any(), orgID).
+			Return(database.Organization{ID: orgID, Name: "org-a"}, nil)
+		db.EXPECT().GetUserByID(gomock.Any(), intc.InitiatorID).
+			Return(database.User{ID: intc.InitiatorID, Username: "bob"}, nil)
+		db.EXPECT().GetUsers(gomock.Any(), database.GetUsersParams{
+			RbacRole: []string{codersdk.RoleOwner, codersdk.RoleUserAdmin},
+		}).Return([]database.GetUsersRow{userAdmin}, nil)
+		db.EXPECT().OrganizationMembers(gomock.Any(), database.OrganizationMembersParams{
+			OrganizationID: orgID,
+		}).Return(nil, sql.ErrConnDone)
+
+		ctx := testutil.Context(t, testutil.WaitLong)
+		srv, err := aibridgedserver.NewServer(ctx, aibridgedserver.Options{
+			Store:         db,
+			AISeatTracker: agplaiseats.Noop{},
+			AccessURL:     "/",
+			GatewayCfg:    codersdk.AIBridgeConfig{},
+			Experiments:   requiredExperiments,
+			Enqueuer:      enq,
+			Logger:        slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}),
+			Clock:         quartz.NewReal(),
+		})
+		require.NoError(t, err)
+
+		_, err = srv.RecordTokenUsage(ctx, &proto.RecordTokenUsageRequest{
+			InterceptionId: intc.ID.String(),
+			MsgId:          "msg_org_members_err",
+			InputTokens:    tokensPerDollar,
+			CreatedAt:      timestamppb.New(now),
+		})
+		require.NoError(t, err)
+		require.Empty(t, enq.Sent())
 	})
 }
