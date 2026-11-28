@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
+	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
 	"cdr.dev/slog/v3/sloggers/slogtest"
@@ -827,7 +828,7 @@ func TestSMTP_ConcurrentForceTLSStartTLSNoRace(t *testing.T) {
 				return
 			}
 			if retryable {
-				errs <- fmt.Errorf("unexpected retryable=true")
+				errs <- xerrors.New("unexpected retryable=true")
 			}
 		}(i)
 	}

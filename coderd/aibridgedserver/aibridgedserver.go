@@ -875,7 +875,7 @@ func (s *Server) IsAuthorized(ctx context.Context, in *proto.IsAuthorizedRequest
 	}
 
 	// Key scope permits AI Gateway access.
-	if !hasAIGatewayScope(key) && !(delegated && isDelegatedChatdSessionKey(key)) {
+	if !hasAIGatewayScope(key) && (!delegated || !isDelegatedChatdSessionKey(key)) {
 		return nil, ErrInvalidKey
 	}
 
