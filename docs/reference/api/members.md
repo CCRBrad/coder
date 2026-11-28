@@ -140,28 +140,28 @@ curl -X GET http://coder-server:8080/api/v2/organizations/{organization}/members
     "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
     "organization_member_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
     ],
     "organization_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
     ],
     "site_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
     ],
     "user_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
@@ -200,7 +200,7 @@ Status Code **200**
 
 | Property        | Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 |-----------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `action`        | `application_connect`, `assign`, `create`, `create_agent`, `delete`, `delete_agent`, `read`, `read_personal`, `read_secret`, `share`, `ssh`, `start`, `stop`, `unassign`, `update`, `update_agent`, `update_personal`, `use`, `view_insights`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `action`        | `*`, `application_connect`, `assign`, `create`, `create_agent`, `delete`, `delete_agent`, `read`, `read_personal`, `read_secret`, `share`, `ssh`, `start`, `stop`, `unassign`, `update`, `update_agent`, `update_personal`, `use`, `view_insights`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `resource_type` | `*`, `ai_gateway_key`, `ai_model_price`, `ai_provider`, `ai_seat`, `aibridge_interception`, `api_key`, `assign_org_role`, `assign_role`, `audit_log`, `boundary_log`, `boundary_usage`, `chat`, `chat_model_config`, `chat_project`, `chat_project_memory`, `connection_log`, `crypto_key`, `debug_info`, `deployment_config`, `deployment_stats`, `file`, `group`, `group_member`, `idpsync_settings`, `inbox_notification`, `license`, `mcp_server_config`, `notification_message`, `notification_preference`, `notification_template`, `oauth2_app`, `oauth2_app_code_token`, `oauth2_app_secret`, `organization`, `organization_member`, `organization_skill`, `prebuilt_workspace`, `provisioner_daemon`, `provisioner_jobs`, `replicas`, `system`, `tailnet_coordinator`, `template`, `usage_event`, `user`, `user_secret`, `user_skill`, `webpush_subscription`, `workspace`, `workspace_agent_devcontainers`, `workspace_agent_resource_monitor`, `workspace_build_orchestration`, `workspace_dormant`, `workspace_proxy`, `workspace_secret` |
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
@@ -227,28 +227,28 @@ curl -X PUT http://coder-server:8080/api/v2/organizations/{organization}/members
   "name": "string",
   "organization_member_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
   ],
   "organization_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
   ],
   "site_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
   ],
   "user_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
@@ -275,28 +275,28 @@ curl -X PUT http://coder-server:8080/api/v2/organizations/{organization}/members
     "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
     "organization_member_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
     ],
     "organization_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
     ],
     "site_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
     ],
     "user_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
@@ -333,7 +333,7 @@ Status Code **200**
 
 | Property        | Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 |-----------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `action`        | `application_connect`, `assign`, `create`, `create_agent`, `delete`, `delete_agent`, `read`, `read_personal`, `read_secret`, `share`, `ssh`, `start`, `stop`, `unassign`, `update`, `update_agent`, `update_personal`, `use`, `view_insights`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `action`        | `*`, `application_connect`, `assign`, `create`, `create_agent`, `delete`, `delete_agent`, `read`, `read_personal`, `read_secret`, `share`, `ssh`, `start`, `stop`, `unassign`, `update`, `update_agent`, `update_personal`, `use`, `view_insights`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `resource_type` | `*`, `ai_gateway_key`, `ai_model_price`, `ai_provider`, `ai_seat`, `aibridge_interception`, `api_key`, `assign_org_role`, `assign_role`, `audit_log`, `boundary_log`, `boundary_usage`, `chat`, `chat_model_config`, `chat_project`, `chat_project_memory`, `connection_log`, `crypto_key`, `debug_info`, `deployment_config`, `deployment_stats`, `file`, `group`, `group_member`, `idpsync_settings`, `inbox_notification`, `license`, `mcp_server_config`, `notification_message`, `notification_preference`, `notification_template`, `oauth2_app`, `oauth2_app_code_token`, `oauth2_app_secret`, `organization`, `organization_member`, `organization_skill`, `prebuilt_workspace`, `provisioner_daemon`, `provisioner_jobs`, `replicas`, `system`, `tailnet_coordinator`, `template`, `usage_event`, `user`, `user_secret`, `user_skill`, `webpush_subscription`, `workspace`, `workspace_agent_devcontainers`, `workspace_agent_resource_monitor`, `workspace_build_orchestration`, `workspace_dormant`, `workspace_proxy`, `workspace_secret` |
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
@@ -360,28 +360,28 @@ curl -X POST http://coder-server:8080/api/v2/organizations/{organization}/member
   "name": "string",
   "organization_member_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
   ],
   "organization_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
   ],
   "site_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
   ],
   "user_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
@@ -408,28 +408,28 @@ curl -X POST http://coder-server:8080/api/v2/organizations/{organization}/member
     "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
     "organization_member_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
     ],
     "organization_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
     ],
     "site_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
     ],
     "user_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
@@ -466,7 +466,7 @@ Status Code **200**
 
 | Property        | Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 |-----------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `action`        | `application_connect`, `assign`, `create`, `create_agent`, `delete`, `delete_agent`, `read`, `read_personal`, `read_secret`, `share`, `ssh`, `start`, `stop`, `unassign`, `update`, `update_agent`, `update_personal`, `use`, `view_insights`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `action`        | `*`, `application_connect`, `assign`, `create`, `create_agent`, `delete`, `delete_agent`, `read`, `read_personal`, `read_secret`, `share`, `ssh`, `start`, `stop`, `unassign`, `update`, `update_agent`, `update_personal`, `use`, `view_insights`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `resource_type` | `*`, `ai_gateway_key`, `ai_model_price`, `ai_provider`, `ai_seat`, `aibridge_interception`, `api_key`, `assign_org_role`, `assign_role`, `audit_log`, `boundary_log`, `boundary_usage`, `chat`, `chat_model_config`, `chat_project`, `chat_project_memory`, `connection_log`, `crypto_key`, `debug_info`, `deployment_config`, `deployment_stats`, `file`, `group`, `group_member`, `idpsync_settings`, `inbox_notification`, `license`, `mcp_server_config`, `notification_message`, `notification_preference`, `notification_template`, `oauth2_app`, `oauth2_app_code_token`, `oauth2_app_secret`, `organization`, `organization_member`, `organization_skill`, `prebuilt_workspace`, `provisioner_daemon`, `provisioner_jobs`, `replicas`, `system`, `tailnet_coordinator`, `template`, `usage_event`, `user`, `user_secret`, `user_skill`, `webpush_subscription`, `workspace`, `workspace_agent_devcontainers`, `workspace_agent_resource_monitor`, `workspace_build_orchestration`, `workspace_dormant`, `workspace_proxy`, `workspace_secret` |
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
@@ -503,28 +503,28 @@ curl -X DELETE http://coder-server:8080/api/v2/organizations/{organization}/memb
     "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
     "organization_member_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
     ],
     "organization_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
     ],
     "site_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
     ],
     "user_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
@@ -561,7 +561,7 @@ Status Code **200**
 
 | Property        | Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 |-----------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `action`        | `application_connect`, `assign`, `create`, `create_agent`, `delete`, `delete_agent`, `read`, `read_personal`, `read_secret`, `share`, `ssh`, `start`, `stop`, `unassign`, `update`, `update_agent`, `update_personal`, `use`, `view_insights`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `action`        | `*`, `application_connect`, `assign`, `create`, `create_agent`, `delete`, `delete_agent`, `read`, `read_personal`, `read_secret`, `share`, `ssh`, `start`, `stop`, `unassign`, `update`, `update_agent`, `update_personal`, `use`, `view_insights`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `resource_type` | `*`, `ai_gateway_key`, `ai_model_price`, `ai_provider`, `ai_seat`, `aibridge_interception`, `api_key`, `assign_org_role`, `assign_role`, `audit_log`, `boundary_log`, `boundary_usage`, `chat`, `chat_model_config`, `chat_project`, `chat_project_memory`, `connection_log`, `crypto_key`, `debug_info`, `deployment_config`, `deployment_stats`, `file`, `group`, `group_member`, `idpsync_settings`, `inbox_notification`, `license`, `mcp_server_config`, `notification_message`, `notification_preference`, `notification_template`, `oauth2_app`, `oauth2_app_code_token`, `oauth2_app_secret`, `organization`, `organization_member`, `organization_skill`, `prebuilt_workspace`, `provisioner_daemon`, `provisioner_jobs`, `replicas`, `system`, `tailnet_coordinator`, `template`, `usage_event`, `user`, `user_secret`, `user_skill`, `webpush_subscription`, `workspace`, `workspace_agent_devcontainers`, `workspace_agent_resource_monitor`, `workspace_build_orchestration`, `workspace_dormant`, `workspace_proxy`, `workspace_secret` |
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).
@@ -907,28 +907,28 @@ curl -X GET http://coder-server:8080/api/v2/users/roles \
     "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
     "organization_member_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
     ],
     "organization_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
     ],
     "site_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
     ],
     "user_permissions": [
       {
-        "action": "application_connect",
+        "action": "*",
         "negate": true,
         "resource_type": "*"
       }
@@ -967,7 +967,7 @@ Status Code **200**
 
 | Property        | Value(s)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 |-----------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `action`        | `application_connect`, `assign`, `create`, `create_agent`, `delete`, `delete_agent`, `read`, `read_personal`, `read_secret`, `share`, `ssh`, `start`, `stop`, `unassign`, `update`, `update_agent`, `update_personal`, `use`, `view_insights`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `action`        | `*`, `application_connect`, `assign`, `create`, `create_agent`, `delete`, `delete_agent`, `read`, `read_personal`, `read_secret`, `share`, `ssh`, `start`, `stop`, `unassign`, `update`, `update_agent`, `update_personal`, `use`, `view_insights`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `resource_type` | `*`, `ai_gateway_key`, `ai_model_price`, `ai_provider`, `ai_seat`, `aibridge_interception`, `api_key`, `assign_org_role`, `assign_role`, `audit_log`, `boundary_log`, `boundary_usage`, `chat`, `chat_model_config`, `chat_project`, `chat_project_memory`, `connection_log`, `crypto_key`, `debug_info`, `deployment_config`, `deployment_stats`, `file`, `group`, `group_member`, `idpsync_settings`, `inbox_notification`, `license`, `mcp_server_config`, `notification_message`, `notification_preference`, `notification_template`, `oauth2_app`, `oauth2_app_code_token`, `oauth2_app_secret`, `organization`, `organization_member`, `organization_skill`, `prebuilt_workspace`, `provisioner_daemon`, `provisioner_jobs`, `replicas`, `system`, `tailnet_coordinator`, `template`, `usage_event`, `user`, `user_secret`, `user_skill`, `webpush_subscription`, `workspace`, `workspace_agent_devcontainers`, `workspace_agent_resource_monitor`, `workspace_build_orchestration`, `workspace_dormant`, `workspace_proxy`, `workspace_secret` |
 
 To perform this operation, you must be authenticated. [Learn more](authentication.md).

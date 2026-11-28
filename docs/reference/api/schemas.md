@@ -1846,28 +1846,28 @@ None
   "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
   "organization_member_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
   ],
   "organization_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
   ],
   "site_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
   ],
   "user_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
@@ -8093,28 +8093,28 @@ CreateWorkspaceRequest provides options for creating a new workspace. Only one o
   "name": "string",
   "organization_member_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
   ],
   "organization_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
   ],
   "site_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
   ],
   "user_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
@@ -13722,7 +13722,7 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
 
 ```json
 {
-  "action": "application_connect",
+  "action": "*",
   "negate": true,
   "resource_type": "*"
 }
@@ -14977,28 +14977,28 @@ Git clone makes use of this by parsing the URL from: 'Username for "https://gith
   "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
   "organization_member_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
   ],
   "organization_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
   ],
   "site_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
   ],
   "user_permissions": [
     {
-      "action": "application_connect",
+      "action": "*",
       "negate": true,
       "resource_type": "*"
     }
