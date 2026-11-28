@@ -10,12 +10,12 @@ import {
 import { render } from "#/testHelpers/renderHelpers";
 import { UserMoreActions } from "./UserMoreActions";
 
-const passwordUser: User = {
+const mockPasswordUser: User = {
 	...MockUserMember,
 	login_type: "password",
 };
 
-const oidcUser: User = {
+const mockOidcUser: User = {
 	...MockUserMember,
 	login_type: "oidc",
 };
@@ -31,7 +31,7 @@ describe("UserMoreActions", () => {
 
 		render(
 			<UserMoreActions
-				user={passwordUser}
+				user={mockPasswordUser}
 				me={MockUserOwner.id}
 				onAction={onAction}
 			/>,
@@ -43,7 +43,7 @@ describe("UserMoreActions", () => {
 		);
 		expect(onAction).toHaveBeenLastCalledWith({
 			type: "editRoles",
-			user: passwordUser,
+			user: mockPasswordUser,
 		});
 
 		await user.click(screen.getByRole("button", { name: /open menu/i }));
@@ -52,21 +52,21 @@ describe("UserMoreActions", () => {
 		);
 		expect(onAction).toHaveBeenLastCalledWith({
 			type: "resetPassword",
-			user: passwordUser,
+			user: mockPasswordUser,
 		});
 
 		await user.click(screen.getByRole("button", { name: /open menu/i }));
 		await user.click(await screen.findByRole("menuitem", { name: /Suspend/ }));
 		expect(onAction).toHaveBeenLastCalledWith({
 			type: "suspend",
-			user: passwordUser,
+			user: mockPasswordUser,
 		});
 
 		await user.click(screen.getByRole("button", { name: /open menu/i }));
 		await user.click(await screen.findByRole("menuitem", { name: /Delete/ }));
 		expect(onAction).toHaveBeenLastCalledWith({
 			type: "delete",
-			user: passwordUser,
+			user: mockPasswordUser,
 		});
 	});
 
@@ -99,15 +99,15 @@ describe("UserMoreActions", () => {
 	it("does not invoke onAction when disabled items are clicked or activated via keyboard", async () => {
 		const user = userEvent.setup();
 		const onAction = vi.fn();
-		const selfOidcUser: User = {
-			...oidcUser,
+		const mockSelfOidcUser: User = {
+			...mockOidcUser,
 			id: MockUserOwner.id,
 		};
 
 		render(
 			<UserMoreActions
-				user={selfOidcUser}
-				me={selfOidcUser.id}
+				user={mockSelfOidcUser}
+				me={mockSelfOidcUser.id}
 				oidcRoleSyncEnabled
 				onAction={onAction}
 			/>,

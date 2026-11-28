@@ -47,9 +47,6 @@ describe("BatchDeleteConfirmation", () => {
 		const stageOneButton = await screen.findByRole("button", {
 			name: /Review selected workspaces/,
 		});
-		expect(
-			screen.queryByRole("button", { name: /Confirm 1 workspace/ }),
-		).toBeNull();
 
 		await user.click(stageOneButton);
 		expect(

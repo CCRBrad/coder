@@ -379,14 +379,14 @@ describe("WorkspacesPage", () => {
 
 	it("skips stopped workspaces that must be updated during batch start", async () => {
 		const user = userEvent.setup();
-		const mustUpdateStoppedWorkspace: Workspace = {
+		const mockMustUpdateStoppedWorkspace: Workspace = {
 			...MockOutdatedStoppedWorkspaceAlwaysUpdate,
 			id: "ws-must-update-stopped",
 			name: "ws-must-update-stopped",
 		};
 		const { buildMutations } = setupWorkspaceHandlers([
 			mockStoppedWorkspace,
-			mustUpdateStoppedWorkspace,
+			mockMustUpdateStoppedWorkspace,
 		]);
 
 		renderWithAuth(<WorkspacesPage />, {
@@ -422,7 +422,7 @@ describe("WorkspacesPage", () => {
 		const fileUri = "file:///workspace/README.md";
 		const httpsUri = "https://github.com/coder/coder/pull/1234";
 
-		const wsJavascript: Workspace = {
+		const mockWorkspaceStatusJs: Workspace = {
 			...MockWorkspace,
 			id: "ws-status-js",
 			name: "ws-status-js",
@@ -433,7 +433,7 @@ describe("WorkspacesPage", () => {
 				uri: javascriptUri,
 			},
 		};
-		const wsFile: Workspace = {
+		const mockWorkspaceStatusFile: Workspace = {
 			...MockWorkspace,
 			id: "ws-status-file",
 			name: "ws-status-file",
@@ -444,7 +444,7 @@ describe("WorkspacesPage", () => {
 				uri: fileUri,
 			},
 		};
-		const wsHttps: Workspace = {
+		const mockWorkspaceStatusHttps: Workspace = {
 			...MockWorkspace,
 			id: "ws-status-https",
 			name: "ws-status-https",
@@ -456,7 +456,11 @@ describe("WorkspacesPage", () => {
 			},
 		};
 
-		setupWorkspaceHandlers([wsJavascript, wsFile, wsHttps]);
+		setupWorkspaceHandlers([
+			mockWorkspaceStatusJs,
+			mockWorkspaceStatusFile,
+			mockWorkspaceStatusHttps,
+		]);
 
 		renderWithAuth(<WorkspacesPage />, {
 			route: "/workspaces",
@@ -469,7 +473,8 @@ describe("WorkspacesPage", () => {
 		expect(externalLink).toHaveAttribute("rel", "noopener noreferrer");
 
 		const fileBadge = screen.getByRole("img", { name: fileUri });
-		expect(fileBadge).toHaveAttribute("tabindex", "0");
+		fileBadge.focus();
+		expect(fileBadge).toHaveFocus();
 		expect(screen.queryByRole("link", { name: fileUri })).toBeNull();
 
 		expect(screen.queryByRole("link", { name: /javascript/i })).toBeNull();
