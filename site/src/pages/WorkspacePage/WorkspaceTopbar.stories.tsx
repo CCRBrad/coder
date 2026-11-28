@@ -353,3 +353,43 @@ export const TemplateInfoPopoverWithoutDisplayName: Story = {
 		});
 	},
 };
+
+export const BreadcrumbKeyboardFocus: Story = {
+	parameters: {
+		showOrganizations: true,
+		organizations: [MockOrganization],
+	},
+	play: async () => {
+		const user = userEvent.setup();
+		await user.tab();
+		await user.tab();
+	},
+};
+
+export const OwnerInfoPopover: Story = {
+	play: async ({ canvasElement }) => {
+		const user = userEvent.setup();
+		await user.click(
+			within(canvasElement).getByRole("button", {
+				name: baseWorkspace.owner_name,
+			}),
+		);
+		await screen.findByRole("dialog");
+	},
+};
+
+export const OrganizationInfoPopover: Story = {
+	parameters: {
+		showOrganizations: true,
+		organizations: [MockOrganization],
+	},
+	play: async ({ canvasElement }) => {
+		const user = userEvent.setup();
+		await user.click(
+			within(canvasElement).getByRole("button", {
+				name: MockOrganization.display_name || baseWorkspace.organization_name,
+			}),
+		);
+		await screen.findByRole("dialog");
+	},
+};

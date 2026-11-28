@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { userEvent, within } from "storybook/test";
 import {
 	MockFailedWorkspaceBuild,
 	MockWorkspaceBuild,
@@ -57,5 +58,30 @@ export const DeletedWorkspace: Story = {
 		},
 		builds: undefined,
 		activeBuildNumber: 1,
+	},
+};
+
+export const SidebarBuildLinkFocused: Story = {
+	args: {
+		activeBuildNumber: defaultBuilds[2].build_number,
+	},
+	play: async ({ canvasElement }) => {
+		const user = userEvent.setup();
+		const nav = within(within(canvasElement).getByRole("navigation"));
+		const links = nav.getAllByRole("link");
+		links[0].focus();
+		await user.tab();
+	},
+};
+
+export const LogsOverflowed: Story = {
+	args: {
+		build: {
+			...MockWorkspaceBuild,
+			job: {
+				...MockWorkspaceBuild.job,
+				logs_overflowed: true,
+			},
+		},
 	},
 };

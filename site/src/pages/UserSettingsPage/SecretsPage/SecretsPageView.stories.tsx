@@ -161,10 +161,40 @@ export const AddSecretFormFilled: Story = {
 	},
 };
 
+export const AddSecretValueRevealed: Story = {
+	// Reveals the typed secret value so the screenshot captures plaintext mode.
+	play: async ({ canvasElement }) => {
+		const user = userEvent.setup();
+		await user.click(
+			within(canvasElement).getByRole("button", { name: "Add secret" }),
+		);
+		const dialog = within(await screen.findByRole("dialog"));
+		await user.type(dialog.getByLabelText("Name"), "example-secret");
+		await user.type(
+			dialog.getByLabelText("Environment variable"),
+			"EXAMPLE_SECRET",
+		);
+		await user.type(dialog.getByLabelText("Value"), PLACEHOLDER_INPUT);
+		await user.click(dialog.getByRole("button", { name: "Show secret value" }));
+	},
+};
+
 export const EditDialogOpened: Story = {
 	// Captures the edit form populated with both env var and file path targets.
 	play: async ({ canvasElement }) => {
 		await openEditDialog(canvasElement, mockDefaultSecret.name);
+	},
+};
+
+export const EditSecretNewValueRevealed: Story = {
+	// Replaces the saved secret value and reveals it to verify edit-mode masking toggle.
+	play: async ({ canvasElement }) => {
+		const { user, dialog } = await openEditDialog(
+			canvasElement,
+			mockDefaultSecret.name,
+		);
+		await user.type(dialog.getByLabelText("Value"), PLACEHOLDER_INPUT);
+		await user.click(dialog.getByRole("button", { name: "Show secret value" }));
 	},
 };
 

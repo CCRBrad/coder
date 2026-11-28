@@ -19,6 +19,7 @@ import {
 	MockWorkspace,
 	MockWorkspaceAgent,
 	MockWorkspaceApp,
+	MockWorkspaceAppStatus,
 	MockWorkspaceSubAgent,
 	mockApiError,
 } from "#/testHelpers/entities";
@@ -609,6 +610,65 @@ export const SessionTokenLinkBlocked: Story = {
 			},
 		],
 		count: allWorkspaces.length,
+	},
+};
+
+const BLOCKED_STATUS_URI = `${"javascript"}:alert(1)`;
+
+export const AppStatusFileUri: Story = {
+	args: {
+		workspaces: [
+			{
+				...MockWorkspace,
+				id: "ws-status-file",
+				name: "status-file-uri",
+				latest_app_status: {
+					...MockWorkspaceAppStatus,
+					id: "status-file",
+					workspace_id: "ws-status-file",
+					uri: "file:///home/coder/project/README.md",
+				},
+			},
+		],
+		count: 1,
+	},
+};
+
+export const AppStatusHttpsUri: Story = {
+	args: {
+		workspaces: [
+			{
+				...MockWorkspace,
+				id: "ws-status-https",
+				name: "status-https-uri",
+				latest_app_status: {
+					...MockWorkspaceAppStatus,
+					id: "status-https",
+					workspace_id: "ws-status-https",
+					uri: "https://git.example.com/org/repo/pull/1234",
+				},
+			},
+		],
+		count: 1,
+	},
+};
+
+export const AppStatusBlockedUri: Story = {
+	args: {
+		workspaces: [
+			{
+				...MockWorkspace,
+				id: "ws-status-blocked",
+				name: "status-blocked-uri",
+				latest_app_status: {
+					...MockWorkspaceAppStatus,
+					id: "status-blocked",
+					workspace_id: "ws-status-blocked",
+					uri: BLOCKED_STATUS_URI,
+				},
+			},
+		],
+		count: 1,
 	},
 };
 
