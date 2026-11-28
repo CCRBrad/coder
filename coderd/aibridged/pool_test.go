@@ -585,6 +585,7 @@ func (m *trackingBlockingMCPFactory) Build(ctx context.Context, _ aibridged.Requ
 			return nil, ctx.Err()
 		}
 	}
+	//nolint:nilnil // returning a nil proxier with nil error disables MCP proxying on subsequent Acquire calls
 	return nil, nil
 }
 

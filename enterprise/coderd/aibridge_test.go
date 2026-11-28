@@ -1791,7 +1791,9 @@ func TestAIGateway_ZstdRequestBody(t *testing.T) {
 	compressed := enc.EncodeAll(reqBody, nil)
 
 	t.Run("valid zstd body succeeds", func(t *testing.T) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		t.Parallel()
+		subCtx := testutil.Context(t, testutil.WaitLong)
+		req, err := http.NewRequestWithContext(subCtx, http.MethodPost,
 			client.URL.String()+"/api/v2/ai-gateway/openai/v1/chat/completions",
 			bytes.NewReader(compressed))
 		require.NoError(t, err)
@@ -1815,7 +1817,9 @@ func TestAIGateway_ZstdRequestBody(t *testing.T) {
 	})
 
 	t.Run("invalid zstd payload returns 400 not 500", func(t *testing.T) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		t.Parallel()
+		subCtx := testutil.Context(t, testutil.WaitLong)
+		req, err := http.NewRequestWithContext(subCtx, http.MethodPost,
 			client.URL.String()+"/api/v2/ai-gateway/openai/v1/chat/completions",
 			bytes.NewReader([]byte("not-valid-zstd-bytes")))
 		require.NoError(t, err)

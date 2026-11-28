@@ -20,8 +20,8 @@ import {
 } from "#/testHelpers/entities";
 import {
 	createTestQueryClient,
-	render as renderWithProviders,
 	renderWithAuth,
+	render as renderWithProviders,
 	waitForLoaderToBeRemoved,
 } from "#/testHelpers/renderHelpers";
 import { server } from "#/testHelpers/server";

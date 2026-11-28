@@ -4294,7 +4294,7 @@ func TestDrainInflight_NestedGoInflightDoesNotDeadlock(t *testing.T) {
 		}()
 		close(proceed)
 
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), testutil.WaitShort)
 		require.NoError(t, testutil.TryReceive(ctx, t, closeDone))
 		require.NoError(t, testutil.TryReceive(ctx, t, closeDone))
 		gotNestedErr := testutil.TryReceive(ctx, t, nestedErr)

@@ -526,9 +526,9 @@ func (r *recordingBody) buildAttemptLocked(err error, decodedJSON *any) Attempt 
 }
 
 var (
-	bearerPattern        = regexp.MustCompile(`(?i)\bbearer\s+[^\s"';,<>]+`)
-	apiKeyPrefixPattern  = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{6,}`)
-	kvCredentialPattern  = regexp.MustCompile(`(?i)\b(authorization|x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?key)(\s*[:=]\s*)([^\s"'&,;<>]+)`)
+	bearerPattern       = regexp.MustCompile(`(?i)\bbearer\s+[^\s"';,<>]+`)
+	apiKeyPrefixPattern = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{6,}`)
+	kvCredentialPattern = regexp.MustCompile(`(?i)\b(authorization|x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?key)(\s*[:=]\s*)([^\s"'&,;<>]+)`)
 )
 
 func redactNonJSONBody(body []byte) []byte {

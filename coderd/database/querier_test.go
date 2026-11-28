@@ -3298,7 +3298,10 @@ func TestUserLastSeenFilter(t *testing.T) {
 	}
 	t.Run("Before", func(t *testing.T) {
 		t.Parallel()
-		db, _ := dbtestutil.NewDB(t, dbtestutil.WithTimezone("UTC"))
+		db, _ := dbtestutil.NewDB(t,
+			//nolint:gocritic // users.last_seen_at is timestamp without time zone.
+			dbtestutil.WithTimezone("UTC"),
+		)
 		ctx := context.Background()
 		now := dbtime.Now()
 
@@ -21296,10 +21299,11 @@ func TestQueries_GetWorkspaceBuildsByWorkspaceID_CursorPagination(t *testing.T) 
 		TemplateID:     tv.Template.ID,
 	})
 
-	builds := make([]database.WorkspaceBuild, 4)
-	for i := range builds {
+	const buildCount = 4
+	builds := make([]database.WorkspaceBuild, buildCount)
+	for i := int32(0); i < buildCount; i++ {
 		builds[i] = dbfake.WorkspaceBuild(t, db, ws).Seed(database.WorkspaceBuild{
-			BuildNumber: int32(i + 1),
+			BuildNumber: i + 1,
 		}).Do().Build
 	}
 	otherBuild := dbfake.WorkspaceBuild(t, db, otherWs).Seed(database.WorkspaceBuild{

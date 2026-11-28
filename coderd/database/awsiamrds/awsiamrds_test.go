@@ -29,8 +29,8 @@ func TestDriver(t *testing.T) {
 	// Example:
 	// export AWS_DEFAULT_REGION=us-east-2;
 	// export DBAWSIAMRDS_TEST_URL="postgres://user@host:5432/dbname";
-	url := os.Getenv("DBAWSIAMRDS_TEST_URL")
-	if url == "" {
+	dbURL := os.Getenv("DBAWSIAMRDS_TEST_URL")
+	if dbURL == "" {
 		t.Log("skipping test; no DBAWSIAMRDS_TEST_URL set")
 		t.Skip()
 	}
@@ -42,7 +42,7 @@ func TestDriver(t *testing.T) {
 	sqlDriver, err := awsiamrds.Register(ctx, "postgres")
 	require.NoError(t, err)
 
-	db, err := cli.ConnectToPostgres(ctx, testutil.Logger(t), sqlDriver, url, migrations.Up)
+	db, err := cli.ConnectToPostgres(ctx, testutil.Logger(t), sqlDriver, dbURL, migrations.Up)
 	require.NoError(t, err)
 	defer func() {
 		_ = db.Close()
@@ -59,7 +59,7 @@ func TestDriver(t *testing.T) {
 	require.NoError(t, i.Scan(&one))
 	require.Equal(t, 1, one)
 
-	ps, err := pubsub.New(ctx, logger, db, url, nil)
+	ps, err := pubsub.New(ctx, logger, db, dbURL, nil)
 	require.NoError(t, err)
 	defer ps.Close()
 
@@ -110,6 +110,7 @@ func setMockAWSEnv(t *testing.T) {
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 }
 
+//nolint:paralleltest // uses t.Setenv via setMockAWSEnv
 func TestDriver_OpenRedactsToken(t *testing.T) {
 	setMockAWSEnv(t)
 
@@ -147,6 +148,7 @@ func TestDriver_OpenRedactsToken(t *testing.T) {
 	require.NotContains(t, err.Error(), token)
 }
 
+//nolint:paralleltest // uses t.Setenv via setMockAWSEnv
 func TestDriver_OpenNilUserNoPanic(t *testing.T) {
 	setMockAWSEnv(t)
 
@@ -180,6 +182,7 @@ func TestDriver_OpenNilUserNoPanic(t *testing.T) {
 	require.False(t, parentCalled, "parent driver must not be called when username is missing")
 }
 
+//nolint:paralleltest // uses t.Setenv via setMockAWSEnv
 func TestConnector_PropagatesContext(t *testing.T) {
 	setMockAWSEnv(t)
 
@@ -218,6 +221,7 @@ func TestConnector_PropagatesContext(t *testing.T) {
 	require.True(t, errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "context canceled"), "expected context cancellation error, got: %v", err)
 }
 
+//nolint:paralleltest // uses t.Setenv via setMockAWSEnv and goleak.VerifyNone
 func TestRegister_ClosesTempDB(t *testing.T) {
 	setMockAWSEnv(t)
 	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())

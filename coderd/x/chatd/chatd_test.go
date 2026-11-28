@@ -13058,6 +13058,8 @@ func TestInterruptChatCancelsToolCallsOnAgent(t *testing.T) {
 // TestEditMessageCancelsToolCallsOnAgent checks that editing a user message
 // cancels the running execute call the edit deletes on the agent, before the
 // replacement turn calls the model.
+//
+//nolint:tparallel // subtests share one workspace agent and run sequentially
 func TestEditMessageCancelsToolCallsOnAgent(t *testing.T) {
 	t.Parallel()
 
@@ -13157,6 +13159,7 @@ func TestEditMessageCancelsToolCallsOnAgent(t *testing.T) {
 	})
 	coderdtest.CreateOpenAICompatChatModel(t, expClient, openAIURL)
 
+	//nolint:paralleltest // subtests share one workspace agent and run sequentially
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := testutil.Context(t, 3*testutil.WaitSuperLong)

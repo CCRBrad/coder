@@ -116,11 +116,11 @@ func makeTool(name string) testTool {
 }
 
 // makeConfig builds a mcpclient.Server suitable for tests.
-func makeConfig(slug, url string) mcpclient.Server {
+func makeConfig(slug, rawURL string) mcpclient.Server {
 	return mcpclient.Server{
 		ID:        uuid.New(),
 		Slug:      slug,
-		URL:       url,
+		URL:       rawURL,
 		Transport: mcpclient.TransportStreamableHTTP,
 	}
 }

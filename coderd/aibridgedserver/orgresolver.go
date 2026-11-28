@@ -26,28 +26,7 @@ type OrgResolverInput = orgResolverInput
 // ResolvedOrganization is the exported alias of resolvedOrganization for testing.
 type ResolvedOrganization = resolvedOrganization
 
-// ResolveOrganization determines the organization an AI Gateway request acts in.
-func (s *Server) ResolveOrganization(ctx context.Context, userID uuid.UUID, in OrgResolverInput) (ResolvedOrganization, error) {
-	return s.resolveOrganization(ctx, userID, in)
-}
-
-// orgResolverInput holds one reference per login path. At most one is set.
-// Each is a reference, not an organization: resolveOrganization looks up the
-// organization from it, so callers never supply an organization ID.
-type orgResolverInput struct {
-	// WorkspaceID is set on the direct path, for a workspace session token.
-	WorkspaceID uuid.NullUUID
-	// ChatID is set from IsAuthorizedRequest.ChatId for chatd requests.
-	ChatID uuid.NullUUID
-}
-
-// resolvedOrganization is the organization a request acts in.
-type resolvedOrganization struct {
-	ID     uuid.UUID
-	Source database.AIBridgeInterceptionOrganizationSource
-}
-
-// resolveOrganization determines the organization an AI Gateway request acts
+// ResolveOrganization determines the organization an AI Gateway request acts
 // in. All org resolution for AI Gateway requests lives here. It runs once per
 // request, in IsAuthorized. The budget check, the interception record and
 // cost reuse the result.
@@ -62,7 +41,7 @@ type resolvedOrganization struct {
 // Every AI Gateway request is scoped to an organization, so it returns
 // [ErrNoOrganization] when none resolves, for example when the user belongs to
 // no live organization.
-func (s *Server) resolveOrganization(ctx context.Context, userID uuid.UUID, in orgResolverInput) (resolvedOrganization, error) {
+func (s *Server) ResolveOrganization(ctx context.Context, userID uuid.UUID, in OrgResolverInput) (ResolvedOrganization, error) {
 	if in.WorkspaceID.Valid && in.ChatID.Valid {
 		return resolvedOrganization{}, ErrAmbiguousOrganizationInput
 	}
@@ -91,6 +70,22 @@ func (s *Server) resolveOrganization(ctx context.Context, userID uuid.UUID, in o
 		return resolvedOrganization{}, ErrNoOrganization
 	}
 	return resolvedOrganization{ID: group.OrganizationID, Source: database.AibridgeInterceptionOrganizationSourceEffectiveGroup}, nil
+}
+
+// orgResolverInput holds one reference per login path. At most one is set.
+// Each is a reference, not an organization: ResolveOrganization looks up the
+// organization from it, so callers never supply an organization ID.
+type orgResolverInput struct {
+	// WorkspaceID is set on the direct path, for a workspace session token.
+	WorkspaceID uuid.NullUUID
+	// ChatID is set from IsAuthorizedRequest.ChatId for chatd requests.
+	ChatID uuid.NullUUID
+}
+
+// resolvedOrganization is the organization a request acts in.
+type resolvedOrganization struct {
+	ID     uuid.UUID
+	Source database.AIBridgeInterceptionOrganizationSource
 }
 
 // workspaceOrganization returns the organization of workspaceID. It rejects the

@@ -1213,7 +1213,8 @@ func TestMCPServerConfigs(t *testing.T) {
 
 		const (
 			//nolint:gosec // test credential
-			newSecret        = "rotated-oauth-secret"
+			newSecret = "rotated-oauth-secret"
+			//nolint:gosec // test fixture credential
 			newAPIKey        = "rotated-api-key"
 			newHeaders       = `{"X-Rotated":"new-value"}`
 			newSigningSecret = "rotated-signing-secret"

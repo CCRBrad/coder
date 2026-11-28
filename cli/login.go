@@ -581,7 +581,8 @@ func openURL(inv *serpent.Invocation, urlToOpen string) error {
 				env = append(env, entry)
 			}
 		}
-		cmd.Env = append(env, "BROWSER="+browserEnv)
+		env = append(env, "BROWSER="+browserEnv)
+		cmd.Env = env
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return xerrors.Errorf("failed to run %v (out: %q): %w", cmd.Args, out, err)

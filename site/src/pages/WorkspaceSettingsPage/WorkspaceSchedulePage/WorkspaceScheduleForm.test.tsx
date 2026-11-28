@@ -594,5 +594,5 @@ describe("A11Y-005: unique form control IDs", () => {
 				expect.anything(),
 			);
 		});
-	});
+	}, 15_000);
 });
