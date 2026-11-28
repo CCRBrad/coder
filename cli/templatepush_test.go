@@ -1607,9 +1607,10 @@ cli_overrides_file_var: from-file`)
 				"--name", "v2",
 			)
 			clitest.SetupConfig(t, scopedClient, root)
-			require.NoError(t, inv.WithContext(ctx).Run())
+			subCtx := testutil.Context(t, testutil.WaitLong)
+			require.NoError(t, inv.WithContext(subCtx).Run())
 
-			versions, err := client.TemplateVersionsByTemplate(ctx, codersdk.TemplateVersionsByTemplateRequest{
+			versions, err := client.TemplateVersionsByTemplate(subCtx, codersdk.TemplateVersionsByTemplateRequest{
 				TemplateID: tpl.ID,
 			})
 			require.NoError(t, err)
@@ -1634,9 +1635,10 @@ cli_overrides_file_var: from-file`)
 				"--name", "v2",
 			)
 			clitest.SetupConfig(t, scopedClient, root)
-			require.NoError(t, inv.WithContext(ctx).Run())
+			subCtx := testutil.Context(t, testutil.WaitLong)
+			require.NoError(t, inv.WithContext(subCtx).Run())
 
-			versions, err := client.TemplateVersionsByTemplate(ctx, codersdk.TemplateVersionsByTemplateRequest{
+			versions, err := client.TemplateVersionsByTemplate(subCtx, codersdk.TemplateVersionsByTemplateRequest{
 				TemplateID: tpl.ID,
 			})
 			require.NoError(t, err)

@@ -52,6 +52,7 @@ func TestOpenURL(t *testing.T) {
 		outPath = filepath.Join(tmpDir, "args.txt")
 		scriptPath = filepath.Join(tmpDir, "browser.sh")
 		script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + outPath + "\n"
+		//nolint:gosec // executable test stub script
 		require.NoError(t, os.WriteFile(scriptPath, []byte(script), 0o700))
 		return scriptPath, outPath
 	}

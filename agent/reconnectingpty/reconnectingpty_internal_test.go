@@ -3,8 +3,6 @@ package reconnectingpty
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"net"
 	"runtime"
 	"testing"
@@ -13,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
 	codertestutil "github.com/coder/coder/v2/testutil"
 )
@@ -116,6 +115,7 @@ func (*failingWriteConn) Read([]byte) (int, error) { return 0, nil }
 func (c *failingWriteConn) Write([]byte) (int, error) {
 	return 0, c.writeErr
 }
+
 func (c *failingWriteConn) Close() error {
 	c.closed = true
 	return nil
@@ -136,17 +136,17 @@ func TestScreenPipePTYToConn_NilUnwrapError(t *testing.T) {
 	}{
 		{
 			name:            "NilUnwrapErrorDoesNotPanic",
-			writeErr:        errors.New("write failed"),
+			writeErr:        xerrors.New("write failed"),
 			wantMetricValue: 1,
 		},
 		{
 			name:            "WrappedEndpointClosedSuppressed",
-			writeErr:        fmt.Errorf("send: %w", errors.New("endpoint is closed for send")),
+			writeErr:        xerrors.Errorf("send: %w", xerrors.New("endpoint is closed for send")),
 			wantMetricValue: 0,
 		},
 		{
 			name:            "UnwrappedEndpointClosedSuppressed",
-			writeErr:        errors.New("endpoint is closed for send"),
+			writeErr:        xerrors.New("endpoint is closed for send"),
 			wantMetricValue: 0,
 		},
 	}
