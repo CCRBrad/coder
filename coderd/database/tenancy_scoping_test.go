@@ -1,7 +1,6 @@
 package database_test
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 )
 
 // userPersonalTables classifies existing tables scoped to an individual user
@@ -97,7 +97,7 @@ type parsedSchema struct {
 func parseSchemaTenancy(schemaSQL string) (parsedSchema, error) {
 	matches := createTableRe.FindAllStringSubmatchIndex(schemaSQL, -1)
 	if len(matches) == 0 {
-		return parsedSchema{}, fmt.Errorf("no CREATE TABLE statements found in schema")
+		return parsedSchema{}, xerrors.New("no CREATE TABLE statements found in schema")
 	}
 
 	tables := make([]string, 0, len(matches))
@@ -109,7 +109,7 @@ func parseSchemaTenancy(schemaSQL string) (parsedSchema, error) {
 		openParen := loc[1] - 1
 		closeParen := findMatchingParen(schemaSQL, openParen)
 		if closeParen < 0 {
-			return parsedSchema{}, fmt.Errorf("unterminated CREATE TABLE block for %q", name)
+			return parsedSchema{}, xerrors.Errorf("unterminated CREATE TABLE block for %q", name)
 		}
 		body := schemaSQL[openParen+1 : closeParen]
 		tables = append(tables, name)
@@ -207,12 +207,9 @@ func validateSchemaTenancy(schemaSQL string, userPersonal, deploymentScoped map[
 	}
 
 	if len(unclassified) > 0 {
-		return fmt.Errorf(
-			"unclassified table(s) missing organization scoping (%s): add `organization_id UUID NOT NULL REFERENCES organizations(id)` "+
-				"(or a foreign-key chain to an organization-scoped table), classify in userPersonalTables if user-personal, "+
-				"or amend ADR-0006 before adding to deploymentScopedTables",
-			strings.Join(unclassified, ", "),
-		)
+		return xerrors.Errorf("unclassified table(s) missing organization scoping (%s): add `organization_id UUID NOT NULL REFERENCES organizations(id)` "+
+			"(or a foreign-key chain to an organization-scoped table), classify in userPersonalTables if user-personal, "+
+			"or amend ADR-0006 before adding to deploymentScopedTables", strings.Join(unclassified, ", "))
 	}
 
 	return nil
@@ -238,11 +235,8 @@ func validateDownMigrationSQL(filename, sql string) error {
 	}
 
 	if len(violations) > 0 {
-		return fmt.Errorf(
-			"%s violates ADR-0007 non-widening rollback policy (%s): down migrations must fail safe by narrowing or deleting out-of-range rows",
-			filename,
-			strings.Join(violations, "; "),
-		)
+		return xerrors.Errorf("%s violates ADR-0007 non-widening rollback policy (%s): down migrations must fail safe by narrowing or deleting out-of-range rows", filename,
+			strings.Join(violations, "; "))
 	}
 	return nil
 }
