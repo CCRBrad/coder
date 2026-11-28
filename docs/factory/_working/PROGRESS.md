@@ -48,7 +48,16 @@ Pack version: 1 | Generated: 2026-11-22T13:45:00-05:00 | Source: https://github.
 - None (`31 / 31` backlog tasks `done`, `12 / 12` Wave 2 `P2` items resolved, `28 / 28` Wave 3 `P3` items resolved, `Q-005` approved).
 
 ## Next Concrete Action
-- Refresh all 7 stacked PR branches (`9839406ff7..HEAD` excluding `docs/factory/`), generate `Q-003` patch and PR description artifacts, and open 7 draft stacked PRs on public fork `CCRBrad/coder`.
+- Enable GitHub Actions once in the `CCRBrad/coder` web UI (`https://github.com/CCRBrad/coder/actions`) so public fork workflows trigger across draft PRs `#1`..`#7`, and review/apply the companion `Q-003` patch artifact to `coderd/x/chatd/ARCHITECTURE.md` before merging PR `#3`.
+
+## Draft Stacked PRs Published (`CCRBrad/coder`, `2026-11-28`)
+- PR `#1`: `https://github.com/CCRBrad/coder/pull/1` (`pr1-db-migration-000639-dbauthz` -> `base/factory-9839406ff7`, SHA `8b3b5834aa`, `33` files)
+- PR `#2`: `https://github.com/CCRBrad/coder/pull/2` (`pr2-auth-oidc-oauth2-rbac-entitlements` -> `pr1-db-migration-000639-dbauthz`, SHA `754b1e0b86`, `49` files)
+- PR `#3`: `https://github.com/CCRBrad/coder/pull/3` (`pr3-chatd-agenthooks-agentapi` -> `pr2-auth-oidc-oauth2-rbac-entitlements`, SHA `0ad46ec338`, `57` files)
+- PR `#4`: `https://github.com/CCRBrad/coder/pull/4` (`pr4-aibridge-aibridged-boundaryusage` -> `pr3-chatd-agenthooks-agentapi`, SHA `2bd0feb38a`, `26` files)
+- PR `#5`: `https://github.com/CCRBrad/coder/pull/5` (`pr5-runtime-autobuild-audit-cli-gpg` -> `pr4-aibridge-aibridged-boundaryusage`, SHA `0851477444`, `50` files)
+- PR `#6`: `https://github.com/CCRBrad/coder/pull/6` (`pr6-frontend-security-workflows-a11y` -> `pr5-runtime-autobuild-audit-cli-gpg`, SHA `7961608ef8`, `108` files)
+- PR `#7`: `https://github.com/CCRBrad/coder/pull/7` (`pr7-codegen-swagger-proto-docs` -> `pr6-frontend-security-workflows-a11y`, SHA `d6d6a69407`, `50` files)
 
 ## Blockers
 - Human release checkpoints only (`Q-003` human prose update in `coderd/x/chatd/ARCHITECTURE.md` and CI Pixel visual review; `Q-005` approved `2026-11-27`).
