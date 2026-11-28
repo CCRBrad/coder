@@ -3,7 +3,6 @@ package coderd_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -12,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/audit"
 	"github.com/coder/coder/v2/coderd/coderdtest"
@@ -1031,7 +1031,7 @@ func TestAPIKey_Tokens_GetUsersByIDsErrors(t *testing.T) {
 		db, pubsub := dbtestutil.NewDB(t)
 		wrappedDB := &failGetUsersByIDsStore{
 			Store: db,
-			err:   errors.New("simulated db failure"),
+			err:   xerrors.New("simulated db failure"),
 		}
 		client := coderdtest.New(t, &coderdtest.Options{
 			Database: wrappedDB,

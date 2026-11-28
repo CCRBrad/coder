@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
+	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/audit"
 	"github.com/coder/coder/v2/coderd/coderdtest"
@@ -2749,7 +2749,7 @@ func (s emptyJobsTemplateVersionStore) GetTemplateVersionsByTemplateID(ctx conte
 
 func (s emptyJobsTemplateVersionStore) InsertProvisionerJob(ctx context.Context, arg database.InsertProvisionerJobParams) (database.ProvisionerJob, error) {
 	if s.failInsertProvisionJob {
-		return database.ProvisionerJob{}, errors.New("insert job failed")
+		return database.ProvisionerJob{}, xerrors.New("insert job failed")
 	}
 	return s.Store.InsertProvisionerJob(ctx, arg)
 }

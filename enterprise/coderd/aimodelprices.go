@@ -165,14 +165,14 @@ func (api *API) upsertAIModelPrices(rw http.ResponseWriter, r *http.Request) {
 			additionalFields = json.RawMessage("{}")
 		}
 		audit.BackgroundAudit(ctx, &audit.BackgroundAuditParams[database.AIProvider]{
-			Audit:            *auditor,
-			Log:              api.Logger,
-			UserID:           httpmw.APIKey(r).UserID,
-			RequestID:        httpmw.RequestID(r),
-			IP:               r.RemoteAddr,
-			UserAgent:        r.UserAgent(),
-			Action:           database.AuditActionWrite,
-			Status:           http.StatusNoContent,
+			Audit:     *auditor,
+			Log:       api.Logger,
+			UserID:    httpmw.APIKey(r).UserID,
+			RequestID: httpmw.RequestID(r),
+			IP:        r.RemoteAddr,
+			UserAgent: r.UserAgent(),
+			Action:    database.AuditActionWrite,
+			Status:    http.StatusNoContent,
 			New: database.AIProvider{
 				ID:   uuid.NewSHA1(uuid.NameSpaceOID, []byte("ai_model_prices")),
 				Name: "ai_model_prices",

@@ -3,7 +3,6 @@ package coderd_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
 	"cdr.dev/slog/v3/sloggers/slogtest"
@@ -2585,7 +2585,7 @@ func TestInsightsDeploymentDAUsErrorReturnsWithoutTrailingBody(t *testing.T) {
 	client := coderdtest.New(t, &coderdtest.Options{
 		Database: failingInsightsDAUsStore{
 			Store: db,
-			err:   errors.New("boom"),
+			err:   xerrors.New("boom"),
 		},
 		Pubsub: ps,
 	})
