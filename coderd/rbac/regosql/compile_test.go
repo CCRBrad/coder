@@ -590,3 +590,17 @@ func partialQueries(queries ...string) *rego.PartialQueries {
 		Support: []*ast.Module{},
 	}
 }
+
+func TestACLMappingVarEscapesSubfieldQuotes(t *testing.T) {
+	t.Parallel()
+
+	gen := sqltypes.NewSQLGenerator()
+	node := regosql.ACLMappingVar{
+		SelectSQL: "workspaces.user_acl",
+		Subfield:  "perm'issions",
+		GroupNode: sqltypes.String("d5389ccc-57a4-4b13-8c3f-31747bcdc9f1"),
+	}
+	got := node.SQLString(gen)
+	require.Empty(t, gen.Errors())
+	require.Equal(t, "workspaces.user_acl#>array['d5389ccc-57a4-4b13-8c3f-31747bcdc9f1', 'perm''issions']", got)
+}

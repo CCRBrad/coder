@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"runtime"
 	"strings"
@@ -640,6 +641,100 @@ func TestWrapTransportWithUserAgentHeader(t *testing.T) {
 
 			actual := testutil.RequireReceive(ctx, t, ch)
 			require.Equal(t, tc.expectedUserAgentHeader, actual, "User-Agent should match expected format exactly")
+		})
+	}
+}
+
+func TestOrganizationContextSelected(t *testing.T) {
+	t.Parallel()
+
+	newOrg := func(name string) codersdk.Organization {
+		return codersdk.Organization{
+			MinimalOrganization: codersdk.MinimalOrganization{
+				Name: name,
+			},
+		}
+	}
+
+	testCases := []struct {
+		name             string
+		flagSelect       string
+		orgsByUserStatus int
+		orgByNameStatus  int
+		wantOrgName      string
+		wantErrContains  string
+	}{
+		{
+			name:             "ForbiddenFallsBackToOrganizationByName",
+			flagSelect:       "acme",
+			orgsByUserStatus: http.StatusForbidden,
+			orgByNameStatus:  http.StatusOK,
+			wantOrgName:      "acme",
+		},
+		{
+			name:             "UnauthorizedFallsBackToOrganizationByName",
+			flagSelect:       "acme",
+			orgsByUserStatus: http.StatusUnauthorized,
+			orgByNameStatus:  http.StatusOK,
+			wantOrgName:      "acme",
+		},
+		{
+			name:             "ForbiddenFallbackError",
+			flagSelect:       "acme",
+			orgsByUserStatus: http.StatusForbidden,
+			orgByNameStatus:  http.StatusNotFound,
+			wantErrContains:  `get organization "acme"`,
+		},
+		{
+			name:             "ForbiddenWithEmptyFlagSelect",
+			flagSelect:       "",
+			orgsByUserStatus: http.StatusForbidden,
+			wantErrContains:  "get organizations:",
+		},
+		{
+			name:             "NonAuthErrorWithFlagSelect",
+			flagSelect:       "acme",
+			orgsByUserStatus: http.StatusInternalServerError,
+			wantErrContains:  "get organizations:",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/api/v2/users/me/organizations":
+					w.WriteHeader(tc.orgsByUserStatus)
+					_, _ = w.Write([]byte(`{"message":"denied"}`))
+				case r.Method == http.MethodGet && r.URL.Path == "/api/v2/organizations/"+tc.flagSelect:
+					w.WriteHeader(tc.orgByNameStatus)
+					if tc.orgByNameStatus == http.StatusOK {
+						_, _ = fmt.Fprintf(w, `{"name":%q}`, tc.flagSelect)
+					} else {
+						_, _ = w.Write([]byte(`{"message":"not found"}`))
+					}
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			t.Cleanup(srv.Close)
+
+			inv, _ := clitest.New(t, "whoami")
+			client := codersdk.New(must(url.Parse(srv.URL)))
+			orgCtx := cli.NewOrganizationContext()
+			orgCtx.FlagSelect = tc.flagSelect
+
+			org, err := orgCtx.Selected(inv.WithContext(testutil.Context(t, testutil.WaitShort)), client)
+			if tc.wantErrContains != "" {
+				require.ErrorContains(t, err, tc.wantErrContains)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, newOrg(tc.wantOrgName).Name, org.Name)
 		})
 	}
 }

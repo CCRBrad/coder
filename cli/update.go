@@ -50,7 +50,7 @@ func (r *RootCmd) update() *serpent.Command {
 			if err != nil {
 				return err
 			}
-			hasStartWork := templateVersion != "" || workspace.Outdated || parameterFlags.promptRichParameters || parameterFlags.promptEphemeralParameters || len(parameterFlags.ephemeralParameters) > 0
+			hasStartWork := templateVersion != "" || workspace.Outdated || parameterFlags.promptRichParameters || parameterFlags.promptEphemeralParameters || len(parameterFlags.ephemeralParameters) > 0 || len(parameterFlags.richParameters) > 0 || parameterFlags.richParameterFile != ""
 			// The stop version only applies when update stops the workspace first.
 			willStop := workspace.LatestBuild.Transition == codersdk.WorkspaceTransitionStart
 			if stopTemplateVersion != "" && !willStop {

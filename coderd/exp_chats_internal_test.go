@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -18,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"golang.org/x/sync/singleflight"
 	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
@@ -26,10 +28,12 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/dbmock"
+	"github.com/coder/coder/v2/coderd/externalauth"
 	"github.com/coder/coder/v2/coderd/httpmw"
 	"github.com/coder/coder/v2/coderd/util/ptr"
 	"github.com/coder/coder/v2/coderd/x/chatd"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
+	"github.com/coder/coder/v2/coderd/x/gitsync"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/testutil"
 	"github.com/coder/quartz"
@@ -839,4 +843,80 @@ func TestWorkspaceUsageReader(t *testing.T) {
 	require.Zero(t, n)
 	require.ErrorIs(t, err, io.EOF)
 	require.Equal(t, 2, reports, "empty reads must not count as usage")
+}
+
+func TestResolveChatGitAccessToken(t *testing.T) {
+	t.Parallel()
+
+	newTestAPI := func(t *testing.T, configs []*externalauth.Config) (*API, *dbmock.MockStore) {
+		t.Helper()
+		mDB := dbmock.NewMockStore(gomock.NewController(t))
+		logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}).Leveled(slog.LevelDebug)
+		return &API{
+			Options: &Options{
+				Database:            mDB,
+				Logger:              logger,
+				ExternalAuthConfigs: configs,
+			},
+		}, mDB
+	}
+
+	githubConfig := func(regex string) *externalauth.Config {
+		return &externalauth.Config{
+			ID:           "github-test",
+			Type:         string(codersdk.EnhancedExternalAuthProviderGitHub),
+			Regex:        regexp.MustCompile(regex),
+			RefreshGroup: new(singleflight.Group),
+		}
+	}
+
+	t.Run("EmptyOrigin", func(t *testing.T) {
+		t.Parallel()
+
+		api, _ := newTestAPI(t, []*externalauth.Config{githubConfig(`.*`)})
+		for _, origin := range []string{"", "   "} {
+			tok, err := api.resolveChatGitAccessToken(context.Background(), uuid.New(), origin)
+			require.ErrorIs(t, err, gitsync.ErrNoTokenAvailable)
+			require.Nil(t, tok)
+		}
+	})
+
+	t.Run("MalformedURL", func(t *testing.T) {
+		t.Parallel()
+
+		api, _ := newTestAPI(t, []*externalauth.Config{githubConfig(`.*`)})
+		tok, err := api.resolveChatGitAccessToken(context.Background(), uuid.New(), "://not-a-valid-url")
+		require.ErrorIs(t, err, gitsync.ErrNoTokenAvailable)
+		require.Nil(t, tok)
+	})
+
+	t.Run("NonMatchingHost", func(t *testing.T) {
+		t.Parallel()
+
+		api, _ := newTestAPI(t, []*externalauth.Config{githubConfig(`^https://github\.com(/.*)?$`)})
+		tok, err := api.resolveChatGitAccessToken(context.Background(), uuid.New(), "https://gitlab.example.com/coder/coder.git")
+		require.ErrorIs(t, err, gitsync.ErrNoTokenAvailable)
+		require.Nil(t, tok)
+	})
+
+	t.Run("ExactOriginHostMatch", func(t *testing.T) {
+		t.Parallel()
+
+		userID := uuid.New()
+		api, mDB := newTestAPI(t, []*externalauth.Config{githubConfig(`^https://github\.com(/.*)?$`)})
+		mDB.EXPECT().GetExternalAuthLink(gomock.Any(), database.GetExternalAuthLinkParams{
+			ProviderID: "github-test",
+			UserID:     userID,
+		}).Return(database.ExternalAuthLink{
+			ProviderID:       "github-test",
+			UserID:           userID,
+			OAuthAccessToken: "gho_test_token",
+			OAuthExpiry:      time.Now().Add(time.Hour),
+		}, nil)
+
+		tok, err := api.resolveChatGitAccessToken(context.Background(), userID, "https://github.com/coder/coder.git")
+		require.NoError(t, err)
+		require.NotNil(t, tok)
+		require.Equal(t, "gho_test_token", *tok)
+	})
 }

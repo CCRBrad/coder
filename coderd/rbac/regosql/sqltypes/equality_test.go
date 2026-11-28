@@ -122,6 +122,7 @@ func TestEquality(t *testing.T) {
 			if tc.ExpectedErrors > 0 {
 				require.Equal(t, tc.ExpectedErrors, len(gen.Errors()), "expected AstNumber of errors")
 			} else {
+				require.Empty(t, gen.Errors())
 				require.Equal(t, tc.ExpectedSQL, found, "expected sql")
 			}
 		})

@@ -3298,10 +3298,7 @@ func TestUserLastSeenFilter(t *testing.T) {
 	}
 	t.Run("Before", func(t *testing.T) {
 		t.Parallel()
-		sqlDB := testSQLDB(t)
-		err := migrations.Up(sqlDB)
-		require.NoError(t, err)
-		db := database.New(sqlDB)
+		db, _ := dbtestutil.NewDB(t, dbtestutil.WithTimezone("UTC"))
 		ctx := context.Background()
 		now := dbtime.Now()
 
@@ -3319,7 +3316,6 @@ func TestUserLastSeenFilter(t *testing.T) {
 			LastSeenBefore: now.Add(time.Hour * -24),
 		})
 		require.NoError(t, err)
-		database.ConvertUserRows(beforeToday)
 
 		requireUsersMatch(t, []database.User{yesterday, lastWeek}, beforeToday, "before today")
 
@@ -9792,7 +9788,20 @@ func TestGetWorkspaceBuildAgentsByInstanceID(t *testing.T) {
 
 func requireUsersMatch(t testing.TB, expected []database.User, found []database.GetUsersRow, msg string) {
 	t.Helper()
-	require.ElementsMatch(t, expected, database.ConvertUserRows(found), msg)
+	normalizeUsers := func(users []database.User) []database.User {
+		out := make([]database.User, len(users))
+		for i, u := range users {
+			u.CreatedAt = u.CreatedAt.UTC()
+			u.UpdatedAt = u.UpdatedAt.UTC()
+			u.LastSeenAt = u.LastSeenAt.UTC()
+			if u.OneTimePasscodeExpiresAt.Valid {
+				u.OneTimePasscodeExpiresAt.Time = u.OneTimePasscodeExpiresAt.Time.UTC()
+			}
+			out[i] = u
+		}
+		return out
+	}
+	require.ElementsMatch(t, normalizeUsers(expected), normalizeUsers(database.ConvertUserRows(found)), msg)
 }
 
 // TestGetRunningPrebuiltWorkspaces ensures the correct behavior of the
