@@ -77,6 +77,13 @@ func convertQuery(cfg ConvertConfig, q ast.Body) (sqltypes.BooleanNode, error) {
 }
 
 func convertExpression(cfg ConvertConfig, e *ast.Expr) (sqltypes.BooleanNode, error) {
+	if e == nil {
+		return nil, xerrors.New("nil expression")
+	}
+	if e.IsNegated() {
+		return nil, xerrors.Errorf("negated expression %q not supported", e.String())
+	}
+
 	if e.IsCall() {
 		//nolint:forcetypeassert
 		n, err := convertCall(cfg, e.Terms.([]*ast.Term))
@@ -100,7 +107,7 @@ func convertExpression(cfg ConvertConfig, e *ast.Expr) (sqltypes.BooleanNode, er
 
 		tyBool, ok := ty.(sqltypes.BooleanNode)
 		if !ok {
-			return nil, xerrors.Errorf("convert term %s is not a boolean: %w", term.String(), err)
+			return nil, xerrors.Errorf("convert term %s is not a boolean (%T)", term.String(), ty)
 		}
 
 		return tyBool, nil
@@ -124,18 +131,14 @@ func convertCall(cfg ConvertConfig, call ast.Call) (sqltypes.Node, error) {
 
 	opString := op.String()
 	// Supported operators.
-	switch op.String() {
+	switch opString {
 	case "neq", "eq", "equals", "equal":
 		args, err := convertTerms(cfg, args, 2)
 		if err != nil {
 			return nil, xerrors.Errorf("arguments: %w", err)
 		}
 
-		not := false
-		if opString == "neq" || opString == "notequals" || opString == "notequal" {
-			not = true
-		}
-
+		not := opString == "neq"
 		equality := sqltypes.Equality(not, args[0], args[1])
 		return sqltypes.BoolParenthesis(equality), nil
 	case "internal.member_2":

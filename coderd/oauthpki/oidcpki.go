@@ -73,7 +73,7 @@ type ConfigParams struct {
 // -----END CERTIFICATE-----
 func NewOauth2PKIConfig(params ConfigParams) (*Config, error) {
 	if params.ClientID == "" {
-		return nil, xerrors.Errorf("")
+		return nil, xerrors.Errorf("client id is required")
 	}
 	if len(params.Scopes) == 0 {
 		return nil, xerrors.Errorf("scopes are required")
@@ -90,10 +90,17 @@ func NewOauth2PKIConfig(params ConfigParams) (*Config, error) {
 		return nil, xerrors.Errorf("oidc client certificate is required and missing")
 	}
 
-	block, _ := pem.Decode(params.PemEncodedCert)
-	// Used as an identifier, not an actual cryptographic hash.
-	//nolint:gosec
-	hashed := sha1.Sum(block.Bytes)
+	var x5t string
+	if len(params.PemEncodedCert) > 0 {
+		block, _ := pem.Decode(params.PemEncodedCert)
+		if block == nil {
+			return nil, xerrors.Errorf("failed to decode PEM certificate")
+		}
+		// Used as an identifier, not an actual cryptographic hash.
+		//nolint:gosec
+		hashed := sha1.Sum(block.Bytes)
+		x5t = base64.StdEncoding.EncodeToString(hashed[:])
+	}
 
 	return &Config{
 		clientID:  params.ClientID,
@@ -101,13 +108,16 @@ func NewOauth2PKIConfig(params ConfigParams) (*Config, error) {
 		scopes:    params.Scopes,
 		cfg:       params.Config,
 		clientKey: rsaKey,
-		x5t:       base64.StdEncoding.EncodeToString(hashed[:]),
+		x5t:       x5t,
 	}, nil
 }
 
 // decodeClientKey decodes a PEM encoded rsa secret.
 func decodeClientKey(pemEncoded []byte) (*rsa.PrivateKey, error) {
 	block, _ := pem.Decode(pemEncoded)
+	if block == nil {
+		return nil, xerrors.Errorf("failed to decode PEM private key")
+	}
 	key, err := x509.ParsePKCS1PrivateKey(block.Bytes)
 	if err != nil {
 		return nil, xerrors.Errorf("failed to parse private key: %w", err)
@@ -146,7 +156,9 @@ func (ja *Config) jwtToken() (string, error) {
 		"nbf": now.Unix(),
 		"iat": now.Unix(),
 	})
-	token.Header["x5t"] = ja.x5t
+	if ja.x5t != "" {
+		token.Header["x5t"] = ja.x5t
+	}
 
 	signed, err := token.SignedString(ja.clientKey)
 	if err != nil {

@@ -2,12 +2,21 @@ package awsiamrds_test
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"net"
+	"net/url"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.uber.org/goleak"
 
 	"github.com/coder/coder/v2/cli"
+	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/awsiamrds"
 	"github.com/coder/coder/v2/coderd/database/migrations"
 	"github.com/coder/coder/v2/coderd/database/pubsub"
@@ -69,4 +78,157 @@ func TestDriver(t *testing.T) {
 	case <-ctx.Done():
 		require.Fail(t, "timed out waiting for message")
 	}
+}
+
+type mockRDSParentDriver struct {
+	onOpen func(dsn string) (driver.Conn, error)
+}
+
+func (m *mockRDSParentDriver) Open(dsn string) (driver.Conn, error) {
+	return m.onOpen(dsn)
+}
+
+type mockDialer struct {
+	called bool
+}
+
+func (m *mockDialer) Dial(_, _ string) (net.Conn, error) {
+	m.called = true
+	return nil, errors.New("mock dial failed")
+}
+
+func (m *mockDialer) DialTimeout(_, _ string, _ time.Duration) (net.Conn, error) {
+	m.called = true
+	return nil, errors.New("mock dial timeout failed")
+}
+
+func setMockAWSEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("AWS_REGION", "us-east-1")
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+}
+
+func TestDriver_OpenRedactsToken(t *testing.T) {
+	setMockAWSEnv(t)
+
+	var capturedDSN string
+	parentName := "mock-awsiamrds-redact-" + t.Name()
+	sql.Register(parentName, &mockRDSParentDriver{
+		onOpen: func(dsn string) (driver.Conn, error) {
+			capturedDSN = dsn
+			return nil, errors.New("dial failed")
+		},
+	})
+
+	rdsDriverName, err := awsiamrds.Register(context.Background(), parentName)
+	require.NoError(t, err)
+
+	db, err := sql.Open(rdsDriverName, "")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = db.Close()
+	})
+
+	_, err = db.Driver().Open("postgres://myuser@rds.example.com:5432/coder?sslmode=require")
+	require.Error(t, err)
+
+	require.Contains(t, capturedDSN, "X-Amz-Signature=")
+	parsed, parseErr := url.Parse(capturedDSN)
+	require.NoError(t, parseErr)
+	require.NotNil(t, parsed.User)
+	token, hasPass := parsed.User.Password()
+	require.True(t, hasPass)
+	require.NotEmpty(t, token)
+
+	require.Contains(t, err.Error(), "postgres://myuser:xxxxx@rds.example.com:5432/coder?sslmode=require")
+	require.NotContains(t, err.Error(), "X-Amz-Signature")
+	require.NotContains(t, err.Error(), token)
+}
+
+func TestDriver_OpenNilUserNoPanic(t *testing.T) {
+	setMockAWSEnv(t)
+
+	parentCalled := false
+	parentName := "mock-awsiamrds-niluser-" + t.Name()
+	sql.Register(parentName, &mockRDSParentDriver{
+		onOpen: func(string) (driver.Conn, error) {
+			parentCalled = true
+			return nil, errors.New("should not be reached")
+		},
+	})
+
+	rdsDriverName, err := awsiamrds.Register(context.Background(), parentName)
+	require.NoError(t, err)
+
+	db, err := sql.Open(rdsDriverName, "")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = db.Close()
+	})
+
+	for _, dsn := range []string{
+		"postgres://rds.example.com:5432/coder",
+		"postgres://:pass@rds.example.com:5432/coder",
+	} {
+		require.NotPanics(t, func() {
+			_, openErr := db.Driver().Open(dsn)
+			require.ErrorContains(t, openErr, "username")
+		})
+	}
+	require.False(t, parentCalled, "parent driver must not be called when username is missing")
+}
+
+func TestConnector_PropagatesContext(t *testing.T) {
+	setMockAWSEnv(t)
+
+	parentName := "mock-awsiamrds-ctx-" + t.Name()
+	sql.Register(parentName, &mockRDSParentDriver{
+		onOpen: func(string) (driver.Conn, error) {
+			return nil, errors.New("not used")
+		},
+	})
+
+	rdsDriverName, err := awsiamrds.Register(context.Background(), parentName)
+	require.NoError(t, err)
+
+	db, err := sql.Open(rdsDriverName, "")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = db.Close()
+	})
+
+	cc, ok := db.Driver().(database.ConnectorCreator)
+	require.True(t, ok)
+
+	conn, err := cc.Connector("postgres://myuser@rds.example.com:5432/coder?sslmode=disable")
+	require.NoError(t, err)
+
+	dc, ok := conn.(database.DialerConnector)
+	require.True(t, ok)
+	dialer := &mockDialer{}
+	dc.Dialer(dialer)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err = dc.Connect(ctx)
+	require.Error(t, err)
+	require.True(t, errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "context canceled"), "expected context cancellation error, got: %v", err)
+}
+
+func TestRegister_ClosesTempDB(t *testing.T) {
+	setMockAWSEnv(t)
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+
+	parentName := "mock-awsiamrds-closedb-" + t.Name()
+	sql.Register(parentName, &mockRDSParentDriver{
+		onOpen: func(string) (driver.Conn, error) {
+			return nil, errors.New("not used")
+		},
+	})
+
+	_, err := awsiamrds.Register(context.Background(), parentName)
+	require.NoError(t, err)
 }

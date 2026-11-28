@@ -105,11 +105,26 @@ func (e *UnauthorizedError) Output() rego.ResultSet {
 }
 
 // As implements the errors.As interface.
-func (*UnauthorizedError) As(target interface{}) bool {
-	if _, ok := target.(*UnauthorizedError); ok {
-		return true
+func (e *UnauthorizedError) As(target interface{}) bool {
+	if e == nil {
+		return false
 	}
-	return false
+	switch v := target.(type) {
+	case *UnauthorizedError:
+		if v == nil {
+			return false
+		}
+		*v = *e
+		return true
+	case **UnauthorizedError:
+		if v == nil {
+			return false
+		}
+		*v = e
+		return true
+	default:
+		return false
+	}
 }
 
 // correctCancelError will return the correct error for a canceled context. This
@@ -120,7 +135,7 @@ func (*UnauthorizedError) As(target interface{}) bool {
 // location of the query that was canceled, which does not matter.
 func correctCancelError(err error) error {
 	e := new(topdown.Error)
-	if xerrors.As(err, &e) || e.Code == topdown.CancelErr {
+	if xerrors.As(err, &e) && e != nil && e.Code == topdown.CancelErr {
 		return context.Canceled
 	}
 	return err

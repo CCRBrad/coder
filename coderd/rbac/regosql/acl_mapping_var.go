@@ -2,6 +2,7 @@ package regosql
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/open-policy-agent/opa/ast"
 	"golang.org/x/xerrors"
@@ -114,7 +115,8 @@ func (g ACLMappingVar) SQLString(cfg *sqltypes.SQLGenerator) string {
 		// We can't use subsequent -> operators because the first one might return
 		// NULL, which would result in an error like "column does not exist"' from
 		// the second.
-		return fmt.Sprintf("%s#>array[%s, '%s']", g.SelectSQL, g.GroupNode.SQLString(cfg), g.Subfield)
+		escapedSubfield := strings.ReplaceAll(g.Subfield, "'", "''")
+		return fmt.Sprintf("%s#>array[%s, '%s']", g.SelectSQL, g.GroupNode.SQLString(cfg), escapedSubfield)
 	}
 	return fmt.Sprintf("%s->%s", g.SelectSQL, g.GroupNode.SQLString(cfg))
 }

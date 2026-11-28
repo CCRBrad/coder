@@ -1,6 +1,8 @@
 package sqltypes
 
 import (
+	"strings"
+
 	"golang.org/x/xerrors"
 )
 
@@ -16,7 +18,7 @@ func String(v string) Node {
 func (AstString) UseAs() Node { return AstString{} }
 
 func (s AstString) SQLString(_ *SQLGenerator) string {
-	return "'" + s.Value + "'"
+	return "'" + strings.ReplaceAll(s.Value, "'", "''") + "'"
 }
 
 func (s AstString) EqualsSQLString(cfg *SQLGenerator, not bool, other Node) (string, error) {

@@ -33,6 +33,11 @@ import (
 	"github.com/coder/coder/v2/enterprise/wsproxy/wsproxysdk"
 )
 
+// errWorkspaceProxyReplicaForbidden is returned when a workspace proxy
+// attempts to register or deregister a replica that belongs to the primary
+// deployment or a different workspace proxy.
+var errWorkspaceProxyReplicaForbidden = xerrors.New("workspace proxy replica does not belong to authenticated proxy")
+
 // whitelistedCryptoKeyFeatures is a list of crypto key features that are
 // allowed to be queried with workspace proxies.
 var whitelistedCryptoKeyFeatures = []database.CryptoKeyFeature{
@@ -647,6 +652,9 @@ func (api *API) workspaceProxyRegister(rw http.ResponseWriter, r *http.Request) 
 		replica, err := db.GetReplicaByID(ctx, req.ReplicaID)
 		switch {
 		case err == nil:
+			if replica.Primary || replica.RegionID != regionID {
+				return errWorkspaceProxyReplicaForbidden
+			}
 			// Replica exists, update it.
 			if replica.StoppedAt.Valid && !replica.StartedAt.IsZero() {
 				// If the replica deregistered, it shouldn't be able to
@@ -698,6 +706,10 @@ func (api *API) workspaceProxyRegister(rw http.ResponseWriter, r *http.Request) 
 
 		return nil
 	}, nil)
+	if xerrors.Is(err, errWorkspaceProxyReplicaForbidden) {
+		httpapi.Forbidden(rw)
+		return
+	}
 	if httpapi.Is404Error(err) {
 		httpapi.ResourceNotFound(rw)
 		return
@@ -796,18 +808,28 @@ func (api *API) workspaceProxyCryptoKeys(rw http.ResponseWriter, r *http.Request
 // @Router /api/v2/workspaceproxies/me/deregister [post]
 // @x-apidocgen {"skip": true}
 func (api *API) workspaceProxyDeregister(rw http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+	var (
+		ctx   = r.Context()
+		proxy = httpmw.WorkspaceProxy(r)
+	)
 
 	var req wsproxysdk.DeregisterWorkspaceProxyRequest
 	if !httpapi.Read(ctx, rw, r, &req) {
 		return
 	}
 
+	startingRegionID, _ := getProxyDERPStartingRegionID(api.BaseDERPMap)
+	// #nosec G115 - Safe conversion as DERP region IDs are small integers expected to be within int32 range
+	expectedRegionID := int32(startingRegionID) + proxy.RegionID
+
 	err := api.Database.InTx(func(db database.Store) error {
 		now := time.Now()
 		replica, err := db.GetReplicaByID(ctx, req.ReplicaID)
 		if err != nil {
 			return xerrors.Errorf("get replica: %w", err)
+		}
+		if replica.Primary || replica.RegionID != expectedRegionID {
+			return errWorkspaceProxyReplicaForbidden
 		}
 
 		if replica.StoppedAt.Valid && !replica.StartedAt.IsZero() {
@@ -839,6 +861,10 @@ func (api *API) workspaceProxyDeregister(rw http.ResponseWriter, r *http.Request
 
 		return nil
 	}, nil)
+	if xerrors.Is(err, errWorkspaceProxyReplicaForbidden) {
+		httpapi.Forbidden(rw)
+		return
+	}
 	if httpapi.Is404Error(err) {
 		httpapi.ResourceNotFound(rw)
 		return

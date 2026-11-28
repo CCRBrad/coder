@@ -3,6 +3,7 @@ package coderd_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -707,7 +708,7 @@ func TestAPIKey_OK(t *testing.T) {
 	// Then: the diff MUST NOT contain the generated key.
 	raw, err := json.Marshal(al)
 	require.NoError(t, err)
-	require.NotContains(t, res.Key, string(raw))
+	require.NotContains(t, string(raw), res.Key)
 }
 
 func TestAPIKey_Deleted(t *testing.T) {
@@ -934,5 +935,116 @@ func TestExpireAPIKey(t *testing.T) {
 		var sdkErr *codersdk.Error
 		require.ErrorAs(t, err, &sdkErr)
 		require.Equal(t, http.StatusNotFound, sdkErr.StatusCode())
+	})
+}
+
+func TestAPIKey_CrossUserPathReturns404(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitLong)
+	auditor := audit.NewMock()
+	adminClient := coderdtest.New(t, &coderdtest.Options{Auditor: auditor})
+	admin := coderdtest.CreateFirstUser(t, adminClient)
+	userBClient, userB := coderdtest.CreateAnotherUser(t, adminClient, admin.OrganizationID)
+
+	res, err := userBClient.CreateToken(ctx, codersdk.Me, codersdk.CreateTokenRequest{
+		Lifetime: time.Hour * 24 * 7,
+	})
+	require.NoError(t, err)
+	userBKeyID := strings.Split(res.Key, "-")[0]
+
+	auditor.ResetLogs()
+
+	// Admin requesting userB's key under userA's path must receive 404 on GET,
+	// PUT /expire, and DELETE, without mutating or auditing userB's key.
+	_, err = adminClient.APIKeyByID(ctx, admin.UserID.String(), userBKeyID)
+	var sdkErr *codersdk.Error
+	require.ErrorAs(t, err, &sdkErr)
+	require.Equal(t, http.StatusNotFound, sdkErr.StatusCode())
+
+	err = adminClient.ExpireAPIKey(ctx, admin.UserID.String(), userBKeyID)
+	require.ErrorAs(t, err, &sdkErr)
+	require.Equal(t, http.StatusNotFound, sdkErr.StatusCode())
+
+	err = adminClient.DeleteAPIKey(ctx, admin.UserID.String(), userBKeyID)
+	require.ErrorAs(t, err, &sdkErr)
+	require.Equal(t, http.StatusNotFound, sdkErr.StatusCode())
+
+	require.Empty(t, auditor.AuditLogs(), "404 responses must not emit audit logs for another user's key")
+
+	// userB's key must still exist and remain unexpired.
+	key, err := adminClient.APIKeyByID(ctx, userB.ID.String(), userBKeyID)
+	require.NoError(t, err)
+	require.Equal(t, userBKeyID, key.ID)
+	require.True(t, key.ExpiresAt.After(dbtime.Now()))
+}
+
+type failGetUsersByIDsStore struct {
+	database.Store
+	err error
+}
+
+func (s *failGetUsersByIDsStore) GetUsersByIDs(context.Context, []uuid.UUID) ([]database.User, error) {
+	return nil, s.err
+}
+
+func TestAPIKey_Tokens_GetUsersByIDsErrors(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ScopedCallerWithoutUserReadFallsBackToEmptyUsername", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+
+		client := coderdtest.New(t, nil)
+		admin := coderdtest.CreateFirstUser(t, client)
+		otherClient, _ := coderdtest.CreateAnotherUser(t, client, admin.OrganizationID)
+		_, err := otherClient.CreateToken(ctx, codersdk.Me, codersdk.CreateTokenRequest{})
+		require.NoError(t, err)
+
+		// Grant api_key:read across all keys, but user:read only on admin's own user
+		// so /users/me succeeds while GetUsersByIDs fails with NotAuthorizedError on otherUser.
+		tok, err := client.CreateToken(ctx, codersdk.Me, codersdk.CreateTokenRequest{
+			Scopes: []codersdk.APIKeyScope{
+				codersdk.APIKeyScopeApiKeyRead,
+				codersdk.APIKeyScopeUserRead,
+			},
+			AllowList: []codersdk.APIAllowListTarget{
+				codersdk.AllowTypeTarget(codersdk.ResourceApiKey),
+				codersdk.AllowResourceTarget(codersdk.ResourceUser, admin.UserID),
+			},
+		})
+		require.NoError(t, err)
+
+		scoped := codersdk.New(client.URL, codersdk.WithSessionToken(tok.Key))
+		keys, err := scoped.Tokens(ctx, codersdk.Me, codersdk.TokensFilter{IncludeAll: true})
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(keys), 2)
+		for _, k := range keys {
+			require.Empty(t, k.Username)
+		}
+	})
+
+	t.Run("UnexpectedDBErrorReturns500", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+
+		db, pubsub := dbtestutil.NewDB(t)
+		wrappedDB := &failGetUsersByIDsStore{
+			Store: db,
+			err:   errors.New("simulated db failure"),
+		}
+		client := coderdtest.New(t, &coderdtest.Options{
+			Database: wrappedDB,
+			Pubsub:   pubsub,
+		})
+		_ = coderdtest.CreateFirstUser(t, client)
+
+		_, err := client.CreateToken(ctx, codersdk.Me, codersdk.CreateTokenRequest{})
+		require.NoError(t, err)
+
+		_, err = client.Tokens(ctx, codersdk.Me, codersdk.TokensFilter{})
+		var sdkErr *codersdk.Error
+		require.ErrorAs(t, err, &sdkErr)
+		require.Equal(t, http.StatusInternalServerError, sdkErr.StatusCode())
 	})
 }
