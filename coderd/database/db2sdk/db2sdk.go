@@ -2364,8 +2364,8 @@ func ChatDiffStatus(chatID uuid.UUID, status *database.ChatDiffStatus) codersdk.
 		// Derive the host URL from the stored origin so non-github.com
 		// GitHub Enterprise origins resolve to the matching host.
 		if baseURL := originBaseURL(status.GitRemoteOrigin); baseURL != "" {
-			gp, _ := gitprovider.New("github", baseURL, nil)
-			if gp != nil {
+			gp, err := gitprovider.New("github", baseURL, nil)
+			if err == nil && gp != nil {
 				if owner, repo, _, ok := gp.ParseRepositoryOrigin(status.GitRemoteOrigin); ok {
 					branchURL := gp.BuildBranchURL(owner, repo, status.GitBranch)
 					if branchURL != "" {
