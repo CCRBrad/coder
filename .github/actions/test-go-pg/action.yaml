@@ -57,8 +57,9 @@ inputs:
 runs:
   using: "composite"
   steps:
+    # A 16 GiB temporary filesystem competes with tests for memory on fork runners.
     - name: Mount tmpfs for Go temp dir (Linux)
-      if: runner.os == 'Linux'
+      if: runner.os == 'Linux' && github.repository != 'CCRBrad/coder'
       shell: bash
       run: | # zizmor: ignore[github-env] GOTMPDIR uses only runner-provided paths.
         # GOTMPDIR holds test binaries and t.TempDir() output. Keep them off
