@@ -871,6 +871,11 @@ jobs:
           api-key: ${{ secrets.DATADOG_API_KEY }}
 
   test-go-race-pg:
+    name: ${{ github.repository == 'CCRBrad/coder' && format('test-go-race-pg ({0})', matrix.shard) || 'test-go-race-pg' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(github.repository == 'CCRBrad/coder' && '[0,1,2]' || '[0]') }}
     runs-on: ${{ github.repository_owner == 'coder' && 'depot-ubuntu-22.04-16' || 'ubuntu-latest' }}
     needs: changes
     if: needs.changes.outputs.go == 'true' || needs.changes.outputs.ci == 'true' || github.ref == 'refs/heads/main'
@@ -937,12 +942,25 @@ jobs:
       # c.f. discussion on https://github.com/coder/coder/pull/15106
       # Our Linux runners have 16 cores, but we reduce parallelism since race detection adds a lot of overhead.
       # We aim to have parallelism match CPU count (4*4=16) to avoid making flakes worse.
+      - name: Partition Go packages for fork race tests
+        id: packages
+        if: github.repository == 'CCRBrad/coder'
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: |
+          set -euo pipefail
+          packages=$(go list ./coderd ./enterprise/coderd ./cli ./... | awk -v shard="$SHARD" -v count="$SHARDS" '(NR-1) % count == shard' | paste -sd ' ' -)
+          test -n "$packages"
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
       - name: Run Tests
         uses: ./.github/actions/test-go-pg
         with:
           postgres-version: "17"
-          test-parallelism-packages: ${{ github.repository == 'CCRBrad/coder' && '1' || '4' }}
+          test-parallelism-packages: ${{ github.repository == 'CCRBrad/coder' && '2' || '4' }}
           test-parallelism-tests: ${{ github.repository == 'CCRBrad/coder' && '2' || '4' }}
+          test-packages: ${{ steps.packages.outputs.packages || './coderd ./enterprise/coderd ./cli ./...' }}
           race-detection: "true"
           gotestsum-json-file: default
 
