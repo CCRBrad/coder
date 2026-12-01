@@ -9144,26 +9144,48 @@ func TestInsertProvisionerJob_EnforcesActorAndRBAC(t *testing.T) {
 	t.Run("WorkspaceBuild", func(t *testing.T) {
 		t.Parallel()
 
+		workspace := database.Workspace{ID: uuid.New(), OwnerID: memberID, OrganizationID: orgID}
+		jobContext := func(subj rbac.Subject) context.Context {
+			return dbauthz.WithWorkspaceJobTarget(dbauthz.As(context.Background(), subj), workspace.ID, database.WorkspaceTransitionDelete)
+		}
+
 		t.Run("MemberSelfAllowed", func(t *testing.T) {
 			t.Parallel()
 			arg := makeParams(database.ProvisionerJobTypeWorkspaceBuild, memberID)
 			db := dbmock.NewMockStore(gomock.NewController(t))
 			db.EXPECT().Wrappers().Return([]string{}).Times(1)
 			db.EXPECT().InsertProvisionerJob(gomock.Any(), arg).Return(database.ProvisionerJob{ID: arg.ID}, nil).Times(1)
+			db.EXPECT().GetWorkspaceByID(gomock.Any(), workspace.ID).Return(workspace, nil)
 			q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
 
-			_, err := q.InsertProvisionerJob(dbauthz.As(context.Background(), memberSubj), arg)
+			_, err := q.InsertProvisionerJob(jobContext(memberSubj), arg)
 			require.NoError(t, err)
 		})
 
-		t.Run("MemberSpoofedInitiatorDenied", func(t *testing.T) {
+		t.Run("WorkspaceMustMatchJobOrganization", func(t *testing.T) {
 			t.Parallel()
-			arg := makeParams(database.ProvisionerJobTypeWorkspaceBuild, otherUserID)
+			arg := makeParams(database.ProvisionerJobTypeWorkspaceBuild, memberID)
+			arg.OrganizationID = uuid.New()
 			db := dbmock.NewMockStore(gomock.NewController(t))
-			db.EXPECT().Wrappers().Return([]string{}).Times(1)
+			db.EXPECT().Wrappers().Return([]string{})
+			db.EXPECT().GetWorkspaceByID(gomock.Any(), workspace.ID).Return(workspace, nil)
 			q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
 
-			_, err := q.InsertProvisionerJob(dbauthz.As(context.Background(), memberSubj), arg)
+			_, err := q.InsertProvisionerJob(jobContext(memberSubj), arg)
+			require.True(t, dbauthz.IsNotAuthorizedError(err))
+		})
+
+		t.Run("MemberCannotUseOwnInitiatorForAnotherWorkspace", func(t *testing.T) {
+			t.Parallel()
+			arg := makeParams(database.ProvisionerJobTypeWorkspaceBuild, memberID)
+			db := dbmock.NewMockStore(gomock.NewController(t))
+			db.EXPECT().Wrappers().Return([]string{}).Times(1)
+			foreign := workspace
+			foreign.OwnerID = otherUserID
+			db.EXPECT().GetWorkspaceByID(gomock.Any(), workspace.ID).Return(foreign, nil)
+			q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
+
+			_, err := q.InsertProvisionerJob(jobContext(memberSubj), arg)
 			require.True(t, dbauthz.IsNotAuthorizedError(err), "expected NotAuthorizedError, got %v", err)
 		})
 
@@ -9173,11 +9195,15 @@ func TestInsertProvisionerJob_EnforcesActorAndRBAC(t *testing.T) {
 			db := dbmock.NewMockStore(gomock.NewController(t))
 			db.EXPECT().Wrappers().Return([]string{}).Times(1)
 			db.EXPECT().InsertProvisionerJob(gomock.Any(), arg).Return(database.ProvisionerJob{ID: arg.ID}, nil).Times(1)
+			db.EXPECT().GetWorkspaceByID(gomock.Any(), workspace.ID).Return(workspace, nil)
 			q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
 
 			subj := memberSubj
-			subj.Scope = mustScope(rbac.ScopeName(codersdk.APIKeyScopeCoderWorkspacesDelete))
-			_, err := q.InsertProvisionerJob(dbauthz.As(context.Background(), subj), arg)
+			scope, err := rbac.ScopeName(codersdk.APIKeyScopeCoderWorkspacesDelete).Expand()
+			require.NoError(t, err)
+			scope.AllowIDList = []rbac.AllowListElement{{Type: rbac.ResourceWorkspace.Type, ID: workspace.ID.String()}}
+			subj.Scope = scope
+			_, err = q.InsertProvisionerJob(jobContext(subj), arg)
 			require.NoError(t, err)
 		})
 
@@ -9186,11 +9212,12 @@ func TestInsertProvisionerJob_EnforcesActorAndRBAC(t *testing.T) {
 			arg := makeParams(database.ProvisionerJobTypeWorkspaceBuild, memberID)
 			db := dbmock.NewMockStore(gomock.NewController(t))
 			db.EXPECT().Wrappers().Return([]string{}).Times(1)
+			db.EXPECT().GetWorkspaceByID(gomock.Any(), workspace.ID).Return(workspace, nil)
 			q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
 
 			subj := memberSubj
 			subj.Scope = mustScope(rbac.ScopeName(codersdk.APIKeyScopeCoderWorkspacesAccess))
-			_, err := q.InsertProvisionerJob(dbauthz.As(context.Background(), subj), arg)
+			_, err := q.InsertProvisionerJob(jobContext(subj), arg)
 			require.True(t, dbauthz.IsNotAuthorizedError(err), "expected NotAuthorizedError, got %v", err)
 		})
 
@@ -9204,9 +9231,10 @@ func TestInsertProvisionerJob_EnforcesActorAndRBAC(t *testing.T) {
 				db := dbmock.NewMockStore(gomock.NewController(t))
 				db.EXPECT().Wrappers().Return([]string{}).Times(1)
 				db.EXPECT().InsertProvisionerJob(gomock.Any(), arg).Return(database.ProvisionerJob{ID: arg.ID}, nil).Times(1)
+				db.EXPECT().GetWorkspaceByID(gomock.Any(), workspace.ID).Return(workspace, nil).AnyTimes()
 				q := dbauthz.New(db, authorizer, slogtest.Make(t, nil), coderdtest.AccessControlStorePointer())
 
-				_, err := q.InsertProvisionerJob(wrap(context.Background()), arg)
+				_, err := q.InsertProvisionerJob(dbauthz.WithWorkspaceJobTarget(wrap(context.Background()), workspace.ID, database.WorkspaceTransitionStart), arg)
 				require.NoError(t, err)
 			}
 		})
