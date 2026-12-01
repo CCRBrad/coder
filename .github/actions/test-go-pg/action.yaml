@@ -222,6 +222,15 @@ runs:
             -OutputDirectory "${RUNNER_TEMP}/postgres-diagnostics" \
             -DatabasePath "${EMBEDDED_PG_PATH}" -Target "$target"
         elif [[ ${RACE_DETECTION} == true ]]; then
+          if [[ "$GITHUB_REPOSITORY" == CCRBrad/coder && "$RUNNER_OS" == Linux ]]; then
+            (while true; do
+              df -h "$RUNNER_TEMP"
+              free -m
+              sleep 60
+            done) &
+            sampler=$!
+            trap 'kill "$sampler" 2>/dev/null || true' EXIT
+          fi
           make test-race
         else
           make test
