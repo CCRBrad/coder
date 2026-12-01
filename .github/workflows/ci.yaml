@@ -447,7 +447,7 @@ jobs:
 
   gen:
     needs: changes
-    timeout-minutes: 20
+    timeout-minutes: ${{ github.repository == 'CCRBrad/coder' && 45 || 20 }}
     runs-on: ${{ github.repository_owner == 'coder' && 'depot-ubuntu-22.04-8' || 'ubuntu-latest' }}
     if: needs.changes.outputs.docs-only == 'false' || needs.changes.outputs.docs-gen == 'true' || needs.changes.outputs.ci == 'true' || github.event_name != 'pull_request'
     steps:
@@ -465,7 +465,7 @@ jobs:
       - name: Set up mise tools
         uses: ./.github/actions/setup-mise
         with:
-          install-args: "go node pnpm protoc protoc-gen-go"
+          install-args: ${{ github.repository == 'CCRBrad/coder' && 'go node pnpm protoc protoc-gen-go helm' || 'go node pnpm protoc protoc-gen-go' }}
 
       - name: Install pnpm dependencies
         uses: ./.github/actions/pnpm-install
@@ -484,7 +484,7 @@ jobs:
         run: ./provisioner/terraform/testdata/generate.sh --check
 
       - name: make gen
-        timeout-minutes: 8
+        timeout-minutes: ${{ github.repository == 'CCRBrad/coder' && 30 || 8 }}
         run: |
           # Remove golden files to detect discrepancy in generated files.
           make clean/golden-files
@@ -559,7 +559,7 @@ jobs:
     # Leave at least 5 minutes after the Go timeout fires, counting the
     # slowest setup steps, for the dump and the artifact uploads. The
     # macOS lane shortens its Go timeout below because its setup is slow.
-    timeout-minutes: 30
+    timeout-minutes: ${{ github.repository == 'CCRBrad/coder' && 90 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -590,8 +590,10 @@ jobs:
 
       # Set up RAM disks to speed up the rest of the job. This action is in
       # a separate repository to allow its use before actions/checkout.
+      # The fork runner has only 5.5 GiB on its temporary RAM disk. Keep Go and
+      # PostgreSQL on the runner disk so the compiler can finish.
       - name: Setup RAM Disks
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && github.repository != 'CCRBrad/coder'
         uses: coder/setup-ramdisk-action@e1100847ab2d7bcd9d14bcda8f2d1b0f07b36f1b # v0.1.0
 
       - name: Checkout
@@ -609,7 +611,7 @@ jobs:
       - name: Set up mise tools
         uses: ./.github/actions/setup-mise
         with:
-          install-args: "go terraform"
+          install-args: ${{ github.repository == 'CCRBrad/coder' && 'go terraform helm' || 'go terraform' }}
 
       - name: Install Go mise tools
         shell: bash
@@ -658,7 +660,7 @@ jobs:
           normalize_path_with_symlinks "$RUNNER_TEMP/sym" "$(dirname "$(which terraform)")"
 
       - name: Setup RAM disk for Embedded Postgres (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && github.repository != 'CCRBrad/coder'
         shell: bash
         # The default C: drive is extremely slow:
         # https://github.com/actions/runner-images/issues/8755
@@ -689,8 +691,8 @@ jobs:
         with:
           postgres-version: "13"
           # Our Linux runners have 8 cores.
-          test-parallelism-packages: "8"
-          test-parallelism-tests: "8"
+          test-parallelism-packages: ${{ github.repository == 'CCRBrad/coder' && '2' || '8' }}
+          test-parallelism-tests: ${{ github.repository == 'CCRBrad/coder' && '2' || '8' }}
           # By default, run tests with cache for improved speed (possibly at the expense of correctness).
           # On main, run tests without cache for the inverse.
           test-count: ${{ github.ref == 'refs/heads/main' && '1' || '' }}
@@ -705,15 +707,15 @@ jobs:
           # Linux's rather than the previous 16, to rule out scheduler
           # contention as a contributor to the macOS test-go-pg timeouts
           # tracked in coder/internal#1365.
-          test-parallelism-packages: "8"
-          test-parallelism-tests: "8"
+          test-parallelism-packages: ${{ github.repository == 'CCRBrad/coder' && '2' || '8' }}
+          test-parallelism-tests: ${{ github.repository == 'CCRBrad/coder' && '2' || '8' }}
           # Setup and compile take 3 to 10 minutes on macOS, which leaves
           # too little of the 30 minute job for a goroutine dump when the
           # default 25 minute Go timeout fires. 15 minutes keeps at least a
           # 5 minute margin for the dump and artifact uploads even after a
           # 10 minute setup. A healthy run of these packages takes about 4
           # minutes.
-          test-timeout: "15m"
+          test-timeout: ${{ github.repository == 'CCRBrad/coder' && '35m' || '15m' }}
           # By default, run tests with cache for improved speed (possibly at the expense of correctness).
           # On main, run tests without cache for the inverse.
           test-count: ${{ github.ref == 'refs/heads/main' && '1' || '' }}
@@ -732,14 +734,14 @@ jobs:
           # running in parallel, and dbtestutil.NewDB starts to take more than
           # 10s to complete sometimes causing test timeouts. With 16x8=128 tests
           # Postgres tends not to choke.
-          test-parallelism-packages: "8"
-          test-parallelism-tests: "16"
+          test-parallelism-packages: ${{ github.repository == 'CCRBrad/coder' && '2' || '8' }}
+          test-parallelism-tests: ${{ github.repository == 'CCRBrad/coder' && '2' || '16' }}
           # By default, run tests with cache for improved speed (possibly at the expense of correctness).
           # On main, run tests without cache for the inverse.
           test-count: ${{ github.ref == 'refs/heads/main' && '1' || '' }}
           # Only the CLI and Agent are officially supported on Windows; the rest are too flaky.
           test-packages: "./cli/... ./enterprise/cli/... ./agent/..."
-          embedded-pg-path: "R:/temp/embedded-pg"
+          embedded-pg-path: ${{ github.repository == 'CCRBrad/coder' && format('{0}/embedded-pg', runner.temp) || 'R:/temp/embedded-pg' }}
           embedded-pg-cache: ${{ steps.embedded-pg-cache.outputs.embedded-pg-cache }}
 
       - name: Publish Go test failure report
@@ -784,7 +786,7 @@ jobs:
     # `make test` to ensure we receive a trace of running goroutines.
     # Setting this to the timeout +5m should work quite well even if
     # some of the preceding steps are slow.
-    timeout-minutes: 30
+    timeout-minutes: ${{ github.repository == 'CCRBrad/coder' && 90 || 30 }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
@@ -800,7 +802,7 @@ jobs:
       - name: Set up mise tools
         uses: ./.github/actions/setup-mise
         with:
-          install-args: "go terraform"
+          install-args: ${{ github.repository == 'CCRBrad/coder' && 'go terraform helm' || 'go terraform' }}
 
       - name: Install Go mise tools
         run: ./.github/scripts/retry.sh -- mise install --locked go:gotest.tools/gotestsum go:github.com/slsyy/mtimehash/cmd/mtimehash
@@ -842,8 +844,8 @@ jobs:
         with:
           postgres-version: "17"
           # Our Linux runners have 8 cores.
-          test-parallelism-packages: "8"
-          test-parallelism-tests: "8"
+          test-parallelism-packages: ${{ github.repository == 'CCRBrad/coder' && '2' || '8' }}
+          test-parallelism-tests: ${{ github.repository == 'CCRBrad/coder' && '2' || '8' }}
           # By default, run tests with cache for improved speed (possibly at the expense of correctness).
           # On main, run tests without cache for the inverse.
           test-count: ${{ github.ref == 'refs/heads/main' && '1' || '' }}
@@ -869,6 +871,11 @@ jobs:
           api-key: ${{ secrets.DATADOG_API_KEY }}
 
   test-go-race-pg:
+    name: ${{ github.repository == 'CCRBrad/coder' && format('test-go-race-pg ({0})', matrix.shard) || 'test-go-race-pg' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(github.repository == 'CCRBrad/coder' && '[0,1,2,"coderd-a-m","coderd-rest"]' || '[0]') }}
     runs-on: ${{ github.repository_owner == 'coder' && 'depot-ubuntu-22.04-16' || 'ubuntu-latest' }}
     needs: changes
     if: needs.changes.outputs.go == 'true' || needs.changes.outputs.ci == 'true' || github.ref == 'refs/heads/main'
@@ -876,7 +883,7 @@ jobs:
     # `make test-race` to ensure we receive a trace of running goroutines.
     # Setting this to the timeout +5m should work quite well even if
     # some of the preceding steps are slow.
-    timeout-minutes: 30
+    timeout-minutes: ${{ github.repository == 'CCRBrad/coder' && 150 || 30 }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
@@ -892,7 +899,7 @@ jobs:
       - name: Set up mise tools
         uses: ./.github/actions/setup-mise
         with:
-          install-args: "go terraform"
+          install-args: ${{ github.repository == 'CCRBrad/coder' && 'go terraform helm' || 'go terraform' }}
 
       - name: Install Go mise tools
         run: ./.github/scripts/retry.sh -- mise install --locked go:gotest.tools/gotestsum go:github.com/slsyy/mtimehash/cmd/mtimehash
@@ -935,12 +942,40 @@ jobs:
       # c.f. discussion on https://github.com/coder/coder/pull/15106
       # Our Linux runners have 16 cores, but we reduce parallelism since race detection adds a lot of overhead.
       # We aim to have parallelism match CPU count (4*4=16) to avoid making flakes worse.
+      - name: Partition Go packages for fork race tests
+        id: packages
+        if: github.repository == 'CCRBrad/coder'
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          case "$SHARD" in
+            coderd-a-m|coderd-rest)
+              packages=./coderd
+              # Split by the first character after the Go test entry point prefix.
+              # Include a bare prefix in the second group (e.g. Example).
+              regex='^(Test|Fuzz|Example)[A-M]'
+              if [[ "$SHARD" == coderd-rest ]]; then
+                regex='^(Test|Fuzz|Example)([^A-M]|\z)'
+              fi
+              echo "regex=$regex" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              packages=$(go list ./coderd ./enterprise/coderd ./cli ./... |
+                awk -v shard="$SHARD" 'NR > 1 && (NR-1) % 3 == shard' | paste -sd ' ' -)
+              ;;
+          esac
+          test -n "$packages"
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
       - name: Run Tests
         uses: ./.github/actions/test-go-pg
         with:
           postgres-version: "17"
-          test-parallelism-packages: "4"
-          test-parallelism-tests: "4"
+          test-parallelism-packages: ${{ github.repository == 'CCRBrad/coder' && '2' || '4' }}
+          test-parallelism-tests: ${{ github.repository == 'CCRBrad/coder' && '2' || '4' }}
+          run-regex: ${{ steps.packages.outputs.regex }}
+          test-packages: ${{ steps.packages.outputs.packages || './coderd ./enterprise/coderd ./cli ./...' }}
           race-detection: "true"
           gotestsum-json-file: default
 
@@ -1027,7 +1062,9 @@ jobs:
       - name: Install pnpm dependencies
         uses: ./.github/actions/pnpm-install
 
-      - run: pnpm test:ci --max-workers "$(nproc)"
+      - run: pnpm test:ci --max-workers "${VITEST_WORKERS:-$(nproc)}"
+        env:
+          VITEST_WORKERS: ${{ github.repository == 'CCRBrad/coder' && '2' || '' }}
         working-directory: site
 
   test-e2e:

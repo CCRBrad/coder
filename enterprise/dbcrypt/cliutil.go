@@ -259,6 +259,16 @@ func Rotate(ctx context.Context, log slog.Logger, sqlDB *sql.DB, ciphers []Ciphe
 		return err
 	}
 
+	if err := rotateCryptoKeys(ctx, log, cryptDB, ciphers[0].HexDigest()); err != nil {
+		return err
+	}
+	if err := rotateMCPServerConfigs(ctx, log, cryptDB, ciphers[0].HexDigest()); err != nil {
+		return err
+	}
+	if err := rotateMCPServerUserTokens(ctx, log, cryptDB, ciphers[0].HexDigest()); err != nil {
+		return err
+	}
+
 	// Revoke old keys
 	for _, c := range ciphers[1:] {
 		if err := db.RevokeDBCryptKey(ctx, c.HexDigest()); err != nil {
@@ -503,6 +513,16 @@ func Decrypt(ctx context.Context, log slog.Logger, sqlDB *sql.DB, ciphers []Ciph
 		return err
 	}
 
+	if err := decryptCryptoKeys(ctx, log, cryptDB); err != nil {
+		return err
+	}
+	if err := decryptMCPServerConfigs(ctx, log, cryptDB); err != nil {
+		return err
+	}
+	if err := decryptMCPServerUserTokens(ctx, log, cryptDB); err != nil {
+		return err
+	}
+
 	// Revoke _all_ keys
 	for _, c := range ciphers {
 		if err := db.RevokeDBCryptKey(ctx, c.HexDigest()); err != nil {
@@ -542,6 +562,206 @@ func forEachWorkspaceSecret(ctx context.Context, store database.Store, fn func(d
 	}
 }
 
+// optionalSecretNeedsRotation reports whether an optional secret field needs to
+// be updated during key rotation. Non-empty values must be encrypted under
+// primaryDigest; blank values should have no key ID attached.
+func optionalSecretNeedsRotation(val string, keyID sql.NullString, primaryDigest string) bool {
+	if strings.TrimSpace(val) == "" {
+		return keyID.Valid
+	}
+	return !keyID.Valid || keyID.String != primaryDigest
+}
+
+func rotateCryptoKeys(ctx context.Context, log slog.Logger, cryptDB database.Store, primaryDigest string) error {
+	cryptoKeys, err := cryptDB.GetCryptoKeys(ctx)
+	if err != nil {
+		return xerrors.Errorf("get crypto keys: %w", err)
+	}
+	log.Info(ctx, "encrypting crypto keys", slog.F("key_count", len(cryptoKeys)))
+	for idx, key := range cryptoKeys {
+		if !key.Secret.Valid {
+			continue
+		}
+		if key.SecretKeyID.Valid && key.SecretKeyID.String == primaryDigest {
+			log.Debug(ctx, "skipping crypto key", slog.F("feature", key.Feature), slog.F("sequence", key.Sequence), slog.F("current", idx+1), slog.F("cipher", primaryDigest))
+			continue
+		}
+		if _, err := cryptDB.UpdateEncryptedCryptoKey(ctx, database.UpdateEncryptedCryptoKeyParams{
+			Feature:     key.Feature,
+			Sequence:    key.Sequence,
+			Secret:      key.Secret,
+			SecretKeyID: sql.NullString{}, // dbcrypt will update as required
+		}); err != nil {
+			if xerrors.Is(err, sql.ErrNoRows) {
+				log.Debug(ctx, "skipping deleted crypto key", slog.F("feature", key.Feature), slog.F("sequence", key.Sequence))
+				continue
+			}
+			return xerrors.Errorf("update crypto key feature=%s sequence=%d: %w", key.Feature, key.Sequence, err)
+		}
+		log.Debug(ctx, "encrypted crypto key", slog.F("feature", key.Feature), slog.F("sequence", key.Sequence), slog.F("current", idx+1), slog.F("cipher", primaryDigest))
+	}
+	return nil
+}
+
+func decryptCryptoKeys(ctx context.Context, log slog.Logger, cryptDB database.Store) error {
+	cryptoKeys, err := cryptDB.GetCryptoKeys(ctx)
+	if err != nil {
+		return xerrors.Errorf("get crypto keys: %w", err)
+	}
+	log.Info(ctx, "decrypting crypto keys", slog.F("key_count", len(cryptoKeys)))
+	for idx, key := range cryptoKeys {
+		if !key.SecretKeyID.Valid {
+			log.Debug(ctx, "skipping crypto key", slog.F("feature", key.Feature), slog.F("sequence", key.Sequence), slog.F("current", idx+1))
+			continue
+		}
+		if _, err := cryptDB.UpdateEncryptedCryptoKey(ctx, database.UpdateEncryptedCryptoKeyParams{
+			Feature:     key.Feature,
+			Sequence:    key.Sequence,
+			Secret:      key.Secret,
+			SecretKeyID: sql.NullString{}, // explicitly clear the key id
+		}); err != nil {
+			if xerrors.Is(err, sql.ErrNoRows) {
+				log.Debug(ctx, "skipping deleted crypto key", slog.F("feature", key.Feature), slog.F("sequence", key.Sequence))
+				continue
+			}
+			return xerrors.Errorf("decrypt crypto key feature=%s sequence=%d: %w", key.Feature, key.Sequence, err)
+		}
+		log.Debug(ctx, "decrypted crypto key", slog.F("feature", key.Feature), slog.F("sequence", key.Sequence), slog.F("current", idx+1))
+	}
+	return nil
+}
+
+func rotateMCPServerConfigs(ctx context.Context, log slog.Logger, cryptDB database.Store, primaryDigest string) error {
+	cfgs, err := cryptDB.GetMCPServerConfigs(ctx)
+	if err != nil {
+		return xerrors.Errorf("get mcp server configs: %w", err)
+	}
+	log.Info(ctx, "encrypting mcp server configs", slog.F("config_count", len(cfgs)))
+	for idx, cfg := range cfgs {
+		if !optionalSecretNeedsRotation(cfg.OAuth2ClientSecret, cfg.OAuth2ClientSecretKeyID, primaryDigest) &&
+			!optionalSecretNeedsRotation(cfg.APIKeyValue, cfg.APIKeyValueKeyID, primaryDigest) &&
+			!optionalSecretNeedsRotation(cfg.CustomHeaders, cfg.CustomHeadersKeyID, primaryDigest) &&
+			!optionalSecretNeedsRotation(cfg.SigningSecret, cfg.SigningSecretKeyID, primaryDigest) {
+			log.Debug(ctx, "skipping mcp server config", slog.F("mcp_server_config_id", cfg.ID), slog.F("slug", cfg.Slug), slog.F("current", idx+1), slog.F("cipher", primaryDigest))
+			continue
+		}
+		if _, err := cryptDB.UpdateEncryptedMCPServerConfigSecrets(ctx, database.UpdateEncryptedMCPServerConfigSecretsParams{
+			ID:                      cfg.ID,
+			OAuth2ClientSecret:      cfg.OAuth2ClientSecret,
+			OAuth2ClientSecretKeyID: sql.NullString{},
+			APIKeyValue:             cfg.APIKeyValue,
+			APIKeyValueKeyID:        sql.NullString{},
+			CustomHeaders:           cfg.CustomHeaders,
+			CustomHeadersKeyID:      sql.NullString{},
+			SigningSecret:           cfg.SigningSecret,
+			SigningSecretKeyID:      sql.NullString{},
+		}); err != nil {
+			if xerrors.Is(err, sql.ErrNoRows) {
+				log.Debug(ctx, "skipping deleted mcp server config", slog.F("mcp_server_config_id", cfg.ID), slog.F("slug", cfg.Slug))
+				continue
+			}
+			return xerrors.Errorf("update mcp server config id=%s slug=%s: %w", cfg.ID, cfg.Slug, err)
+		}
+		log.Debug(ctx, "encrypted mcp server config", slog.F("mcp_server_config_id", cfg.ID), slog.F("slug", cfg.Slug), slog.F("current", idx+1), slog.F("cipher", primaryDigest))
+	}
+	return nil
+}
+
+func decryptMCPServerConfigs(ctx context.Context, log slog.Logger, cryptDB database.Store) error {
+	cfgs, err := cryptDB.GetMCPServerConfigs(ctx)
+	if err != nil {
+		return xerrors.Errorf("get mcp server configs: %w", err)
+	}
+	log.Info(ctx, "decrypting mcp server configs", slog.F("config_count", len(cfgs)))
+	for idx, cfg := range cfgs {
+		if !cfg.OAuth2ClientSecretKeyID.Valid &&
+			!cfg.APIKeyValueKeyID.Valid &&
+			!cfg.CustomHeadersKeyID.Valid &&
+			!cfg.SigningSecretKeyID.Valid {
+			log.Debug(ctx, "skipping mcp server config", slog.F("mcp_server_config_id", cfg.ID), slog.F("slug", cfg.Slug), slog.F("current", idx+1))
+			continue
+		}
+		if _, err := cryptDB.UpdateEncryptedMCPServerConfigSecrets(ctx, database.UpdateEncryptedMCPServerConfigSecretsParams{
+			ID:                      cfg.ID,
+			OAuth2ClientSecret:      cfg.OAuth2ClientSecret,
+			OAuth2ClientSecretKeyID: sql.NullString{},
+			APIKeyValue:             cfg.APIKeyValue,
+			APIKeyValueKeyID:        sql.NullString{},
+			CustomHeaders:           cfg.CustomHeaders,
+			CustomHeadersKeyID:      sql.NullString{},
+			SigningSecret:           cfg.SigningSecret,
+			SigningSecretKeyID:      sql.NullString{},
+		}); err != nil {
+			if xerrors.Is(err, sql.ErrNoRows) {
+				log.Debug(ctx, "skipping deleted mcp server config", slog.F("mcp_server_config_id", cfg.ID), slog.F("slug", cfg.Slug))
+				continue
+			}
+			return xerrors.Errorf("decrypt mcp server config id=%s slug=%s: %w", cfg.ID, cfg.Slug, err)
+		}
+		log.Debug(ctx, "decrypted mcp server config", slog.F("mcp_server_config_id", cfg.ID), slog.F("slug", cfg.Slug), slog.F("current", idx+1))
+	}
+	return nil
+}
+
+func rotateMCPServerUserTokens(ctx context.Context, log slog.Logger, cryptDB database.Store, primaryDigest string) error {
+	toks, err := cryptDB.GetMCPServerUserTokens(ctx)
+	if err != nil {
+		return xerrors.Errorf("get mcp server user tokens: %w", err)
+	}
+	log.Info(ctx, "encrypting mcp server user tokens", slog.F("token_count", len(toks)))
+	for idx, tok := range toks {
+		if !optionalSecretNeedsRotation(tok.AccessToken, tok.AccessTokenKeyID, primaryDigest) &&
+			!optionalSecretNeedsRotation(tok.RefreshToken, tok.RefreshTokenKeyID, primaryDigest) {
+			log.Debug(ctx, "skipping mcp server user token", slog.F("token_id", tok.ID), slog.F("mcp_server_config_id", tok.MCPServerConfigID), slog.F("user_id", tok.UserID), slog.F("current", idx+1), slog.F("cipher", primaryDigest))
+			continue
+		}
+		if _, err := cryptDB.UpdateEncryptedMCPServerUserToken(ctx, database.UpdateEncryptedMCPServerUserTokenParams{
+			ID:                tok.ID,
+			AccessToken:       tok.AccessToken,
+			AccessTokenKeyID:  sql.NullString{},
+			RefreshToken:      tok.RefreshToken,
+			RefreshTokenKeyID: sql.NullString{},
+		}); err != nil {
+			if xerrors.Is(err, sql.ErrNoRows) {
+				log.Debug(ctx, "skipping deleted mcp server user token", slog.F("token_id", tok.ID), slog.F("mcp_server_config_id", tok.MCPServerConfigID), slog.F("user_id", tok.UserID))
+				continue
+			}
+			return xerrors.Errorf("update mcp server user token id=%s mcp_server_config_id=%s user_id=%s: %w", tok.ID, tok.MCPServerConfigID, tok.UserID, err)
+		}
+		log.Debug(ctx, "encrypted mcp server user token", slog.F("token_id", tok.ID), slog.F("mcp_server_config_id", tok.MCPServerConfigID), slog.F("user_id", tok.UserID), slog.F("current", idx+1), slog.F("cipher", primaryDigest))
+	}
+	return nil
+}
+
+func decryptMCPServerUserTokens(ctx context.Context, log slog.Logger, cryptDB database.Store) error {
+	toks, err := cryptDB.GetMCPServerUserTokens(ctx)
+	if err != nil {
+		return xerrors.Errorf("get mcp server user tokens: %w", err)
+	}
+	log.Info(ctx, "decrypting mcp server user tokens", slog.F("token_count", len(toks)))
+	for idx, tok := range toks {
+		if !tok.AccessTokenKeyID.Valid && !tok.RefreshTokenKeyID.Valid {
+			log.Debug(ctx, "skipping mcp server user token", slog.F("token_id", tok.ID), slog.F("mcp_server_config_id", tok.MCPServerConfigID), slog.F("user_id", tok.UserID), slog.F("current", idx+1))
+			continue
+		}
+		if _, err := cryptDB.UpdateEncryptedMCPServerUserToken(ctx, database.UpdateEncryptedMCPServerUserTokenParams{
+			ID:                tok.ID,
+			AccessToken:       tok.AccessToken,
+			AccessTokenKeyID:  sql.NullString{},
+			RefreshToken:      tok.RefreshToken,
+			RefreshTokenKeyID: sql.NullString{},
+		}); err != nil {
+			if xerrors.Is(err, sql.ErrNoRows) {
+				log.Debug(ctx, "skipping deleted mcp server user token", slog.F("token_id", tok.ID), slog.F("mcp_server_config_id", tok.MCPServerConfigID), slog.F("user_id", tok.UserID))
+				continue
+			}
+			return xerrors.Errorf("decrypt mcp server user token id=%s mcp_server_config_id=%s user_id=%s: %w", tok.ID, tok.MCPServerConfigID, tok.UserID, err)
+		}
+		log.Debug(ctx, "decrypted mcp server user token", slog.F("token_id", tok.ID), slog.F("mcp_server_config_id", tok.MCPServerConfigID), slog.F("user_id", tok.UserID), slog.F("current", idx+1))
+	}
+	return nil
+}
+
 // nolint: gosec
 const sqlDeleteEncryptedUserTokens = `
 BEGIN;
@@ -576,6 +796,26 @@ UPDATE ai_providers
 	WHERE settings_key_id IS NOT NULL;
 DELETE FROM ai_provider_keys
 	WHERE api_key_key_id IS NOT NULL;
+UPDATE crypto_keys
+	SET secret = NULL,
+		secret_key_id = NULL
+	WHERE secret_key_id IS NOT NULL;
+UPDATE mcp_server_configs
+	SET oauth2_client_secret = CASE WHEN oauth2_client_secret_key_id IS NOT NULL THEN '' ELSE oauth2_client_secret END,
+		oauth2_client_secret_key_id = NULL,
+		api_key_value = CASE WHEN api_key_value_key_id IS NOT NULL THEN '' ELSE api_key_value END,
+		api_key_value_key_id = NULL,
+		custom_headers = CASE WHEN custom_headers_key_id IS NOT NULL THEN '{}' ELSE custom_headers END,
+		custom_headers_key_id = NULL,
+		signing_secret = CASE WHEN signing_secret_key_id IS NOT NULL THEN '' ELSE signing_secret END,
+		signing_secret_key_id = NULL
+	WHERE oauth2_client_secret_key_id IS NOT NULL
+		OR api_key_value_key_id IS NOT NULL
+		OR custom_headers_key_id IS NOT NULL
+		OR signing_secret_key_id IS NOT NULL;
+DELETE FROM mcp_server_user_tokens
+	WHERE access_token_key_id IS NOT NULL
+		OR refresh_token_key_id IS NOT NULL;
 COMMIT;
 `
 

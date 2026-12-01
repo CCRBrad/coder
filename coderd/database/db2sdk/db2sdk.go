@@ -287,7 +287,6 @@ func UserFromGroupMember(member database.GroupMember) database.User {
 		ID:                 member.UserID,
 		Email:              member.UserEmail,
 		Username:           member.UserUsername,
-		HashedPassword:     member.UserHashedPassword,
 		CreatedAt:          member.UserCreatedAt,
 		UpdatedAt:          member.UserUpdatedAt,
 		Status:             member.UserStatus,
@@ -316,7 +315,6 @@ func UserFromGroupMemberRow(member database.GetGroupMembersByGroupIDPaginatedRow
 		ID:                 member.UserID,
 		Email:              member.UserEmail,
 		Username:           member.UserUsername,
-		HashedPassword:     member.UserHashedPassword,
 		CreatedAt:          member.UserCreatedAt,
 		UpdatedAt:          member.UserUpdatedAt,
 		Status:             member.UserStatus,
@@ -394,6 +392,7 @@ func TemplateInsightsParameters(parameterRows []database.GetTemplateParameterIns
 	// collation.
 	//
 	// ORDER BY utp.name, utp.type, utp.display_name, utp.description, utp.options, wbp.value
+	parameterRows = slices.Clone(parameterRows)
 	slices.SortFunc(parameterRows, func(a, b database.GetTemplateParameterInsightsRow) int {
 		if a.Name != b.Name {
 			return strings.Compare(a.Name, b.Name)
@@ -479,11 +478,15 @@ func TemplateVersionParameterOptionFromPreview(option *previewtypes.ParameterOpt
 
 func OAuth2ProviderApp(accessURL *url.URL, dbApp database.OAuth2ProviderApp) codersdk.OAuth2ProviderApp {
 	uris := dbApp.RegisteredRedirectURIs()
+	var callbackURL string
+	if len(uris) > 0 {
+		callbackURL = uris[0]
+	}
 	return codersdk.OAuth2ProviderApp{
 		ID:           dbApp.ID,
 		Name:         dbApp.Name,
 		RedirectURIs: uris,
-		CallbackURL:  uris[0],
+		CallbackURL:  callbackURL,
 		Icon:         dbApp.Icon,
 		Scope:        rbac.CanonicalScopeList(dbApp.Scope.String),
 		ClientType:   codersdk.OAuth2ClientType(dbApp.ClientType),
@@ -687,6 +690,7 @@ func AppSubdomain(dbApp database.WorkspaceApp, agentName, workspaceName, ownerNa
 }
 
 func Apps(dbApps []database.WorkspaceApp, statuses []database.WorkspaceAppStatus, agent database.WorkspaceAgent, ownerName string, workspace database.WorkspaceTable) []codersdk.WorkspaceApp {
+	dbApps = slices.Clone(dbApps)
 	slices.SortFunc(dbApps, func(a, b database.WorkspaceApp) int {
 		return cmp.Or(
 			cmp.Compare(a.DisplayOrder, b.DisplayOrder),
@@ -970,7 +974,6 @@ func CryptoKey(key database.CryptoKey) codersdk.CryptoKey {
 
 func MatchedProvisioners(provisionerDaemons []database.ProvisionerDaemon, now time.Time, staleInterval time.Duration) codersdk.MatchedProvisioners {
 	minLastSeenAt := now.Add(-staleInterval)
-	mostRecentlySeen := codersdk.NullTime{}
 	var matched codersdk.MatchedProvisioners
 	for _, provisioner := range provisionerDaemons {
 		if !provisioner.LastSeenAt.Valid {
@@ -980,7 +983,7 @@ func MatchedProvisioners(provisionerDaemons []database.ProvisionerDaemon, now ti
 		if provisioner.LastSeenAt.Time.After(minLastSeenAt) {
 			matched.Available++
 		}
-		if provisioner.LastSeenAt.Time.After(mostRecentlySeen.Time) {
+		if !matched.MostRecentlySeen.Valid || provisioner.LastSeenAt.Time.After(matched.MostRecentlySeen.Time) {
 			matched.MostRecentlySeen.Valid = true
 			matched.MostRecentlySeen.Time = provisioner.LastSeenAt.Time
 		}
@@ -2358,20 +2361,16 @@ func ChatDiffStatus(chatID uuid.UUID, status *database.ChatDiffStatus) codersdk.
 		}
 	}
 	if result.URL == nil {
-		// Try to build a branch URL from the stored origin.
-		// Since this function does not have access to the API
-		// instance, we construct a GitHub provider directly as
-		// a best-effort fallback.
-		// TODO: This uses the default github.com API base URL,
-		// so branch URLs for GitHub Enterprise instances will
-		// be incorrect. To fix this, this function would need
-		// access to the external auth configs.
-		gp, _ := gitprovider.New("github", "", nil)
-		if gp != nil {
-			if owner, repo, _, ok := gp.ParseRepositoryOrigin(status.GitRemoteOrigin); ok {
-				branchURL := gp.BuildBranchURL(owner, repo, status.GitBranch)
-				if branchURL != "" {
-					result.URL = &branchURL
+		// Derive the host URL from the stored origin so non-github.com
+		// GitHub Enterprise origins resolve to the matching host.
+		if baseURL := originBaseURL(status.GitRemoteOrigin); baseURL != "" {
+			gp, err := gitprovider.New("github", baseURL, nil)
+			if err == nil && gp != nil {
+				if owner, repo, _, ok := gp.ParseRepositoryOrigin(status.GitRemoteOrigin); ok {
+					branchURL := gp.BuildBranchURL(owner, repo, status.GitBranch)
+					if branchURL != "" {
+						result.URL = &branchURL
+					}
 				}
 			}
 		}
@@ -2420,6 +2419,30 @@ func ChatDiffStatus(chatID uuid.UUID, status *database.ChatDiffStatus) codersdk.
 	result.StaleAt = &staleAt
 
 	return result
+}
+
+func originBaseURL(rawOrigin string) string {
+	rawOrigin = strings.TrimSpace(rawOrigin)
+	if rawOrigin == "" {
+		return ""
+	}
+	if strings.Contains(rawOrigin, "://") {
+		u, err := url.Parse(rawOrigin)
+		if err != nil || u.Host == "" {
+			return ""
+		}
+		return "https://" + u.Host
+	}
+	if at := strings.IndexByte(rawOrigin, '@'); at >= 0 {
+		rest := rawOrigin[at+1:]
+		if colon := strings.IndexByte(rest, ':'); colon > 0 {
+			host := rest[:colon]
+			if !strings.ContainsAny(host, "/ ") {
+				return "https://" + host
+			}
+		}
+	}
+	return ""
 }
 
 // PrimaryChatDiffStatus returns the row with the most recent git

@@ -46,13 +46,14 @@ WHERE
 			-- The pagination cursor is the last ID of the previous page.
 			-- The query is ordered by the build_number field, so select all
 			-- rows after the cursor.
-			build_number > (
+			build_number < (
 				SELECT
 					build_number
 				FROM
 					workspace_builds
 				WHERE
 					id = @after_id
+					AND workspace_id = $1
 			)
 		)
 		ELSE true

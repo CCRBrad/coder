@@ -585,6 +585,57 @@ func TestCryptoKeys(t *testing.T) {
 		var derr *DecryptFailedError
 		require.ErrorAs(t, err, &derr, "expected a decrypt error")
 	})
+
+	t.Run("UpdateEncryptedCryptoKey", func(t *testing.T) {
+		t.Parallel()
+		db, crypt, ciphers := setup(t)
+		key := dbgen.CryptoKey(t, crypt, database.CryptoKey{
+			Secret: sql.NullString{String: "initial-secret", Valid: true},
+		})
+
+		updated, err := crypt.UpdateEncryptedCryptoKey(ctx, database.UpdateEncryptedCryptoKeyParams{
+			Feature:     key.Feature,
+			Sequence:    key.Sequence,
+			Secret:      sql.NullString{String: "rotated-secret", Valid: true},
+			SecretKeyID: sql.NullString{},
+		})
+		require.NoError(t, err)
+		require.Equal(t, "rotated-secret", updated.Secret.String)
+		require.Equal(t, ciphers[0].HexDigest(), updated.SecretKeyID.String)
+
+		raw, err := db.GetCryptoKeyByFeatureAndSequence(ctx, database.GetCryptoKeyByFeatureAndSequenceParams{
+			Feature:  key.Feature,
+			Sequence: key.Sequence,
+		})
+		require.NoError(t, err)
+		require.Equal(t, ciphers[0].HexDigest(), raw.SecretKeyID.String)
+		requireEncryptedEquals(t, ciphers[0], raw.Secret.String, "rotated-secret")
+
+		// Clearing primaryCipherDigest writes plaintext and clears secret_key_id.
+		crypt.primaryCipherDigest = ""
+		decrypted, err := crypt.UpdateEncryptedCryptoKey(ctx, database.UpdateEncryptedCryptoKeyParams{
+			Feature:     key.Feature,
+			Sequence:    key.Sequence,
+			Secret:      sql.NullString{String: "rotated-secret", Valid: true},
+			SecretKeyID: sql.NullString{String: ciphers[0].HexDigest(), Valid: true},
+		})
+		require.NoError(t, err)
+		require.Equal(t, "rotated-secret", decrypted.Secret.String)
+		require.False(t, decrypted.SecretKeyID.Valid)
+
+		// Deleted crypto keys (secret IS NULL) return sql.ErrNoRows.
+		_, err = db.DeleteCryptoKey(ctx, database.DeleteCryptoKeyParams{
+			Feature:  key.Feature,
+			Sequence: key.Sequence,
+		})
+		require.NoError(t, err)
+		_, err = crypt.UpdateEncryptedCryptoKey(ctx, database.UpdateEncryptedCryptoKeyParams{
+			Feature:  key.Feature,
+			Sequence: key.Sequence,
+			Secret:   sql.NullString{String: "rotated-secret", Valid: true},
+		})
+		require.ErrorIs(t, err, sql.ErrNoRows)
+	})
 }
 
 func TestNew(t *testing.T) {
@@ -1140,6 +1191,69 @@ func TestMCPServerConfigs(t *testing.T) {
 		require.NoError(t, err)
 		requireMCPServerConfigDecrypted(t, updated, ciphers, newSecret, newAPIKey, newHeaders, newSigningSecret)
 		requireMCPServerConfigRawEncrypted(ctx, t, db, cfg.ID, ciphers, newSecret, newAPIKey, newHeaders, newSigningSecret)
+	})
+
+	t.Run("GetMCPServerConfigs", func(t *testing.T) {
+		t.Parallel()
+		db, crypt, ciphers := setup(t)
+		cfg := insertConfig(t, crypt, ciphers)
+
+		cfgs, err := crypt.GetMCPServerConfigs(ctx)
+		require.NoError(t, err)
+		require.Len(t, cfgs, 1)
+		require.Equal(t, cfg.ID, cfgs[0].ID)
+		requireMCPServerConfigDecrypted(t, cfgs[0], ciphers, oauthSecret, apiKeyValue, customHeaders, signingSecret)
+		requireMCPServerConfigRawEncrypted(ctx, t, db, cfg.ID, ciphers, oauthSecret, apiKeyValue, customHeaders, signingSecret)
+	})
+
+	t.Run("UpdateEncryptedMCPServerConfigSecrets", func(t *testing.T) {
+		t.Parallel()
+		db, crypt, ciphers := setup(t)
+		cfg := insertConfig(t, crypt, ciphers)
+
+		const (
+			//nolint:gosec // test credential
+			newSecret = "rotated-oauth-secret"
+			//nolint:gosec // test fixture credential
+			newAPIKey        = "rotated-api-key"
+			newHeaders       = `{"X-Rotated":"new-value"}`
+			newSigningSecret = "rotated-signing-secret"
+		)
+		updated, err := crypt.UpdateEncryptedMCPServerConfigSecrets(ctx, database.UpdateEncryptedMCPServerConfigSecretsParams{
+			ID:                 cfg.ID,
+			OAuth2ClientSecret: newSecret,
+			APIKeyValue:        newAPIKey,
+			CustomHeaders:      newHeaders,
+			SigningSecret:      newSigningSecret,
+		})
+		require.NoError(t, err)
+		require.Equal(t, cfg.UpdatedAt, updated.UpdatedAt)
+		require.Equal(t, cfg.UpdatedBy, updated.UpdatedBy)
+		requireMCPServerConfigDecrypted(t, updated, ciphers, newSecret, newAPIKey, newHeaders, newSigningSecret)
+		requireMCPServerConfigRawEncrypted(ctx, t, db, cfg.ID, ciphers, newSecret, newAPIKey, newHeaders, newSigningSecret)
+
+		// Clearing primaryCipherDigest writes plaintext and clears all key IDs.
+		crypt.primaryCipherDigest = ""
+		decrypted, err := crypt.UpdateEncryptedMCPServerConfigSecrets(ctx, database.UpdateEncryptedMCPServerConfigSecretsParams{
+			ID:                      cfg.ID,
+			OAuth2ClientSecret:      newSecret,
+			OAuth2ClientSecretKeyID: sql.NullString{String: ciphers[0].HexDigest(), Valid: true},
+			APIKeyValue:             newAPIKey,
+			APIKeyValueKeyID:        sql.NullString{String: ciphers[0].HexDigest(), Valid: true},
+			CustomHeaders:           newHeaders,
+			CustomHeadersKeyID:      sql.NullString{String: ciphers[0].HexDigest(), Valid: true},
+			SigningSecret:           newSigningSecret,
+			SigningSecretKeyID:      sql.NullString{String: ciphers[0].HexDigest(), Valid: true},
+		})
+		require.NoError(t, err)
+		require.Equal(t, newSecret, decrypted.OAuth2ClientSecret)
+		require.Equal(t, newAPIKey, decrypted.APIKeyValue)
+		require.Equal(t, newHeaders, decrypted.CustomHeaders)
+		require.Equal(t, newSigningSecret, decrypted.SigningSecret)
+		require.False(t, decrypted.OAuth2ClientSecretKeyID.Valid)
+		require.False(t, decrypted.APIKeyValueKeyID.Valid)
+		require.False(t, decrypted.CustomHeadersKeyID.Valid)
+		require.False(t, decrypted.SigningSecretKeyID.Valid)
 	})
 }
 
@@ -1920,6 +2034,72 @@ func TestMCPServerUserTokens(t *testing.T) {
 		require.False(t, marked.AccessTokenKeyID.Valid)
 		require.False(t, marked.RefreshTokenKeyID.Valid)
 		require.Equal(t, "invalid_grant", marked.OauthRefreshFailureReason)
+	})
+
+	t.Run("GetMCPServerUserTokens", func(t *testing.T) {
+		t.Parallel()
+		db, crypt, ciphers := setup(t)
+		cfg, tok := insertConfigAndToken(t, crypt, ciphers)
+
+		toks, err := crypt.GetMCPServerUserTokens(ctx)
+		require.NoError(t, err)
+		require.Len(t, toks, 1)
+		require.Equal(t, tok.ID, toks[0].ID)
+		require.Equal(t, accessToken, toks[0].AccessToken)
+		require.Equal(t, refreshToken, toks[0].RefreshToken)
+		require.Equal(t, ciphers[0].HexDigest(), toks[0].AccessTokenKeyID.String)
+		require.Equal(t, ciphers[0].HexDigest(), toks[0].RefreshTokenKeyID.String)
+
+		rawTok, err := db.GetMCPServerUserToken(ctx, database.GetMCPServerUserTokenParams{
+			MCPServerConfigID: cfg.ID,
+			UserID:            tok.UserID,
+		})
+		require.NoError(t, err)
+		requireEncryptedEquals(t, ciphers[0], rawTok.AccessToken, accessToken)
+		requireEncryptedEquals(t, ciphers[0], rawTok.RefreshToken, refreshToken)
+	})
+
+	t.Run("UpdateEncryptedMCPServerUserToken", func(t *testing.T) {
+		t.Parallel()
+		db, crypt, ciphers := setup(t)
+		_, tok := insertConfigAndToken(t, crypt, ciphers)
+
+		const (
+			newAccess  = "rotated-access-token"
+			newRefresh = "rotated-refresh-token"
+		)
+		updated, err := crypt.UpdateEncryptedMCPServerUserToken(ctx, database.UpdateEncryptedMCPServerUserTokenParams{
+			ID:           tok.ID,
+			AccessToken:  newAccess,
+			RefreshToken: newRefresh,
+		})
+		require.NoError(t, err)
+		require.Equal(t, tok.UpdatedAt, updated.UpdatedAt)
+		require.Equal(t, tok.OauthRefreshFailureReason, updated.OauthRefreshFailureReason)
+		require.Equal(t, newAccess, updated.AccessToken)
+		require.Equal(t, newRefresh, updated.RefreshToken)
+		require.Equal(t, ciphers[0].HexDigest(), updated.AccessTokenKeyID.String)
+		require.Equal(t, ciphers[0].HexDigest(), updated.RefreshTokenKeyID.String)
+
+		rawTok, err := db.GetMCPServerUserTokenByID(ctx, tok.ID)
+		require.NoError(t, err)
+		requireEncryptedEquals(t, ciphers[0], rawTok.AccessToken, newAccess)
+		requireEncryptedEquals(t, ciphers[0], rawTok.RefreshToken, newRefresh)
+
+		// Clearing primaryCipherDigest writes plaintext and clears key IDs.
+		crypt.primaryCipherDigest = ""
+		decrypted, err := crypt.UpdateEncryptedMCPServerUserToken(ctx, database.UpdateEncryptedMCPServerUserTokenParams{
+			ID:                tok.ID,
+			AccessToken:       newAccess,
+			AccessTokenKeyID:  sql.NullString{String: ciphers[0].HexDigest(), Valid: true},
+			RefreshToken:      newRefresh,
+			RefreshTokenKeyID: sql.NullString{String: ciphers[0].HexDigest(), Valid: true},
+		})
+		require.NoError(t, err)
+		require.Equal(t, newAccess, decrypted.AccessToken)
+		require.Equal(t, newRefresh, decrypted.RefreshToken)
+		require.False(t, decrypted.AccessTokenKeyID.Valid)
+		require.False(t, decrypted.RefreshTokenKeyID.Valid)
 	})
 }
 

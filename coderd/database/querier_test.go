@@ -2810,6 +2810,11 @@ func TestProxyByHostname(t *testing.T) {
 			accessURL:        "https://four.coder.com/",
 			wildcardHostname: "*.wildcard.four.coder.com",
 		},
+		{
+			name:             "five_under",
+			accessURL:        "https://five_under.coder.com",
+			wildcardHostname: "*.wild_card.five.coder.com",
+		},
 	}
 	for _, p := range proxies {
 		dbgen.WorkspaceProxy(t, db, database.WorkspaceProxy{
@@ -2931,6 +2936,34 @@ func TestProxyByHostname(t *testing.T) {
 			allowWildcardHost: false,
 			matchProxyName:    "",
 		},
+		{
+			name:              "RejectUnderscoreWildcardInAccessURL",
+			testHostname:      "_ne.coder.com",
+			allowAccessURL:    true,
+			allowWildcardHost: true,
+			matchProxyName:    "",
+		},
+		{
+			name:              "MatchLiteralUnderscoreInAccessURL",
+			testHostname:      "five_under.coder.com",
+			allowAccessURL:    true,
+			allowWildcardHost: false,
+			matchProxyName:    "five_under",
+		},
+		{
+			name:              "RejectUnderscoreWildcardInWildcardHostname",
+			testHostname:      "hi.wildXcard.five.coder.com",
+			allowAccessURL:    false,
+			allowWildcardHost: true,
+			matchProxyName:    "",
+		},
+		{
+			name:              "MatchLiteralUnderscoreInWildcardHostname",
+			testHostname:      "hi.wild_card.five.coder.com",
+			allowAccessURL:    false,
+			allowWildcardHost: true,
+			matchProxyName:    "five_under",
+		},
 	}
 
 	for _, c := range cases {
@@ -3024,17 +3057,15 @@ func TestQueuePosition(t *testing.T) {
 	jobCount := 10
 	jobs := []database.ProvisionerJob{}
 	jobIDs := []uuid.UUID{}
+	baseTime := dbtime.Now()
 	for i := 0; i < jobCount; i++ {
 		job := dbgen.ProvisionerJob(t, db, nil, database.ProvisionerJob{
 			OrganizationID: org.ID,
+			CreatedAt:      baseTime.Add(time.Duration(i) * time.Millisecond),
 			Tags:           database.StringMap{},
 		})
 		jobs = append(jobs, job)
 		jobIDs = append(jobIDs, job.ID)
-
-		// We need a slight amount of time between each insertion to ensure that
-		// the queue position is correct... it's sorted by `created_at`.
-		time.Sleep(time.Millisecond)
 	}
 
 	// Create default provisioner daemon:
@@ -3267,10 +3298,10 @@ func TestUserLastSeenFilter(t *testing.T) {
 	}
 	t.Run("Before", func(t *testing.T) {
 		t.Parallel()
-		sqlDB := testSQLDB(t)
-		err := migrations.Up(sqlDB)
-		require.NoError(t, err)
-		db := database.New(sqlDB)
+		db, _ := dbtestutil.NewDB(t,
+			//nolint:gocritic // users.last_seen_at is timestamp without time zone.
+			dbtestutil.WithTimezone("UTC"),
+		)
 		ctx := context.Background()
 		now := dbtime.Now()
 
@@ -3288,7 +3319,6 @@ func TestUserLastSeenFilter(t *testing.T) {
 			LastSeenBefore: now.Add(time.Hour * -24),
 		})
 		require.NoError(t, err)
-		database.ConvertUserRows(beforeToday)
 
 		requireUsersMatch(t, []database.User{yesterday, lastWeek}, beforeToday, "before today")
 
@@ -3372,11 +3402,6 @@ func TestGetUsers_IncludeSystem(t *testing.T) {
 func TestUpdateSystemUser(t *testing.T) {
 	t.Parallel()
 
-	// TODO (sasswart): We've disabled the protection that prevents updates to system users
-	// while we reassess the mechanism to do so. Rather than skip the test, we've just inverted
-	// the assertions to ensure that the behavior is as desired.
-	// Once we've re-enabeld the system user protection, we'll revert the assertions.
-
 	ctx := testutil.Context(t, testutil.WaitLong)
 
 	// Given: a system user introduced by migration coderd/database/migrations/00030*_system_user.up.sql
@@ -3391,7 +3416,7 @@ func TestUpdateSystemUser(t *testing.T) {
 			systemUser = u
 		}
 	}
-	require.NotNil(t, systemUser)
+	require.NotEqual(t, uuid.Nil, systemUser.ID)
 
 	// When: attempting to update a system user's name.
 	_, err = db.UpdateUserProfile(ctx, database.UpdateUserProfileParams{
@@ -3402,23 +3427,35 @@ func TestUpdateSystemUser(t *testing.T) {
 		Name:      "not prebuilds",
 	})
 	// Then: the attempt is rejected by a postgres trigger.
-	// require.ErrorContains(t, err, "Cannot modify or delete system users")
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "Cannot modify or delete system users")
 
 	// When: attempting to delete a system user.
 	err = db.UpdateUserDeletedByID(ctx, systemUser.ID)
 	// Then: the attempt is rejected by a postgres trigger.
-	// require.ErrorContains(t, err, "Cannot modify or delete system users")
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "Cannot modify or delete system users")
 
-	// When: attempting to update a user's roles.
+	// When: attempting to update a system user's roles.
 	_, err = db.UpdateUserRoles(ctx, database.UpdateUserRolesParams{
 		ID:           systemUser.ID,
 		GrantedRoles: []string{rbac.RoleAuditor().String()},
 	})
 	// Then: the attempt is rejected by a postgres trigger.
-	// require.ErrorContains(t, err, "Cannot modify or delete system users")
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "Cannot modify or delete system users")
+
+	// And: legitimate organization/group quota memberships for PrebuildsSystemUserID still succeed.
+	org := dbgen.Organization(t, db, database.Organization{})
+	dbgen.OrganizationMember(t, db, database.OrganizationMember{
+		OrganizationID: org.ID,
+		UserID:         systemUser.ID,
+	})
+	group := dbgen.Group(t, db, database.Group{
+		OrganizationID: org.ID,
+		QuotaAllowance: 10,
+	})
+	dbgen.GroupMember(t, db, database.GroupMemberTable{
+		GroupID: group.ID,
+		UserID:  systemUser.ID,
+	})
 }
 
 func TestInsertUserServiceAccountConstraints(t *testing.T) {
@@ -9754,7 +9791,20 @@ func TestGetWorkspaceBuildAgentsByInstanceID(t *testing.T) {
 
 func requireUsersMatch(t testing.TB, expected []database.User, found []database.GetUsersRow, msg string) {
 	t.Helper()
-	require.ElementsMatch(t, expected, database.ConvertUserRows(found), msg)
+	normalizeUsers := func(users []database.User) []database.User {
+		out := make([]database.User, len(users))
+		for i, u := range users {
+			u.CreatedAt = u.CreatedAt.UTC()
+			u.UpdatedAt = u.UpdatedAt.UTC()
+			u.LastSeenAt = u.LastSeenAt.UTC()
+			if u.OneTimePasscodeExpiresAt.Valid {
+				u.OneTimePasscodeExpiresAt.Time = u.OneTimePasscodeExpiresAt.Time.UTC()
+			}
+			out[i] = u
+		}
+		return out
+	}
+	require.ElementsMatch(t, normalizeUsers(expected), normalizeUsers(database.ConvertUserRows(found)), msg)
 }
 
 // TestGetRunningPrebuiltWorkspaces ensures the correct behavior of the
@@ -21106,4 +21156,217 @@ func TestGetWorkspaceSecretsPaginates(t *testing.T) {
 	}
 	require.Equal(t, want, got, "every live secret is listed once, in id order")
 	require.Equal(t, 3, pages)
+}
+
+func TestTxPing(t *testing.T) {
+	t.Parallel()
+
+	sqlDB := testSQLDB(t)
+
+	t.Run("PingInsideInTx", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := testutil.Context(t, testutil.WaitShort)
+		db := database.New(sqlDB)
+		err := db.InTx(func(tx database.Store) error {
+			dur, err := tx.Ping(ctx)
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, dur, time.Duration(0))
+			return nil
+		}, nil)
+		require.NoError(t, err)
+	})
+
+	t.Run("WithSerialRetryCountZeroRunsOnce", func(t *testing.T) {
+		t.Parallel()
+
+		db := database.New(sqlDB, database.WithSerialRetryCount(0))
+		called := 0
+		serialErr := &pq.Error{Code: "40001", Message: "serialization_failure"}
+		err := db.InTx(func(database.Store) error {
+			called++
+			return serialErr
+		}, &database.TxOptions{
+			Isolation: sql.LevelSerializable,
+		})
+		require.Equal(t, 1, called, "serializable transaction with 0 retry count should execute once")
+		require.ErrorIs(t, err, serialErr)
+	})
+}
+
+func TestGroupAuditable(t *testing.T) {
+	t.Parallel()
+
+	idLow := uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	idMid := uuid.MustParse("00000000-0000-0000-0000-000000000002")
+	idHigh := uuid.MustParse("00000000-0000-0000-0000-000000000003")
+	groupID := uuid.New()
+
+	members := []database.GroupMember{
+		{UserID: idHigh, GroupID: groupID},
+		{UserID: idLow, GroupID: groupID},
+		{UserID: idMid, GroupID: groupID},
+	}
+	origOrder := []uuid.UUID{idHigh, idLow, idMid}
+
+	auditable := (database.Group{ID: groupID, Name: "test-group"}).Auditable(members)
+	require.Equal(t, []database.GroupMemberTable{
+		{UserID: idLow, GroupID: groupID},
+		{UserID: idMid, GroupID: groupID},
+		{UserID: idHigh, GroupID: groupID},
+	}, auditable.Members)
+	require.Equal(t, origOrder, []uuid.UUID{members[0].UserID, members[1].UserID, members[2].UserID}, "caller slice must not be mutated")
+}
+
+func TestQueries_GetDeploymentWorkspaceStats(t *testing.T) {
+	t.Parallel()
+
+	db, _ := dbtestutil.NewDB(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	org := dbgen.Organization(t, db, database.Organization{})
+	owner := dbgen.User(t, db, database.User{})
+	tv := dbfake.TemplateVersion(t, db).Seed(database.TemplateVersion{
+		OrganizationID: org.ID,
+		CreatedBy:      owner.ID,
+	}).Do()
+
+	now := dbtime.Now()
+	makeBuildingWorkspace := func(updatedAt time.Time) {
+		ws := dbgen.Workspace(t, db, database.WorkspaceTable{
+			OrganizationID: org.ID,
+			OwnerID:        owner.ID,
+			TemplateID:     tv.Template.ID,
+		})
+		jobID := uuid.New()
+		job := dbgen.ProvisionerJob(t, db, nil, database.ProvisionerJob{
+			ID:             jobID,
+			OrganizationID: org.ID,
+			InitiatorID:    owner.ID,
+			UpdatedAt:      updatedAt,
+			Tags:           database.StringMap{"job": jobID.String()},
+		})
+		_, err := db.AcquireProvisionerJob(ctx, database.AcquireProvisionerJobParams{
+			OrganizationID:  org.ID,
+			StartedAt:       sql.NullTime{Time: now.Add(-5 * time.Minute), Valid: true},
+			Types:           []database.ProvisionerType{database.ProvisionerTypeEcho},
+			WorkerID:        uuid.NullUUID{UUID: uuid.New(), Valid: true},
+			ProvisionerTags: json.RawMessage(fmt.Sprintf(`{"job":%q}`, jobID.String())),
+		})
+		require.NoError(t, err)
+		// Ensure job updated_at reflects intended staleness after acquire.
+		err = db.UpdateProvisionerJobByID(ctx, database.UpdateProvisionerJobByIDParams{
+			ID:        job.ID,
+			UpdatedAt: updatedAt,
+		})
+		require.NoError(t, err)
+		dbgen.WorkspaceBuild(t, db, database.WorkspaceBuild{
+			WorkspaceID:       ws.ID,
+			TemplateVersionID: tv.TemplateVersion.ID,
+			InitiatorID:       owner.ID,
+			JobID:             job.ID,
+			BuildNumber:       1,
+		})
+	}
+
+	makeBuildingWorkspace(now.Add(-5 * time.Second))
+	makeBuildingWorkspace(now.Add(-2 * time.Minute))
+
+	stats, err := db.GetDeploymentWorkspaceStats(ctx)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), stats.BuildingWorkspaces, "only the recently heartbeated job should count as building")
+}
+
+func TestQueries_GetWorkspaceBuildsByWorkspaceID_CursorPagination(t *testing.T) {
+	t.Parallel()
+
+	db, _ := dbtestutil.NewDB(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+	org := dbgen.Organization(t, db, database.Organization{})
+	owner := dbgen.User(t, db, database.User{})
+	tv := dbfake.TemplateVersion(t, db).Seed(database.TemplateVersion{
+		OrganizationID: org.ID,
+		CreatedBy:      owner.ID,
+	}).Do()
+
+	ws := dbgen.Workspace(t, db, database.WorkspaceTable{
+		OrganizationID: org.ID,
+		OwnerID:        owner.ID,
+		TemplateID:     tv.Template.ID,
+	})
+	otherWs := dbgen.Workspace(t, db, database.WorkspaceTable{
+		OrganizationID: org.ID,
+		OwnerID:        owner.ID,
+		TemplateID:     tv.Template.ID,
+	})
+
+	const buildCount = 4
+	builds := make([]database.WorkspaceBuild, buildCount)
+	for i := int32(0); i < buildCount; i++ {
+		builds[i] = dbfake.WorkspaceBuild(t, db, ws).Seed(database.WorkspaceBuild{
+			BuildNumber: i + 1,
+		}).Do().Build
+	}
+	otherBuild := dbfake.WorkspaceBuild(t, db, otherWs).Seed(database.WorkspaceBuild{
+		BuildNumber: 10,
+	}).Do().Build
+
+	page1, err := db.GetWorkspaceBuildsByWorkspaceID(ctx, database.GetWorkspaceBuildsByWorkspaceIDParams{
+		WorkspaceID: ws.ID,
+		LimitOpt:    2,
+	})
+	require.NoError(t, err)
+	require.Len(t, page1, 2)
+	require.Equal(t, int32(4), page1[0].BuildNumber)
+	require.Equal(t, int32(3), page1[1].BuildNumber)
+
+	page2, err := db.GetWorkspaceBuildsByWorkspaceID(ctx, database.GetWorkspaceBuildsByWorkspaceIDParams{
+		WorkspaceID: ws.ID,
+		AfterID:     page1[1].ID,
+		LimitOpt:    2,
+	})
+	require.NoError(t, err)
+	require.Len(t, page2, 2)
+	require.Equal(t, int32(2), page2[0].BuildNumber)
+	require.Equal(t, int32(1), page2[1].BuildNumber)
+
+	crossWs, err := db.GetWorkspaceBuildsByWorkspaceID(ctx, database.GetWorkspaceBuildsByWorkspaceIDParams{
+		WorkspaceID: ws.ID,
+		AfterID:     otherBuild.ID,
+		LimitOpt:    2,
+	})
+	require.NoError(t, err)
+	require.Empty(t, crossWs, "cursor from another workspace must not match builds")
+}
+
+func TestQueries_GetUsers_RoleFilter(t *testing.T) {
+	t.Parallel()
+
+	db, _ := dbtestutil.NewDB(t)
+	ctx := testutil.Context(t, testutil.WaitLong)
+
+	memberUser := dbgen.User(t, db, database.User{
+		RBACRoles: []string{},
+	})
+	ownerUser := dbgen.User(t, db, database.User{
+		RBACRoles: []string{rbac.RoleOwner().String()},
+	})
+
+	// Including "member" alongside another role must still return everyone since every user is a member.
+	withMember, err := db.GetUsers(ctx, database.GetUsersParams{
+		RbacRole: []string{rbac.RoleOwner().String(), rbac.RoleMember().String()},
+	})
+	require.NoError(t, err)
+	gotIDs := make([]uuid.UUID, len(withMember))
+	for i, u := range withMember {
+		gotIDs[i] = u.ID
+	}
+	require.ElementsMatch(t, []uuid.UUID{memberUser.ID, ownerUser.ID}, gotIDs)
+
+	// Filtering strictly by "owner" must return only ownerUser.
+	ownersOnly, err := db.GetUsers(ctx, database.GetUsersParams{
+		RbacRole: []string{rbac.RoleOwner().String()},
+	})
+	require.NoError(t, err)
+	require.Len(t, ownersOnly, 1)
+	require.Equal(t, ownerUser.ID, ownersOnly[0].ID)
 }

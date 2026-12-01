@@ -768,7 +768,7 @@ WITH workspaces_with_jobs AS (
 		started_at IS NOT NULL AND
 		canceled_at IS NULL AND
 		completed_at IS NULL AND
-		updated_at - INTERVAL '30 seconds' < NOW()
+		updated_at > NOW() - INTERVAL '30 seconds'
 ), running_workspaces AS (
 	SELECT COUNT(*) AS count FROM workspaces_with_jobs WHERE
 		completed_at IS NOT NULL AND

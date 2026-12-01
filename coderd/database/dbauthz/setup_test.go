@@ -183,6 +183,56 @@ func (s *MethodTestSuite) Subtest(testCaseF func(db database.Store, check *expec
 	return s.SubtestWithDB(db, testCaseF)
 }
 
+// noActorCheckedMethods lists empty-Asserts methods in dbauthz that already
+// enforce ActorFromContext (either via prepareSQLFilter or explicit checks)
+// and must fail with dbauthz.ErrNoActor when called without an actor.
+var noActorCheckedMethods = []string{
+	"GetAuthorizedWorkspaces",
+	"GetAuthorizedTemplates",
+	"GetDefaultChatModelConfig",
+	// Already-actor-guarded SQL-filtered methods:
+	"GetTemplatesWithFilter",
+	"GetWorkspaces",
+	"GetWorkspacesAndAgentsByOwnerID",
+	"GetAuthorizedWorkspacesAndAgentsByOwnerID",
+	"GetUsers",
+	"GetAuthorizedUsers",
+	"GetChats",
+	"GetAuthorizedChats",
+	"GetChatModelConfigs",
+	"GetMCPServerConfigsByOrganization",
+	"ListOrganizationSkillMetadataByOrganizationID",
+	"ListAIBridgeModels",
+	"ListAuthorizedAIBridgeModels",
+	"ListAIBridgeClients",
+	"ListAuthorizedAIBridgeClients",
+	"ListAIBridgeSessions",
+	"CountAIBridgeSessions",
+	"ListAIBridgeSessionThreads",
+	// 7 *Authorized* methods hardened in T-0011:
+	"ListAuthorizedAIBridgeSessions",
+	"CountAuthorizedAIBridgeSessions",
+	"ListAuthorizedAIBridgeSessionThreads",
+	"GetAuthorizedChatsByChatFileID",
+	"GetAuthorizedChatModelConfigs",
+	"GetAuthorizedMCPServerConfigs",
+	"GetAuthorizedOrganizationSkillMetadata",
+	// SQL-filtered batch workspace lookup:
+	"GetWorkspaceAgentsInLatestBuildByWorkspaceIDs",
+	// Already-actor-guarded deployment-wide chat config reads:
+	"GetChatAdvisorConfig",
+	"GetChatAutoArchiveDays",
+	"GetChatDebugLoggingAllowUsers",
+	"GetChatDebugRetentionDays",
+	"GetChatDesktopEnabled",
+	"GetChatIncludeDefaultSystemPrompt",
+	"GetChatPersonalModelOverridesEnabled",
+	"GetChatRetentionDays",
+	"GetChatSystemPrompt",
+	"GetChatSystemPromptConfig",
+	"GetChatWorkspaceTTL",
+}
+
 // SubtestWithDB is a helper function that returns a function that can be passed to
 // s.Run(). This function will run the test case for the method that is being
 // tested. The check parameter is used to assert the results of the method.
@@ -244,14 +294,10 @@ func (s *MethodTestSuite) SubtestWithDB(db database.Store, testCaseF func(db dat
 		}
 
 		if len(testCase.assertions) > 0 ||
-			slice.Contains([]string{
-				"GetAuthorizedWorkspaces",
-				"GetAuthorizedTemplates",
-				"GetDefaultChatModelConfig",
-			}, methodName) {
+			slice.Contains(noActorCheckedMethods, methodName) {
 			// Some methods do not make RBAC assertions because they use
-			// SQL. We still want to test that they return an error if the
-			// actor is not set.
+			// SQL or explicit ActorFromContext checks. We still want to
+			// test that they return an error if the actor is not set.
 			s.NoActorErrorTest(callMethod)
 		}
 
@@ -597,4 +643,13 @@ type emptyPreparedAuthorized struct{}
 func (emptyPreparedAuthorized) Authorize(_ context.Context, _ rbac.Object) error { return nil }
 func (emptyPreparedAuthorized) CompileToSQL(_ context.Context, _ regosql.ConvertConfig) (string, error) {
 	return "", nil
+}
+
+// permissivePreparedAuthorized simulates an attacker-supplied PreparedAuthorized
+// that unconditionally permits every row in SQL and Go.
+type permissivePreparedAuthorized struct{}
+
+func (permissivePreparedAuthorized) Authorize(_ context.Context, _ rbac.Object) error { return nil }
+func (permissivePreparedAuthorized) CompileToSQL(_ context.Context, _ regosql.ConvertConfig) (string, error) {
+	return "TRUE", nil
 }

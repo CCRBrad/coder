@@ -260,22 +260,16 @@ func TestServer(t *testing.T) {
 
 		// Embedded postgres takes a while to fire up.
 		const superDuperLong = testutil.WaitSuperLong * 3
-		ctx, cancelFunc := context.WithCancel(testutil.Context(t, superDuperLong))
-		errCh := make(chan error, 1)
+		ctx := testutil.Context(t, superDuperLong)
+		waiter := clitest.StartWithWaiter(t, inv.WithContext(ctx))
+		readCtx, stopReading := context.WithCancel(ctx)
+		defer stopReading()
 		go func() {
-			errCh <- inv.WithContext(ctx).Run()
+			_ = waiter.Wait()
+			stopReading()
 		}()
-		matchCh1 := make(chan string, 1)
-		go func() {
-			matchCh1 <- stdout.ExpectMatch(ctx, "Using an ephemeral deployment directory")
-		}()
-		select {
-		case err := <-errCh:
-			require.NoError(t, err)
-		case <-matchCh1:
-			// OK!
-		}
-		rootDirLine := stdout.ReadLine(ctx)
+		stdout.ExpectMatch(readCtx, "Using an ephemeral deployment directory")
+		rootDirLine := stdout.ReadLine(readCtx)
 		rootDir := strings.TrimPrefix(rootDirLine, "Using an ephemeral deployment directory")
 		rootDir = strings.TrimSpace(rootDir)
 		rootDir = strings.TrimPrefix(rootDir, "(")
@@ -283,20 +277,9 @@ func TestServer(t *testing.T) {
 		require.NotEmpty(t, rootDir)
 		require.DirExists(t, rootDir)
 
-		matchCh2 := make(chan string, 1)
-		go func() {
-			// The "View the Web UI" log is a decent indicator that the server was successfully started.
-			matchCh2 <- stdout.ExpectMatch(ctx, "View the Web UI")
-		}()
-		select {
-		case err := <-errCh:
-			require.NoError(t, err)
-		case <-matchCh2:
-			// OK!
-		}
-
-		cancelFunc()
-		<-errCh
+		stdout.ExpectMatch(readCtx, "View the Web UI")
+		waiter.Cancel()
+		_ = waiter.Wait()
 
 		require.NoDirExists(t, rootDir)
 	})

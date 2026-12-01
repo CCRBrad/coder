@@ -337,6 +337,22 @@ func (db *dbCrypt) UpdateCryptoKeyDeletesAt(ctx context.Context, arg database.Up
 	return key, nil
 }
 
+func (db *dbCrypt) UpdateEncryptedCryptoKey(ctx context.Context, params database.UpdateEncryptedCryptoKeyParams) (database.CryptoKey, error) {
+	if !params.Secret.Valid || db.ciphers == nil || db.primaryCipherDigest == "" {
+		params.SecretKeyID = sql.NullString{}
+	} else if err := db.encryptField(&params.Secret.String, &params.SecretKeyID); err != nil {
+		return database.CryptoKey{}, err
+	}
+	key, err := db.Store.UpdateEncryptedCryptoKey(ctx, params)
+	if err != nil {
+		return database.CryptoKey{}, err
+	}
+	if err := db.decryptField(&key.Secret.String, key.SecretKeyID); err != nil {
+		return database.CryptoKey{}, err
+	}
+	return key, nil
+}
+
 func (db *dbCrypt) GetCryptoKeysByFeature(ctx context.Context, feature database.CryptoKeyFeature) ([]database.CryptoKey, error) {
 	keys, err := db.Store.GetCryptoKeysByFeature(ctx, feature)
 	if err != nil {
@@ -672,6 +688,58 @@ func (db *dbCrypt) decryptMCPServerUserToken(tok *database.MCPServerUserToken) e
 	return db.decryptField(&tok.RefreshToken, tok.RefreshTokenKeyID)
 }
 
+// encryptOptionalSecret encrypts a non-empty secret in place using the
+// primary cipher. Blank secrets and callers without an active primary cipher
+// have their key ID cleared to NULL so plaintext never retains a key reference.
+func (db *dbCrypt) encryptOptionalSecret(secret *string, keyID *sql.NullString) error {
+	if strings.TrimSpace(*secret) == "" || db.ciphers == nil || db.primaryCipherDigest == "" {
+		*keyID = sql.NullString{}
+		return nil
+	}
+	return db.encryptField(secret, keyID)
+}
+
+func (db *dbCrypt) encryptMCPServerConfigSecrets(
+	oauth2ClientSecret *string, oauth2ClientSecretKeyID *sql.NullString,
+	apiKeyValue *string, apiKeyValueKeyID *sql.NullString,
+	customHeaders *string, customHeadersKeyID *sql.NullString,
+	signingSecret *string, signingSecretKeyID *sql.NullString,
+) error {
+	if err := db.encryptOptionalSecret(oauth2ClientSecret, oauth2ClientSecretKeyID); err != nil {
+		return err
+	}
+	if err := db.encryptOptionalSecret(apiKeyValue, apiKeyValueKeyID); err != nil {
+		return err
+	}
+	if err := db.encryptOptionalSecret(customHeaders, customHeadersKeyID); err != nil {
+		return err
+	}
+	return db.encryptOptionalSecret(signingSecret, signingSecretKeyID)
+}
+
+func (db *dbCrypt) encryptMCPServerUserTokenFields(
+	accessToken *string, accessTokenKeyID *sql.NullString,
+	refreshToken *string, refreshTokenKeyID *sql.NullString,
+) error {
+	if err := db.encryptOptionalSecret(accessToken, accessTokenKeyID); err != nil {
+		return err
+	}
+	return db.encryptOptionalSecret(refreshToken, refreshTokenKeyID)
+}
+
+func (db *dbCrypt) GetMCPServerConfigs(ctx context.Context) ([]database.MCPServerConfig, error) {
+	cfgs, err := db.Store.GetMCPServerConfigs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range cfgs {
+		if err := db.decryptMCPServerConfig(&cfgs[i]); err != nil {
+			return nil, err
+		}
+	}
+	return cfgs, nil
+}
+
 func (db *dbCrypt) GetMCPServerConfigByID(ctx context.Context, id uuid.UUID) (database.MCPServerConfig, error) {
 	cfg, err := db.Store.GetMCPServerConfigByID(ctx, id)
 	if err != nil {
@@ -806,6 +874,19 @@ func (db *dbCrypt) MarkMCPServerUserTokenRefreshFailure(ctx context.Context, par
 	return tok, nil
 }
 
+func (db *dbCrypt) GetMCPServerUserTokens(ctx context.Context) ([]database.MCPServerUserToken, error) {
+	toks, err := db.Store.GetMCPServerUserTokens(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range toks {
+		if err := db.decryptMCPServerUserToken(&toks[i]); err != nil {
+			return nil, err
+		}
+	}
+	return toks, nil
+}
+
 func (db *dbCrypt) GetMCPServerUserTokensByUserID(ctx context.Context, userID uuid.UUID) ([]database.MCPServerUserToken, error) {
 	toks, err := db.Store.GetMCPServerUserTokensByUserID(ctx, userID)
 	if err != nil {
@@ -820,24 +901,12 @@ func (db *dbCrypt) GetMCPServerUserTokensByUserID(ctx context.Context, userID uu
 }
 
 func (db *dbCrypt) InsertMCPServerConfig(ctx context.Context, params database.InsertMCPServerConfigParams) (database.MCPServerConfig, error) {
-	if strings.TrimSpace(params.OAuth2ClientSecret) == "" {
-		params.OAuth2ClientSecretKeyID = sql.NullString{}
-	} else if err := db.encryptField(&params.OAuth2ClientSecret, &params.OAuth2ClientSecretKeyID); err != nil {
-		return database.MCPServerConfig{}, err
-	}
-	if strings.TrimSpace(params.APIKeyValue) == "" {
-		params.APIKeyValueKeyID = sql.NullString{}
-	} else if err := db.encryptField(&params.APIKeyValue, &params.APIKeyValueKeyID); err != nil {
-		return database.MCPServerConfig{}, err
-	}
-	if strings.TrimSpace(params.CustomHeaders) == "" {
-		params.CustomHeadersKeyID = sql.NullString{}
-	} else if err := db.encryptField(&params.CustomHeaders, &params.CustomHeadersKeyID); err != nil {
-		return database.MCPServerConfig{}, err
-	}
-	if strings.TrimSpace(params.SigningSecret) == "" {
-		params.SigningSecretKeyID = sql.NullString{}
-	} else if err := db.encryptField(&params.SigningSecret, &params.SigningSecretKeyID); err != nil {
+	if err := db.encryptMCPServerConfigSecrets(
+		&params.OAuth2ClientSecret, &params.OAuth2ClientSecretKeyID,
+		&params.APIKeyValue, &params.APIKeyValueKeyID,
+		&params.CustomHeaders, &params.CustomHeadersKeyID,
+		&params.SigningSecret, &params.SigningSecretKeyID,
+	); err != nil {
 		return database.MCPServerConfig{}, err
 	}
 
@@ -852,24 +921,12 @@ func (db *dbCrypt) InsertMCPServerConfig(ctx context.Context, params database.In
 }
 
 func (db *dbCrypt) UpdateMCPServerConfig(ctx context.Context, params database.UpdateMCPServerConfigParams) (database.MCPServerConfig, error) {
-	if strings.TrimSpace(params.OAuth2ClientSecret) == "" {
-		params.OAuth2ClientSecretKeyID = sql.NullString{}
-	} else if err := db.encryptField(&params.OAuth2ClientSecret, &params.OAuth2ClientSecretKeyID); err != nil {
-		return database.MCPServerConfig{}, err
-	}
-	if strings.TrimSpace(params.APIKeyValue) == "" {
-		params.APIKeyValueKeyID = sql.NullString{}
-	} else if err := db.encryptField(&params.APIKeyValue, &params.APIKeyValueKeyID); err != nil {
-		return database.MCPServerConfig{}, err
-	}
-	if strings.TrimSpace(params.CustomHeaders) == "" {
-		params.CustomHeadersKeyID = sql.NullString{}
-	} else if err := db.encryptField(&params.CustomHeaders, &params.CustomHeadersKeyID); err != nil {
-		return database.MCPServerConfig{}, err
-	}
-	if strings.TrimSpace(params.SigningSecret) == "" {
-		params.SigningSecretKeyID = sql.NullString{}
-	} else if err := db.encryptField(&params.SigningSecret, &params.SigningSecretKeyID); err != nil {
+	if err := db.encryptMCPServerConfigSecrets(
+		&params.OAuth2ClientSecret, &params.OAuth2ClientSecretKeyID,
+		&params.APIKeyValue, &params.APIKeyValueKeyID,
+		&params.CustomHeaders, &params.CustomHeadersKeyID,
+		&params.SigningSecret, &params.SigningSecretKeyID,
+	); err != nil {
 		return database.MCPServerConfig{}, err
 	}
 
@@ -883,15 +940,31 @@ func (db *dbCrypt) UpdateMCPServerConfig(ctx context.Context, params database.Up
 	return cfg, nil
 }
 
-func (db *dbCrypt) UpsertMCPServerUserToken(ctx context.Context, params database.UpsertMCPServerUserTokenParams) (database.MCPServerUserToken, error) {
-	if strings.TrimSpace(params.AccessToken) == "" {
-		params.AccessTokenKeyID = sql.NullString{}
-	} else if err := db.encryptField(&params.AccessToken, &params.AccessTokenKeyID); err != nil {
-		return database.MCPServerUserToken{}, err
+func (db *dbCrypt) UpdateEncryptedMCPServerConfigSecrets(ctx context.Context, params database.UpdateEncryptedMCPServerConfigSecretsParams) (database.MCPServerConfig, error) {
+	if err := db.encryptMCPServerConfigSecrets(
+		&params.OAuth2ClientSecret, &params.OAuth2ClientSecretKeyID,
+		&params.APIKeyValue, &params.APIKeyValueKeyID,
+		&params.CustomHeaders, &params.CustomHeadersKeyID,
+		&params.SigningSecret, &params.SigningSecretKeyID,
+	); err != nil {
+		return database.MCPServerConfig{}, err
 	}
-	if strings.TrimSpace(params.RefreshToken) == "" {
-		params.RefreshTokenKeyID = sql.NullString{}
-	} else if err := db.encryptField(&params.RefreshToken, &params.RefreshTokenKeyID); err != nil {
+
+	cfg, err := db.Store.UpdateEncryptedMCPServerConfigSecrets(ctx, params)
+	if err != nil {
+		return database.MCPServerConfig{}, err
+	}
+	if err := db.decryptMCPServerConfig(&cfg); err != nil {
+		return database.MCPServerConfig{}, err
+	}
+	return cfg, nil
+}
+
+func (db *dbCrypt) UpsertMCPServerUserToken(ctx context.Context, params database.UpsertMCPServerUserTokenParams) (database.MCPServerUserToken, error) {
+	if err := db.encryptMCPServerUserTokenFields(
+		&params.AccessToken, &params.AccessTokenKeyID,
+		&params.RefreshToken, &params.RefreshTokenKeyID,
+	); err != nil {
 		return database.MCPServerUserToken{}, err
 	}
 
@@ -906,18 +979,32 @@ func (db *dbCrypt) UpsertMCPServerUserToken(ctx context.Context, params database
 }
 
 func (db *dbCrypt) UpdateMCPServerUserTokenFromRefresh(ctx context.Context, params database.UpdateMCPServerUserTokenFromRefreshParams) (database.MCPServerUserToken, error) {
-	if strings.TrimSpace(params.AccessToken) == "" {
-		params.AccessTokenKeyID = sql.NullString{}
-	} else if err := db.encryptField(&params.AccessToken, &params.AccessTokenKeyID); err != nil {
-		return database.MCPServerUserToken{}, err
-	}
-	if strings.TrimSpace(params.RefreshToken) == "" {
-		params.RefreshTokenKeyID = sql.NullString{}
-	} else if err := db.encryptField(&params.RefreshToken, &params.RefreshTokenKeyID); err != nil {
+	if err := db.encryptMCPServerUserTokenFields(
+		&params.AccessToken, &params.AccessTokenKeyID,
+		&params.RefreshToken, &params.RefreshTokenKeyID,
+	); err != nil {
 		return database.MCPServerUserToken{}, err
 	}
 
 	tok, err := db.Store.UpdateMCPServerUserTokenFromRefresh(ctx, params)
+	if err != nil {
+		return database.MCPServerUserToken{}, err
+	}
+	if err := db.decryptMCPServerUserToken(&tok); err != nil {
+		return database.MCPServerUserToken{}, err
+	}
+	return tok, nil
+}
+
+func (db *dbCrypt) UpdateEncryptedMCPServerUserToken(ctx context.Context, params database.UpdateEncryptedMCPServerUserTokenParams) (database.MCPServerUserToken, error) {
+	if err := db.encryptMCPServerUserTokenFields(
+		&params.AccessToken, &params.AccessTokenKeyID,
+		&params.RefreshToken, &params.RefreshTokenKeyID,
+	); err != nil {
+		return database.MCPServerUserToken{}, err
+	}
+
+	tok, err := db.Store.UpdateEncryptedMCPServerUserToken(ctx, params)
 	if err != nil {
 		return database.MCPServerUserToken{}, err
 	}
