@@ -565,7 +565,7 @@ jobs:
       matrix:
         os:
           - ubuntu-latest
-          - macos-latest
+          - ${{ github.repository == 'CCRBrad/coder' && 'macos-15' || 'macos-latest' }}
           - windows-2022
     steps:
       - name: Harden Runner
