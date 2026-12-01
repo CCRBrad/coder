@@ -957,7 +957,7 @@ jobs:
               # Include a bare prefix in the second group (e.g. Example).
               regex='^(Test|Fuzz|Example)[A-M]'
               if [[ "$SHARD" == coderd-rest ]]; then
-                regex='^(Test|Fuzz|Example)([^A-M]|$)'
+                regex='^(Test|Fuzz|Example)([^A-M]|\z)'
               fi
               echo "regex=$regex" >> "$GITHUB_OUTPUT"
               ;;
