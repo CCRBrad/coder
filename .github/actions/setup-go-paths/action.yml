@@ -15,7 +15,11 @@ runs:
           const gocacheDir = path.join(runnerTemp, 'go-cache');
           const gomodcacheDir = path.join(runnerTemp, 'go-mod-cache');
           const gopathDir = path.join(runnerTemp, 'go-path');
-          const gotmpDir = path.join(runnerTemp, 'go-tmp');
+          // Windows home-relative file tests need their temporary files on the profile drive.
+          const tempRoot = process.platform === 'win32' && process.env.GITHUB_REPOSITORY === 'CCRBrad/coder'
+            ? require('os').homedir()
+            : runnerTemp;
+          const gotmpDir = path.join(tempRoot, 'go-tmp');
 
           core.exportVariable('GOCACHE', gocacheDir);
           core.exportVariable('GOMODCACHE', gomodcacheDir);

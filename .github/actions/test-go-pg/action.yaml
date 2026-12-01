@@ -57,8 +57,9 @@ inputs:
 runs:
   using: "composite"
   steps:
+    # A 16 GiB temporary filesystem competes with tests for memory on fork runners.
     - name: Mount tmpfs for Go temp dir (Linux)
-      if: runner.os == 'Linux'
+      if: runner.os == 'Linux' && github.repository != 'CCRBrad/coder'
       shell: bash
       run: | # zizmor: ignore[github-env] GOTMPDIR uses only runner-provided paths.
         # GOTMPDIR holds test binaries and t.TempDir() output. Keep them off
@@ -75,6 +76,25 @@ runs:
     - name: Download Go modules
       shell: bash
       run: ./.github/scripts/retry.sh --timeout 120 -- go mod download
+
+    # The CLI starts its own embedded PostgreSQL even when its main test database is external.
+    - name: Cache the embedded PostgreSQL binary for fork Linux tests
+      if: github.repository == 'CCRBrad/coder' && runner.os == 'Linux' && runner.arch == 'X64'
+      shell: bash
+      run: | # zizmor: ignore[github-env] The cache path comes from the runner.
+        set -euo pipefail
+        cache_dir="${RUNNER_TEMP}/embedded-pg-cache"
+        mkdir -p "$cache_dir"
+        artifact=embedded-postgres-binaries-linux-amd64
+        version=13.21.0
+        uri="io/zonky/test/postgres/$artifact/$version/$artifact-$version.jar"
+        jar="${RUNNER_TEMP}/embedded-pg.jar"
+        if ! curl --fail --silent --show-error --location --retry 2 "https://repo.maven.apache.org/maven2/$uri" -o "$jar"; then
+          curl --fail --silent --show-error --location --retry 2 "https://maven-central.storage-download.googleapis.com/maven2/$uri" -o "$jar"
+        fi
+        echo "cd68addd36ba9cdfb6bba7dbd890f9316afcfbeceb5dfd57f2f770ac675196c5  $jar" | sha256sum --check
+        unzip -p "$jar" postgres-linux-x86_64.txz > "$cache_dir/$artifact-$version.txz"
+        echo "EMBEDDED_PG_CACHE_DIR=$cache_dir" >> "$GITHUB_ENV"
 
     - name: Start PostgreSQL Docker container (Linux)
       if: runner.os == 'Linux'
@@ -202,6 +222,15 @@ runs:
             -OutputDirectory "${RUNNER_TEMP}/postgres-diagnostics" \
             -DatabasePath "${EMBEDDED_PG_PATH}" -Target "$target"
         elif [[ ${RACE_DETECTION} == true ]]; then
+          if [[ "$GITHUB_REPOSITORY" == CCRBrad/coder && "$RUNNER_OS" == Linux ]]; then
+            (while true; do
+              df -h "$RUNNER_TEMP"
+              free -m
+              sleep 60
+            done) &
+            sampler=$!
+            trap 'kill "$sampler" 2>/dev/null || true' EXIT
+          fi
           make test-race
         else
           make test
