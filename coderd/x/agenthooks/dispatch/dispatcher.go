@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -57,7 +58,6 @@ const (
 	ResultTimeout         Result = "timeout"
 	ResultConnectionError Result = "connection_error"
 	ResultOverCapacity    Result = "over_capacity"
-	ResultInternalError   Result = "internal_error"
 )
 
 // Event carries the identities delivered with each dispatch attempt.
@@ -142,7 +142,7 @@ func validateHookURL(raw string, allowInsecure bool) error {
 		if allowInsecure {
 			return nil
 		}
-		if host == "localhost" {
+		if strings.EqualFold(host, "localhost") {
 			return nil
 		}
 		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
@@ -604,8 +604,13 @@ func validateResponse(eventType agenthooks.EventType, response agenthooks.Respon
 		if len(inputOverride) == 0 || bytes.Equal(inputOverride, []byte("null")) {
 			return xerrors.New("allow decision requires input_override")
 		}
-		if eventType == agenthooks.EventUserPromptSubmit {
+		switch eventType {
+		case agenthooks.EventUserPromptSubmit:
 			if err := validateUserPromptSubmitOverride(inputOverride); err != nil {
+				return err
+			}
+		case agenthooks.EventPreToolUse:
+			if err := validatePreToolUseOverride(inputOverride); err != nil {
 				return err
 			}
 		}
@@ -640,6 +645,21 @@ func validateUserPromptSubmitOverride(input json.RawMessage) error {
 	}
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
 		return xerrors.New("user_prompt_submit input_override must contain one JSON object")
+	}
+	return nil
+}
+
+func validatePreToolUseOverride(input json.RawMessage) error {
+	var obj map[string]json.RawMessage
+	decoder := json.NewDecoder(bytes.NewReader(input))
+	if err := decoder.Decode(&obj); err != nil {
+		return xerrors.Errorf("pre_tool_use input_override must be a JSON object: %w", err)
+	}
+	if obj == nil {
+		return xerrors.New("pre_tool_use input_override must be a JSON object")
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return xerrors.New("pre_tool_use input_override must contain one JSON object")
 	}
 	return nil
 }

@@ -13,6 +13,7 @@ import (
 	fantasyanthropic "charm.land/fantasy/providers/anthropic"
 	"github.com/google/uuid"
 	"github.com/sqlc-dev/pqtype"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/coder/coder/v2/coderd/database"
@@ -81,7 +82,7 @@ func anthropicMessageHasEphemeralCacheControl(t *testing.T, message chattest.Ant
 func anthropicRequestBody(t *testing.T, req chattest.AnthropicRequest) string {
 	t.Helper()
 	data, err := json.Marshal(req.Messages)
-	require.NoError(t, err)
+	assert.NoError(t, err)
 	return string(data)
 }
 

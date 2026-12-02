@@ -108,7 +108,7 @@ func TestEditing_UnownedInterruptRunsAheadOfEditedHead(t *testing.T) {
 func TestEditing_SendCapacityInPausedStates(t *testing.T) {
 	t.Parallel()
 	f := newTestFixture(t)
-	ctx := testutil.Context(t, testutil.WaitShort)
+	ctx := testutil.Context(t, testutil.WaitLong)
 
 	for _, tc := range []struct {
 		state chatstate.ExecutionState

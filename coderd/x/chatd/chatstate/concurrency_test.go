@@ -2,15 +2,17 @@ package chatstate_test
 
 import (
 	"context"
+	"database/sql"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/xerrors"
 
 	"github.com/coder/coder/v2/coderd/database"
+	"github.com/coder/coder/v2/coderd/database/dbgen"
+	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/testutil"
 )
@@ -78,13 +80,43 @@ func (s *lockAttemptStore) LockChatAndBumpSnapshotVersion(ctx context.Context, i
 	return s.Store.LockChatAndBumpSnapshotVersion(ctx, id)
 }
 
+// newTestFixtureWithSQLDB mirrors newTestFixture while retaining the
+// underlying *sql.DB so concurrency tests can inspect pg_locks/pg_stat_activity
+// deterministically without time.Sleep.
+func newTestFixtureWithSQLDB(t *testing.T) (*testFixture, *sql.DB) {
+	t.Helper()
+	db, _, rawDB := dbtestutil.NewDBWithSQLDB(t)
+	user := dbgen.User(t, db, database.User{})
+	org := dbgen.Organization(t, db, database.Organization{})
+	dbgen.OrganizationMember(t, db, database.OrganizationMember{
+		UserID:         user.ID,
+		OrganizationID: org.ID,
+	})
+	dbgen.ChatProvider(t, db, database.ChatProvider{
+		Provider:    "openai",
+		DisplayName: "openai",
+		BaseUrl:     "http://example.invalid",
+	})
+	model := dbgen.ChatModelConfig(t, db, database.ChatModelConfig{
+		OrganizationID: org.ID,
+		IsDefault:      true,
+	})
+	return &testFixture{
+		DB:    db,
+		Pub:   newRecordingPubsub(),
+		User:  user,
+		Org:   org,
+		Model: model,
+	}, rawDB
+}
+
 // TestLockLocksChatRow verifies that ChatMachine.Lock holds the chat
 // row's FOR UPDATE lock until the callback returns, so a concurrent
 // ChatMachine.Update cannot enter its callback until the Lock
 // callback releases.
 func TestLockLocksChatRow(t *testing.T) {
 	t.Parallel()
-	f := newTestFixture(t)
+	f, rawDB := newTestFixtureWithSQLDB(t)
 	ctx := testutil.Context(t, testutil.WaitMedium)
 	created := createTestChat(t, f)
 	m := chatstate.NewChatMachine(f.DB, f.Pub, created.Chat.ID)
@@ -138,11 +170,31 @@ func TestLockLocksChatRow(t *testing.T) {
 
 	require.True(t, waitForChan(ctx, updateLockAttempted),
 		"Update never attempted to lock the chat row")
-	// Sleep to give a chance for the update to enter the callback.
-	// This isn't a deterministic solution - on a low resource, contended system
-	// it's possible that the Update won't call the callback even if the lock
-	// implementation is incorrect and doesn't block. But in most cases, this wait should be enough.
-	time.Sleep(50 * time.Millisecond)
+	// Confirm via PostgreSQL lock state that Update is actively blocked on the
+	// row lock rather than sleeping an arbitrary duration. If a regression lets
+	// Update enter its callback early, stillBlocked becomes false immediately
+	// and exits the poll so the assertions fail without waiting for timeout.
+	var lockWaiting bool
+	require.Eventually(t, func() bool {
+		if !stillBlocked(updateEntered) {
+			return true
+		}
+		var waiting bool
+		err := rawDB.QueryRowContext(ctx, `
+			SELECT EXISTS (
+				SELECT 1
+				FROM pg_locks l
+				JOIN pg_stat_activity a ON a.pid = l.pid
+				WHERE a.datname = current_database()
+				  AND NOT l.granted
+			)`).Scan(&waiting)
+		if err != nil {
+			return false
+		}
+		lockWaiting = waiting
+		return waiting
+	}, testutil.WaitShort, testutil.IntervalFast, "Update did not block on Postgres chat row lock")
+	require.True(t, lockWaiting, "Update did not block on Postgres chat row lock")
 	require.True(t, stillBlocked(updateEntered),
 		"Update entered while Lock was still held")
 

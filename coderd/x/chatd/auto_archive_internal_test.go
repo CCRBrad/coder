@@ -184,6 +184,51 @@ func TestWorker_AutoArchiveDateBoundary(t *testing.T) {
 	require.True(t, refreshedBefore.Archived)
 }
 
+func TestWorker_AutoArchiveMidTickCancelPreservesAudit(t *testing.T) {
+	t.Parallel()
+	f := newWorkerTestFixture(t)
+	setupCtx := testutil.Context(t, testutil.WaitShort)
+	now := time.Date(2026, 5, 29, 12, 0, 0, 0, time.UTC)
+
+	root1 := f.createArchiveCandidate(t, now.Add(-121*24*time.Hour))
+	child1 := f.createArchiveCandidate(t, now.Add(-121*24*time.Hour))
+	f.linkChild(t, root1.ID, child1.ID)
+	root2 := f.createArchiveCandidate(t, now.Add(-120*24*time.Hour))
+	require.NoError(t, f.db.UpsertChatAutoArchiveDays(setupCtx, 90))
+
+	tickCtx, cancelTick := context.WithCancel(setupCtx)
+	defer cancelTick()
+
+	var cancelOnce sync.Once
+	pubsub := newRecordingPubsub(f.pubsub)
+	pubsub.onPublish = func(string) {
+		cancelOnce.Do(cancelTick)
+	}
+
+	auditor := audit.NewMock()
+	counter := prometheus.NewCounter(prometheus.CounterOpts{Name: "test_chat_auto_archive_mid_cancel_total"})
+	opts := f.archiveWorkerOptions()
+	opts.Pubsub = pubsub
+	opts.Auditor = mockAuditorPtr(auditor)
+	opts.AutoArchiveRecords = counter
+	opts.NotificationsEnqueuer = nil
+
+	// Construct chatWorker directly so NotificationsEnqueuer stays nil.
+	worker, err := newChatWorker(newUnstartedServer(t, pubsub, f.db), opts)
+	require.NoError(t, err)
+
+	worker.archiveOnce(tickCtx, now)
+
+	require.True(t, f.archived(t, root1.ID), "first committed family root must remain archived")
+	require.True(t, f.archived(t, child1.ID), "first committed family child must remain archived")
+	require.False(t, f.archived(t, root2.ID), "second family must not be archived after tick cancellation")
+	require.InDelta(t, 2.0, promtestutil.ToFloat64(counter), 0.0001, "metric must record both chats of committed family")
+
+	logs := auditor.AuditLogs()
+	require.Len(t, logs, 1, "committed root must still emit audit record on mid-tick cancel")
+	require.Equal(t, root1.ID, logs[0].ResourceID)
+}
+
 func (f *workerTestFixture) createArchiveCandidate(t *testing.T, createdAt time.Time) database.Chat {
 	t.Helper()
 	return f.createArchiveCandidateForOwner(t, f.user.ID, createdAt)

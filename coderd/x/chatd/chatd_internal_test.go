@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,12 +34,14 @@ import (
 	"github.com/coder/coder/v2/coderd/util/ptr"
 	"github.com/coder/coder/v2/coderd/workspacestats"
 	"github.com/coder/coder/v2/coderd/x/chatd/agentselect"
+	"github.com/coder/coder/v2/coderd/x/chatd/chatadvisor"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatloop"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprompt"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatprovider"
 	"github.com/coder/coder/v2/coderd/x/chatd/chatstate"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattest"
 	"github.com/coder/coder/v2/coderd/x/chatd/chattool"
+	"github.com/coder/coder/v2/coderd/x/chatd/messagepartbuffer"
 	skillspkg "github.com/coder/coder/v2/coderd/x/skills"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
@@ -1836,6 +1839,9 @@ func TestSubscribeRejectsUnauthorizedCallerBeforeSharedFetches(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	db := dbmock.NewMockStore(ctrl)
 	server := newSubscribeTestServer(t, db)
+	t.Cleanup(func() {
+		_ = server.Close()
+	})
 
 	chatID := uuid.New()
 	db.EXPECT().GetChatByID(gomock.Any(), chatID).
@@ -1855,6 +1861,9 @@ func TestSubscribeSurfacesTransientLookupFailureAsInitialError(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	db := dbmock.NewMockStore(ctrl)
 	server := newSubscribeTestServer(t, db)
+	t.Cleanup(func() {
+		_ = server.Close()
+	})
 
 	chatID := uuid.New()
 	db.EXPECT().GetChatByID(gomock.Any(), chatID).
@@ -4114,12 +4123,13 @@ func TestResolveFallbackModelConfigID(t *testing.T) {
 		ctx := testutil.Context(t, testutil.WaitShort)
 
 		owner := dbgen.User(t, db, database.User{})
+		orgID := newModelConfigOrg(t, db)
 		disabledProvider := newProvider(t, db, false)
-		model := newModelConfig(t, db, newModelConfigOrg(t, db), disabledProvider.ID, false)
+		model := newModelConfig(t, db, orgID, disabledProvider.ID, false)
 		server := newInternalTestServer(t, db, ps, chatprovider.ProviderAPIKeys{})
 
 		_, err := server.CreateChat(ctx, CreateOptions{
-			OrganizationID: uuid.New(),
+			OrganizationID: orgID,
 			OwnerID:        owner.ID,
 			Title:          "provider disabled create",
 			ModelConfigID:  model.ID,
@@ -4162,4 +4172,372 @@ func TestWithStageIdentity(t *testing.T) {
 		attribute.String(chatloop.AttrScope, string(chatloop.ScopeTurn)),
 		attribute.String(chatloop.AttrChatKind, string(chatloop.ChatKindSubagent)),
 	})
+}
+
+func TestStoreSubagentReportSummary_ChecksChatdActor(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitLong)
+	db, ps := dbtestutil.NewDB(t)
+	authzDB := dbauthz.New(db, rbac.NewStrictCachingAuthorizer(prometheus.NewRegistry()), slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}), nil)
+
+	owner := dbgen.User(t, db, database.User{})
+	otherUser := dbgen.User(t, db, database.User{})
+	org := dbgen.Organization(t, db, database.Organization{})
+	dbgen.OrganizationMember(t, db, database.OrganizationMember{
+		UserID:         owner.ID,
+		OrganizationID: org.ID,
+	})
+	provider := dbgen.ChatProvider(t, db, database.ChatProvider{
+		Provider:    "openai",
+		DisplayName: "OpenAI",
+		APIKey:      "test-key",
+		Enabled:     true,
+	})
+	modelCfg, err := db.InsertChatModelConfig(ctx, database.InsertChatModelConfigParams{
+		AIProviderID:         uuid.NullUUID{UUID: provider.ID, Valid: true},
+		Model:                "test-model",
+		DisplayName:          "Test Model",
+		CreatedBy:            uuid.NullUUID{UUID: owner.ID, Valid: true},
+		UpdatedBy:            uuid.NullUUID{UUID: owner.ID, Valid: true},
+		Enabled:              true,
+		IsDefault:            true,
+		ContextLimit:         128000,
+		CompressionThreshold: 80,
+		Options:              json.RawMessage(`{}`),
+		OrganizationID:       org.ID,
+		GroupACL:             database.ChatACL{},
+		UserACL:              database.ChatACL{},
+	})
+	require.NoError(t, err)
+
+	parent, err := db.InsertChat(ctx, database.InsertChatParams{
+		OrganizationID:    org.ID,
+		Status:            database.ChatStatusWaiting,
+		ClientType:        database.ChatClientTypeUi,
+		OwnerID:           owner.ID,
+		LastModelConfigID: modelCfg.ID,
+		Title:             "parent-chat",
+		MCPServerIDs:      []uuid.UUID{},
+	})
+	require.NoError(t, err)
+	child, err := db.InsertChat(ctx, database.InsertChatParams{
+		OrganizationID:    org.ID,
+		Status:            database.ChatStatusWaiting,
+		ClientType:        database.ChatClientTypeUi,
+		OwnerID:           owner.ID,
+		ParentChatID:      uuid.NullUUID{UUID: parent.ID, Valid: true},
+		RootChatID:        uuid.NullUUID{UUID: parent.ID, Valid: true},
+		LastModelConfigID: modelCfg.ID,
+		Title:             "child-chat",
+		MCPServerIDs:      []uuid.UUID{},
+	})
+	require.NoError(t, err)
+
+	const report = "Subagent report summary."
+	insertAssistantMessage(t, db, child.ID, modelCfg.ID, report)
+	child, err = db.GetChatByID(ctx, child.ID)
+	require.NoError(t, err)
+
+	server := &Server{
+		db:     authzDB,
+		pubsub: ps,
+		logger: slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}),
+	}
+	nonOwnerSubject := rbac.Subject{
+		ID:    otherUser.ID.String(),
+		Type:  rbac.SubjectTypeUser,
+		Roles: rbac.RoleIdentifiers{rbac.RoleMember()},
+	}
+	//nolint:gocritic // Exercise storeSubagentReportSummary with a non-chatd actor context.
+	callerCtx := dbauthz.As(ctx, nonOwnerSubject)
+	server.storeSubagentReportSummary(callerCtx, child, server.logger)
+
+	fetched, err := db.GetChatByID(ctx, child.ID)
+	require.NoError(t, err)
+	require.Equal(t, sql.NullString{String: report, Valid: true}, fetched.Summary)
+}
+
+func TestDrainInflight_NestedGoInflightDoesNotDeadlock(t *testing.T) {
+	t.Parallel()
+
+	for range 100 {
+		serverCtx, serverCancel := context.WithCancel(context.Background())
+		var unsubCalls atomic.Int32
+		server := &Server{
+			ctx:    serverCtx,
+			cancel: serverCancel,
+			configCacheUnsubscribe: func() {
+				unsubCalls.Add(1)
+			},
+			providerCacheUnsubscribe: func() {
+				unsubCalls.Add(1)
+			},
+		}
+
+		entered := make(chan struct{})
+		proceed := make(chan struct{})
+		nestedErr := make(chan error, 1)
+		require.NoError(t, server.goInflight(func() {
+			close(entered)
+			<-proceed
+			nestedErr <- server.goInflight(func() {})
+		}))
+		<-entered
+
+		closeDone := make(chan error, 2)
+		go func() {
+			closeDone <- server.Close()
+		}()
+		go func() {
+			closeDone <- server.Close()
+		}()
+		close(proceed)
+
+		ctx, cancel := context.WithTimeout(context.Background(), testutil.WaitShort)
+		require.NoError(t, testutil.TryReceive(ctx, t, closeDone))
+		require.NoError(t, testutil.TryReceive(ctx, t, closeDone))
+		gotNestedErr := testutil.TryReceive(ctx, t, nestedErr)
+		if gotNestedErr != nil {
+			require.ErrorIs(t, gotNestedErr, errInflightClosed)
+		}
+		require.Equal(t, int32(2), unsubCalls.Load())
+		cancel()
+	}
+}
+
+func TestStreamSubscribe_ConcurrentNilBufferSafe(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitShort)
+	ctrl := gomock.NewController(t)
+	db := dbmock.NewMockStore(ctrl)
+	server := newSubscribeTestServer(t, db)
+	t.Cleanup(func() {
+		_ = server.Close()
+	})
+
+	chat := database.Chat{
+		ID:      uuid.New(),
+		OwnerID: uuid.New(),
+		Status:  database.ChatStatusWaiting,
+	}
+	db.EXPECT().InTx(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(fn func(database.Store) error, _ *database.TxOptions) error {
+			return fn(db)
+		},
+	).AnyTimes()
+	db.EXPECT().GetChatByID(gomock.Any(), chat.ID).Return(chat, nil).AnyTimes()
+
+	const workers = 8
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			_, _, cancel, ok := server.SubscribeAuthorized(ctx, chat, nil, 0)
+			if ok && cancel != nil {
+				cancel()
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func TestOptions_NilSafe(t *testing.T) {
+	t.Parallel()
+
+	var nudge *stopNudgeTracker
+	require.False(t, nudge.claim(1))
+	require.False(t, nudge.consume(1))
+	nudge.cancel(1)
+	nudge.reset()
+	require.Equal(t, int64(0), stopNudgeKey(nil))
+
+	var sessionStart *sessionStartTracker
+	dispatched, complete, err := sessionStart.claim(context.Background())
+	require.NoError(t, err)
+	require.False(t, dispatched)
+	require.NotNil(t, complete)
+	complete(true)
+
+	var startInput chatWorkerTaskStartInput
+	require.Nil(t, startInput.hookTurnID())
+
+	_, err = (chatWorkerOptions{}).withDefaults()
+	require.Error(t, err)
+}
+
+func TestMessageConversion_FlushBounds(t *testing.T) {
+	t.Parallel()
+
+	parts := []messagepartbuffer.Part{
+		{
+			Seq:  1,
+			Role: codersdk.ChatMessageRoleAssistant,
+			MessagePart: codersdk.ChatMessagePart{
+				Type:       codersdk.ChatMessagePartTypeToolCall,
+				ToolCallID: "call-1",
+				ToolName:   "execute",
+				Args:       json.RawMessage(`{"command":"echo 1"}`),
+			},
+		},
+		{
+			Seq:  2,
+			Role: codersdk.ChatMessageRoleTool,
+			MessagePart: codersdk.ChatMessagePart{
+				Type:       codersdk.ChatMessagePartTypeToolResult,
+				ToolCallID: "call-1",
+				ToolName:   "execute",
+				Result:     json.RawMessage(`{"ok":true}`),
+			},
+		},
+		{
+			Seq:  3,
+			Role: codersdk.ChatMessageRoleAssistant,
+			MessagePart: codersdk.ChatMessagePart{
+				Type:       codersdk.ChatMessagePartTypeToolCall,
+				ToolCallID: "call-1",
+				ToolName:   "execute",
+				Args:       json.RawMessage(`{"command":"echo duplicate"}`),
+			},
+		},
+		{
+			Seq:  4,
+			Role: codersdk.ChatMessageRoleAssistant,
+			MessagePart: codersdk.ChatMessagePart{
+				Type:       codersdk.ChatMessagePartTypeToolCall,
+				ToolCallID: "call-1",
+				ToolName:   "execute",
+				Args:       json.RawMessage(`{invalid`),
+			},
+		},
+		{
+			Seq:  5,
+			Role: codersdk.ChatMessageRoleAssistant,
+			MessagePart: codersdk.ChatMessagePart{
+				Type:       codersdk.ChatMessagePartTypeToolCall,
+				ToolCallID: "call-2",
+				ToolName:   "execute",
+				ArgsDelta:  `{"unclosed"`,
+			},
+		},
+		{
+			Seq:  6,
+			Role: codersdk.ChatMessageRoleAssistant,
+			MessagePart: codersdk.ChatMessagePart{
+				Type:       codersdk.ChatMessagePartTypeToolCall,
+				ToolCallID: "call-3",
+				ToolName:   "execute",
+				Args:       json.RawMessage(`{"command":"echo 3"}`),
+			},
+		},
+		{
+			Seq:  7,
+			Role: codersdk.ChatMessageRoleTool,
+			MessagePart: codersdk.ChatMessagePart{
+				Type:       codersdk.ChatMessagePartTypeToolResult,
+				ToolCallID: "call-3",
+				ToolName:   "execute",
+				Result:     json.RawMessage(`{"ok":true}`),
+			},
+		},
+		{
+			Seq:  8,
+			Role: codersdk.ChatMessageRoleAssistant,
+			MessagePart: codersdk.ChatMessagePart{
+				Type:       codersdk.ChatMessagePartTypeToolCall,
+				ToolCallID: "call-2",
+				ToolName:   "execute",
+				Args:       json.RawMessage(`{still-invalid`),
+			},
+		},
+		{
+			Seq:  9,
+			Role: codersdk.ChatMessageRoleAssistant,
+			MessagePart: codersdk.ChatMessagePart{
+				Type:       codersdk.ChatMessagePartTypeToolCall,
+				ToolCallID: "call-2",
+				ToolName:   "execute",
+				ArgsDelta:  `more-invalid`,
+			},
+		},
+		{
+			Seq:  10,
+			Role: codersdk.ChatMessageRoleAssistant,
+			MessagePart: codersdk.ChatMessagePart{
+				Type: codersdk.ChatMessagePartTypeText,
+				Text: "final text",
+			},
+		},
+	}
+
+	msgs, err := bufferedPartsToPartialMessages(bufferedPartsToPartialMessagesInput{
+		parts:         parts,
+		modelConfigID: uuid.New(),
+		logger:        slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}),
+	})
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(msgs), 3)
+}
+
+func TestStripAdvisorGuidanceBlock_DoesNotMutateInput(t *testing.T) {
+	t.Parallel()
+
+	msgs := []fantasy.Message{
+		{
+			Role:    fantasy.MessageRoleSystem,
+			Content: []fantasy.MessagePart{fantasy.TextPart{Text: "keep-1"}},
+		},
+		{
+			Role:    fantasy.MessageRoleSystem,
+			Content: []fantasy.MessagePart{fantasy.TextPart{Text: chatadvisor.ParentGuidanceBlock}},
+		},
+		{
+			Role:    fantasy.MessageRoleUser,
+			Content: []fantasy.MessagePart{fantasy.TextPart{Text: "keep-2"}},
+		},
+	}
+
+	filtered := stripAdvisorGuidanceBlock(msgs)
+	require.Len(t, filtered, 2)
+	require.Len(t, msgs, 3)
+	require.Equal(t, fantasy.TextPart{Text: chatadvisor.ParentGuidanceBlock}, msgs[1].Content[0])
+	require.Equal(t, fantasy.TextPart{Text: "keep-2"}, msgs[2].Content[0])
+}
+
+type capturingWebpushDispatcher struct {
+	mu       sync.Mutex
+	messages []codersdk.WebpushMessage
+}
+
+func (d *capturingWebpushDispatcher) Dispatch(_ context.Context, _ uuid.UUID, msg codersdk.WebpushMessage) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.messages = append(d.messages, msg)
+	return nil
+}
+
+func (*capturingWebpushDispatcher) Test(_ context.Context, _ codersdk.WebpushSubscription) error {
+	return nil
+}
+
+func (*capturingWebpushDispatcher) PublicKey() string {
+	return "test-public-key"
+}
+
+func TestDispatchSuccessfulTurnPush_PreservesPausedStatus(t *testing.T) {
+	t.Parallel()
+
+	dispatcher := &capturingWebpushDispatcher{}
+	server := &Server{webpushDispatcher: dispatcher}
+	logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true})
+	chat := database.Chat{ID: uuid.New(), OwnerID: uuid.New(), Title: "Paused Chat"}
+
+	server.dispatchSuccessfulTurnPush(context.Background(), chat, database.ChatStatusPaused, "", logger)
+
+	dispatcher.mu.Lock()
+	defer dispatcher.mu.Unlock()
+	require.Len(t, dispatcher.messages, 1)
+	require.Equal(t, fallbackTurnStatusLabel(database.ChatStatusPaused), dispatcher.messages[0].Body)
 }

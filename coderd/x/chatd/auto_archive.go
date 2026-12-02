@@ -97,10 +97,13 @@ func (w *chatWorker) archiveOnce(ctx context.Context, start time.Time) {
 
 	archived := make([]autoArchivedChat, 0, len(rows))
 	for _, row := range rows {
+		if ctx.Err() != nil {
+			break
+		}
 		family, err := w.archiveCandidateSafely(ctx, row, archiveCutoff)
 		if err != nil {
 			if ctx.Err() != nil {
-				return
+				break
 			}
 			if isExpectedAutoArchiveError(err) {
 				w.opts.Logger.Debug(ctx, "chatworker auto-archive skipped chat",
@@ -268,6 +271,9 @@ func (w *chatWorker) enqueueAutoArchiveDigests(
 	retentionDays int32,
 	roots []autoArchivedChat,
 ) {
+	if w.opts.NotificationsEnqueuer == nil {
+		return
+	}
 	rootsByOwner := make(map[uuid.UUID][]autoArchivedChat, len(roots))
 	for _, record := range roots {
 		rootsByOwner[record.Chat.OwnerID] = append(rootsByOwner[record.Chat.OwnerID], record)

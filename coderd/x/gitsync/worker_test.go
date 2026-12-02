@@ -847,8 +847,12 @@ func TestWorker_MarkStale_StripsOriginCredentials(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			store := dbmock.NewMockStore(ctrl)
 
+			wsID := uuid.New()
 			chatID := uuid.New()
-			store.EXPECT().GetChatByID(gomock.Any(), chatID).Return(database.Chat{ID: chatID}, nil)
+			store.EXPECT().GetChatByID(gomock.Any(), chatID).Return(database.Chat{
+				ID:          chatID,
+				WorkspaceID: uuid.NullUUID{UUID: wsID, Valid: true},
+			}, nil)
 			var stored string
 			store.EXPECT().UpsertChatDiffStatusReference(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, arg database.UpsertChatDiffStatusReferenceParams) (database.ChatDiffStatus, error) {
 				stored = arg.GitRemoteOrigin
@@ -860,7 +864,7 @@ func TestWorker_MarkStale_StripsOriginCredentials(t *testing.T) {
 			worker := gitsync.NewWorker(store, newTestRefresher(t, mClock), nil, mClock, logger)
 
 			worker.MarkStale(ctx, gitsync.MarkStaleParams{
-				WorkspaceID: uuid.New(),
+				WorkspaceID: wsID,
 				Branch:      "main",
 				Origin:      tc.origin,
 				ChatID:      chatID,
@@ -875,6 +879,7 @@ func TestWorker_MarkStale_WithChatID(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.Context(t, testutil.WaitShort)
 
+	wsID := uuid.New()
 	targetChat := uuid.New()
 
 	var mu sync.Mutex
@@ -886,7 +891,10 @@ func TestWorker_MarkStale_WithChatID(t *testing.T) {
 
 	// GetChatsByWorkspaceIDs should NOT be called when a specific chat ID is provided.
 	store.EXPECT().GetChatsByWorkspaceIDs(gomock.Any(), gomock.Any()).Times(0)
-	store.EXPECT().GetChatByID(gomock.Any(), targetChat).Return(database.Chat{ID: targetChat}, nil)
+	store.EXPECT().GetChatByID(gomock.Any(), targetChat).Return(database.Chat{
+		ID:          targetChat,
+		WorkspaceID: uuid.NullUUID{UUID: wsID, Valid: true},
+	}, nil)
 	store.EXPECT().UpsertChatDiffStatusReference(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, arg database.UpsertChatDiffStatusReferenceParams) (database.ChatDiffStatus, error) {
 		mu.Lock()
 		upsertRefCalls = append(upsertRefCalls, arg)
@@ -908,7 +916,7 @@ func TestWorker_MarkStale_WithChatID(t *testing.T) {
 	worker := gitsync.NewWorker(store, refresher, pub, mClock, logger)
 
 	worker.MarkStale(ctx, gitsync.MarkStaleParams{
-		WorkspaceID: uuid.New(),
+		WorkspaceID: wsID,
 		Branch:      "my-branch",
 		Origin:      "https://github.com/org/repo",
 		ChatID:      targetChat,
@@ -935,6 +943,20 @@ func TestWorker_MarkStale_SubagentChatID_UsesRootChat(t *testing.T) {
 	db, _ := dbtestutil.NewDB(t)
 	user := dbgen.User(t, db, database.User{})
 	org := dbgen.Organization(t, db, database.Organization{})
+	tv := dbgen.TemplateVersion(t, db, database.TemplateVersion{
+		OrganizationID: org.ID,
+		CreatedBy:      user.ID,
+	})
+	tmpl := dbgen.Template(t, db, database.Template{
+		OrganizationID:  org.ID,
+		ActiveVersionID: tv.ID,
+		CreatedBy:       user.ID,
+	})
+	ws := dbgen.Workspace(t, db, database.WorkspaceTable{
+		OwnerID:        user.ID,
+		OrganizationID: org.ID,
+		TemplateID:     tmpl.ID,
+	})
 	_ = dbgen.ChatProvider(t, db, database.ChatProvider{})
 	modelCfg := dbgen.ChatModelConfig(t, db, database.ChatModelConfig{
 		Model:        "test-model",
@@ -943,12 +965,14 @@ func TestWorker_MarkStale_SubagentChatID_UsesRootChat(t *testing.T) {
 	root := dbgen.Chat(t, db, database.Chat{
 		OrganizationID:    org.ID,
 		OwnerID:           user.ID,
+		WorkspaceID:       uuid.NullUUID{UUID: ws.ID, Valid: true},
 		LastModelConfigID: modelCfg.ID,
 		Title:             "root",
 	})
 	child := dbgen.Chat(t, db, database.Chat{
 		OrganizationID:    org.ID,
 		OwnerID:           user.ID,
+		WorkspaceID:       uuid.NullUUID{UUID: ws.ID, Valid: true},
 		LastModelConfigID: modelCfg.ID,
 		Title:             "child",
 		ParentChatID:      uuid.NullUUID{UUID: root.ID, Valid: true},
@@ -957,6 +981,7 @@ func TestWorker_MarkStale_SubagentChatID_UsesRootChat(t *testing.T) {
 	grandchild := dbgen.Chat(t, db, database.Chat{
 		OrganizationID:    org.ID,
 		OwnerID:           user.ID,
+		WorkspaceID:       uuid.NullUUID{UUID: ws.ID, Valid: true},
 		LastModelConfigID: modelCfg.ID,
 		Title:             "grandchild",
 		ParentChatID:      uuid.NullUUID{UUID: child.ID, Valid: true},
@@ -974,13 +999,13 @@ func TestWorker_MarkStale_SubagentChatID_UsesRootChat(t *testing.T) {
 	worker := gitsync.NewWorker(db, newTestRefresher(t, mClock), pub, mClock, logger)
 
 	worker.MarkStale(ctx, gitsync.MarkStaleParams{
-		WorkspaceID: uuid.New(),
+		WorkspaceID: ws.ID,
 		Branch:      "child-branch",
 		Origin:      "https://github.com/o/r",
 		ChatID:      child.ID,
 	})
 	worker.MarkStale(ctx, gitsync.MarkStaleParams{
-		WorkspaceID: uuid.New(),
+		WorkspaceID: ws.ID,
 		Branch:      "grandchild-branch",
 		Origin:      "https://github.com/o/r",
 		ChatID:      grandchild.ID,
@@ -1296,4 +1321,156 @@ func TestWorker_NoTokenBackoff(t *testing.T) {
 	// DiffStatusTTL (2min).
 	expectedStaleAt := mClock.Now().UTC().Add(gitsync.NoTokenBackoff)
 	assert.WithinDuration(t, expectedStaleAt, backoffArgs[0].StaleAt, time.Second)
+}
+
+func TestMarkStale_RejectsForeignWorkspaceChat(t *testing.T) {
+	t.Parallel()
+
+	workspace1 := uuid.New()
+	workspace2 := uuid.New()
+
+	tests := []struct {
+		name string
+		chat database.Chat
+	}{
+		{
+			name: "foreign workspace",
+			chat: database.Chat{
+				ID:          uuid.New(),
+				WorkspaceID: uuid.NullUUID{UUID: workspace2, Valid: true},
+			},
+		},
+		{
+			name: "unbound workspace",
+			chat: database.Chat{
+				ID:          uuid.New(),
+				WorkspaceID: uuid.NullUUID{Valid: false},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitShort)
+
+			ctrl := gomock.NewController(t)
+			store := dbmock.NewMockStore(ctrl)
+
+			store.EXPECT().GetChatByID(gomock.Any(), tc.chat.ID).Return(tc.chat, nil)
+			store.EXPECT().UpsertChatDiffStatusReference(gomock.Any(), gomock.Any()).Times(0)
+
+			var published atomic.Bool
+			pub := func(context.Context, uuid.UUID, codersdk.DiffStatusRef) error {
+				published.Store(true)
+				return nil
+			}
+
+			mClock := quartz.NewMock(t)
+			logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true})
+			worker := gitsync.NewWorker(store, newTestRefresher(t, mClock), pub, mClock, logger)
+
+			worker.MarkStale(ctx, gitsync.MarkStaleParams{
+				WorkspaceID: workspace1,
+				Branch:      "feature",
+				Origin:      "https://github.com/org/repo",
+				ChatID:      tc.chat.ID,
+			})
+
+			assert.False(t, published.Load(), "foreign or unbound chat must not publish diff status")
+		})
+	}
+}
+
+func TestSanitizeOrigin_UppercaseScheme(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		origin string
+		want   string
+	}{
+		{
+			name:   "uppercase HTTPS with user and token",
+			origin: "HTTPS://oauth2:ghp_test123@git.example.com/org/repo.git",
+			want:   "https://git.example.com/org/repo.git",
+		},
+		{
+			name:   "uppercase HTTP with token",
+			origin: "HTTP://ghp_test123@git.example.com/org/repo.git",
+			want:   "http://git.example.com/org/repo.git",
+		},
+		{
+			name:   "mixed case scheme with credentials",
+			origin: "HtTpS://user:secret@git.example.com:8443/org/repo.git",
+			want:   "https://git.example.com:8443/org/repo.git",
+		},
+		{
+			name:   "ssh with user and password",
+			origin: "ssh://oauth2:ghp_test123@git.example.com/org/repo.git",
+			want:   "ssh://git.example.com/org/repo.git",
+		},
+		{
+			name:   "ssh with token as user",
+			origin: "ssh://ghp_test123@git.example.com/org/repo.git",
+			want:   "ssh://git.example.com/org/repo.git",
+		},
+		{
+			name:   "ssh with git user keeps user",
+			origin: "ssh://git@git.example.com/org/repo.git",
+			want:   "ssh://git@git.example.com/org/repo.git",
+		},
+		{
+			name:   "scp-style git user without password",
+			origin: "git@git.example.com:org/repo.git",
+			want:   "git@git.example.com:org/repo.git",
+		},
+		{
+			name:   "scp-style with user and password",
+			origin: "user:pass@git.example.com:org/repo.git",
+			want:   "git.example.com:org/repo.git",
+		},
+		{
+			name:   "scp-style git user with password",
+			origin: "git:ghp_test123@git.example.com:org/repo.git",
+			want:   "git.example.com:org/repo.git",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.Context(t, testutil.WaitShort)
+
+			ctrl := gomock.NewController(t)
+			store := dbmock.NewMockStore(ctrl)
+
+			wsID := uuid.New()
+			chatID := uuid.New()
+			store.EXPECT().GetChatByID(gomock.Any(), chatID).Return(database.Chat{
+				ID:          chatID,
+				WorkspaceID: uuid.NullUUID{UUID: wsID, Valid: true},
+			}, nil)
+
+			var stored string
+			store.EXPECT().UpsertChatDiffStatusReference(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, arg database.UpsertChatDiffStatusReferenceParams) (database.ChatDiffStatus, error) {
+					stored = arg.GitRemoteOrigin
+					return database.ChatDiffStatus{ChatID: arg.ChatID}, nil
+				})
+
+			mClock := quartz.NewMock(t)
+			logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true})
+			worker := gitsync.NewWorker(store, newTestRefresher(t, mClock), nil, mClock, logger)
+
+			worker.MarkStale(ctx, gitsync.MarkStaleParams{
+				WorkspaceID: wsID,
+				Branch:      "main",
+				Origin:      tc.origin,
+				ChatID:      chatID,
+			})
+
+			require.Equal(t, tc.want, stored)
+		})
+	}
 }

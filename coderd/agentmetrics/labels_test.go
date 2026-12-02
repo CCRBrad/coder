@@ -49,6 +49,8 @@ func TestValidateAggregationLabels(t *testing.T) {
 			err := agentmetrics.ValidateAggregationLabels(tc.labels)
 			if tc.expectedErr {
 				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
 			}
 		})
 	}

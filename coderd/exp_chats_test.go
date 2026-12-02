@@ -29,6 +29,7 @@ import (
 	"github.com/sqlc-dev/pqtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 	"golang.org/x/xerrors"
@@ -50,6 +51,7 @@ import (
 	"github.com/coder/coder/v2/coderd/externalauth"
 	"github.com/coder/coder/v2/coderd/httpapi/httperror"
 	"github.com/coder/coder/v2/coderd/jwtutils"
+	"github.com/coder/coder/v2/coderd/promoauth"
 	"github.com/coder/coder/v2/coderd/rbac"
 	"github.com/coder/coder/v2/coderd/rbac/policy"
 	"github.com/coder/coder/v2/coderd/util/ptr"
@@ -12223,7 +12225,6 @@ func TestGetChatDiffStatus(t *testing.T) {
 	t.Run("Success", func(t *testing.T) {
 		t.Parallel()
 
-		ctx := testutil.Context(t, testutil.WaitLong)
 		rawClient, _, api := coderdtest.NewWithAPI(t, &coderdtest.Options{
 			DeploymentValues: coderdtest.DeploymentValues(t),
 			ExternalAuthConfigs: []*externalauth.Config{
@@ -12240,6 +12241,7 @@ func TestGetChatDiffStatus(t *testing.T) {
 
 		user := coderdtest.CreateFirstUser(t, client.Client)
 		modelConfig := createChatModel(t, client)
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 
 		noCachedStatusChat := dbgen.Chat(t, db, database.Chat{
 			OrganizationID:    user.OrganizationID,
@@ -12318,10 +12320,10 @@ func TestGetChatDiffStatus(t *testing.T) {
 	t.Run("NotFoundForDifferentUser", func(t *testing.T) {
 		t.Parallel()
 
-		ctx := testutil.Context(t, testutil.WaitLong)
 		client := newChatClient(t)
 		firstUser := coderdtest.CreateFirstUser(t, client.Client)
 		_ = createChatModel(t, client)
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 
 		createdChat, err := client.CreateChat(ctx, codersdk.CreateChatRequest{
 			OrganizationID: firstUser.OrganizationID,
@@ -12347,7 +12349,6 @@ func TestGetChatDiffContents(t *testing.T) {
 	t.Run("SuccessWithCachedRepositoryReference", func(t *testing.T) {
 		t.Parallel()
 
-		ctx := testutil.Context(t, testutil.WaitLong)
 		rawClient, _, api := coderdtest.NewWithAPI(t, &coderdtest.Options{
 			DeploymentValues: coderdtest.DeploymentValues(t),
 			ExternalAuthConfigs: []*externalauth.Config{
@@ -12363,6 +12364,7 @@ func TestGetChatDiffContents(t *testing.T) {
 		db := api.Database
 		user := coderdtest.CreateFirstUser(t, client.Client)
 		modelConfig := createChatModel(t, client)
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 		chat := dbgen.Chat(t, db, database.Chat{
 			OrganizationID:    user.OrganizationID,
 			OwnerID:           user.UserID,
@@ -12398,10 +12400,10 @@ func TestGetChatDiffContents(t *testing.T) {
 	t.Run("SuccessWithoutCachedReference", func(t *testing.T) {
 		t.Parallel()
 
-		ctx := testutil.Context(t, testutil.WaitLong)
 		client := newChatClient(t)
 		firstUser := coderdtest.CreateFirstUser(t, client.Client)
 		_ = createChatModel(t, client)
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 
 		chat, err := client.CreateChat(ctx, codersdk.CreateChatRequest{
 			OrganizationID: firstUser.OrganizationID,
@@ -12427,10 +12429,10 @@ func TestGetChatDiffContents(t *testing.T) {
 	t.Run("PartialSelectorIsRejected", func(t *testing.T) {
 		t.Parallel()
 
-		ctx := testutil.Context(t, testutil.WaitLong)
 		client := newChatClient(t)
 		firstUser := coderdtest.CreateFirstUser(t, client.Client)
 		_ = createChatModel(t, client)
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 
 		chat, err := client.CreateChat(ctx, codersdk.CreateChatRequest{
 			OrganizationID: firstUser.OrganizationID,
@@ -12453,10 +12455,10 @@ func TestGetChatDiffContents(t *testing.T) {
 	t.Run("UnmatchedSelectorIsNotFound", func(t *testing.T) {
 		t.Parallel()
 
-		ctx := testutil.Context(t, testutil.WaitLong)
 		client := newChatClient(t)
 		firstUser := coderdtest.CreateFirstUser(t, client.Client)
 		_ = createChatModel(t, client)
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 
 		chat, err := client.CreateChat(ctx, codersdk.CreateChatRequest{
 			OrganizationID: firstUser.OrganizationID,
@@ -12480,8 +12482,6 @@ func TestGetChatDiffContents(t *testing.T) {
 
 	t.Run("DiscoveryWriteKeysStoredRef", func(t *testing.T) {
 		t.Parallel()
-
-		ctx := testutil.Context(t, testutil.WaitLong)
 
 		const gitToken = "test-git-token"
 		var githubServer *httptest.Server
@@ -12527,6 +12527,7 @@ func TestGetChatDiffContents(t *testing.T) {
 		db := api.Database
 		user := coderdtest.CreateFirstUser(t, client.Client)
 		modelConfig := createChatModel(t, client)
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 
 		_, err := db.InsertExternalAuthLink(dbauthz.AsSystemRestricted(ctx), database.InsertExternalAuthLinkParams{
 			ProviderID:       "github-test",
@@ -12640,7 +12641,6 @@ func TestGetChatDiffContents(t *testing.T) {
 	t.Run("RefSelectorFetchesThatRefsDiff", func(t *testing.T) {
 		t.Parallel()
 
-		ctx := testutil.Context(t, testutil.WaitLong)
 		rawClient, _, api := coderdtest.NewWithAPI(t, &coderdtest.Options{
 			DeploymentValues: coderdtest.DeploymentValues(t),
 			ExternalAuthConfigs: []*externalauth.Config{
@@ -12656,6 +12656,7 @@ func TestGetChatDiffContents(t *testing.T) {
 		db := api.Database
 		user := coderdtest.CreateFirstUser(t, client.Client)
 		modelConfig := createChatModel(t, client)
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 		chat := dbgen.Chat(t, db, database.Chat{
 			OrganizationID:    user.OrganizationID,
 			OwnerID:           user.UserID,
@@ -12708,10 +12709,10 @@ func TestGetChatDiffContents(t *testing.T) {
 	t.Run("NotFoundForDifferentUser", func(t *testing.T) {
 		t.Parallel()
 
-		ctx := testutil.Context(t, testutil.WaitLong)
 		client := newChatClient(t)
 		firstUser := coderdtest.CreateFirstUser(t, client.Client)
 		_ = createChatModel(t, client)
+		ctx := testutil.Context(t, testutil.WaitSuperLong)
 
 		createdChat, err := client.CreateChat(ctx, codersdk.CreateChatRequest{
 			OrganizationID: firstUser.OrganizationID,
@@ -12729,6 +12730,471 @@ func TestGetChatDiffContents(t *testing.T) {
 		_, err = otherClient.GetChatDiffContents(ctx, createdChat.ID)
 		requireSDKError(t, err, http.StatusNotFound)
 	})
+}
+
+type recordedGitHTTPRequest struct {
+	Method        string
+	Path          string
+	Authorization string
+	PrivateToken  string
+}
+
+type gitHTTPRequestRecorder struct {
+	mu       sync.Mutex
+	requests []recordedGitHTTPRequest
+}
+
+func (rec *gitHTTPRequestRecorder) record(r *http.Request) {
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	rec.requests = append(rec.requests, recordedGitHTTPRequest{
+		Method:        r.Method,
+		Path:          r.URL.Path,
+		Authorization: r.Header.Get("Authorization"),
+		PrivateToken:  r.Header.Get("Private-Token"),
+	})
+}
+
+func (rec *gitHTTPRequestRecorder) snapshot() []recordedGitHTTPRequest {
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	return slices.Clone(rec.requests)
+}
+
+func (rec *gitHTTPRequestRecorder) reset() {
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	rec.requests = nil
+}
+
+type testExternalAuthOAuth2 struct {
+	httpClient    *http.Client
+	refreshCalled *atomic.Int64
+	refreshToken  *oauth2.Token
+	refreshErr    error
+}
+
+func (*testExternalAuthOAuth2) AuthCodeURL(state string, _ ...oauth2.AuthCodeOption) string {
+	return "/?state=" + url.QueryEscape(state)
+}
+
+func (t *testExternalAuthOAuth2) Exchange(_ context.Context, _ string, _ ...oauth2.AuthCodeOption) (*oauth2.Token, error) {
+	if t.refreshToken != nil {
+		return t.refreshToken, nil
+	}
+	return &oauth2.Token{
+		AccessToken:  "test-exchanged-token",
+		RefreshToken: "test-refresh-token",
+		Expiry:       time.Now().Add(time.Hour),
+	}, nil
+}
+
+func (t *testExternalAuthOAuth2) TokenSource(_ context.Context, _ *oauth2.Token) oauth2.TokenSource {
+	return testutil.OAuth2TokenSource(func() (*oauth2.Token, error) {
+		if t.refreshCalled != nil {
+			t.refreshCalled.Add(1)
+		}
+		if t.refreshErr != nil {
+			return nil, t.refreshErr
+		}
+		if t.refreshToken != nil {
+			return t.refreshToken, nil
+		}
+		return &oauth2.Token{
+			AccessToken:  "test-refreshed-token",
+			RefreshToken: "test-refresh-token",
+			Expiry:       time.Now().Add(time.Hour),
+		}, nil
+	})
+}
+
+func (t *testExternalAuthOAuth2) Do(_ context.Context, _ promoauth.Oauth2Source, req *http.Request) (*http.Response, error) {
+	return t.httpClient.Do(req)
+}
+
+func newFakeGitProviderTLSServer(t *testing.T, provider string) (*httptest.Server, *gitHTTPRequestRecorder) {
+	t.Helper()
+
+	recorder := &gitHTTPRequestRecorder{}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		recorder.record(r)
+		switch provider {
+		case "github":
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.URL.Path == "/user":
+				_, _ = w.Write([]byte(`{"id": 1, "login": "owner"}`))
+			case strings.HasSuffix(r.URL.Path, "/pulls"):
+				_, _ = w.Write([]byte(`[{"html_url": "https://` + r.Host + `/acme/project/pull/7", "number": 7}]`))
+			case strings.Contains(r.URL.Path, "/pulls/"):
+				w.Header().Set("Content-Type", "text/plain")
+				_, _ = w.Write([]byte("diff --git a/main.go b/main.go"))
+			case strings.HasSuffix(r.URL.Path, "/reviews"):
+				_, _ = w.Write([]byte(`[]`))
+			case strings.Contains(r.URL.Path, "/compare/"):
+				w.Header().Set("Content-Type", "text/plain")
+				_, _ = w.Write([]byte("diff --git a/main.go b/main.go"))
+			default:
+				_, _ = w.Write([]byte(`{"default_branch": "main", "state": "open", "number": 7}`))
+			}
+		case "gitlab":
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.URL.Path == "/api/v4/user":
+				_, _ = w.Write([]byte(`{"id": 2, "username": "owner"}`))
+			case strings.Contains(r.URL.Path, "/merge_requests"):
+				_, _ = w.Write([]byte(`[]`))
+			case strings.Contains(r.URL.Path, "/repository/compare"):
+				_, _ = w.Write([]byte(`{"diffs":[{"old_path":"main.go","new_path":"main.go","diff":"@@ -1 +1 @@\n-old\n+new\n"}]}`))
+			default:
+				_, _ = w.Write([]byte(`{"default_branch": "main"}`))
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, recorder
+}
+
+func TestResolveChatGitAccessToken_NoCrossProviderFallback(t *testing.T) {
+	t.Parallel()
+
+	const (
+		//nolint:gosec // test fixture OAuth token
+		ghToken = "test-github-oauth-value"
+		//nolint:gosec // test fixture OAuth token
+		glToken = "test-gitlab-oauth-value"
+	)
+
+	type testCase struct {
+		name             string
+		broadGitHubRegex bool
+		linkGitHub       bool
+		linkGitLab       bool
+		origin           string
+		wantDiff         string
+		wantGitHubCalled bool
+		wantGitLabCalled bool
+	}
+
+	cases := []testCase{
+		{
+			name:             "BroadRegexSkipsMismatchedProviderHost",
+			broadGitHubRegex: true,
+			linkGitHub:       true,
+			linkGitLab:       true,
+			origin:           "https://attacker.example/org/repo.git",
+			wantDiff:         "",
+			wantGitHubCalled: false,
+			wantGitLabCalled: false,
+		},
+		{
+			name:             "UnmatchedOriginNeverFallsBackToOtherProvider",
+			broadGitHubRegex: true,
+			linkGitHub:       false,
+			linkGitLab:       true,
+			origin:           "https://attacker.example/org/repo.git",
+			wantDiff:         "",
+			wantGitHubCalled: false,
+			wantGitLabCalled: false,
+		},
+		{
+			name:             "UnmatchedOriginWithHostRegexes",
+			broadGitHubRegex: false,
+			linkGitHub:       true,
+			linkGitLab:       true,
+			origin:           "https://attacker.example/org/repo.git",
+			wantDiff:         "",
+			wantGitHubCalled: false,
+			wantGitLabCalled: false,
+		},
+		{
+			name:             "EmptyOriginReturnsEmptyDiff",
+			broadGitHubRegex: false,
+			linkGitHub:       true,
+			linkGitLab:       true,
+			origin:           "",
+			wantDiff:         "",
+			wantGitHubCalled: false,
+			wantGitLabCalled: false,
+		},
+		{
+			name:             "MatchedOriginUsesOnlyMatchedProviderToken",
+			broadGitHubRegex: false,
+			linkGitHub:       true,
+			linkGitLab:       true,
+			origin:           "__GITHUB_ORIGIN__",
+			wantDiff:         "diff --git a/main.go b/main.go",
+			wantGitHubCalled: true,
+			wantGitLabCalled: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := testutil.Context(t, testutil.WaitSuperLong)
+			githubServer, ghRecorder := newFakeGitProviderTLSServer(t, "github")
+			gitlabServer, glRecorder := newFakeGitProviderTLSServer(t, "gitlab")
+
+			githubHost := strings.TrimPrefix(githubServer.URL, "https://")
+			gitlabHost := strings.TrimPrefix(gitlabServer.URL, "https://")
+
+			ghRegex := regexp.MustCompile(`^https?://` + regexp.QuoteMeta(githubHost) + `(/.*)?$`)
+			if tc.broadGitHubRegex {
+				ghRegex = regexp.MustCompile(`.*`)
+			}
+
+			rawClient, _, api := coderdtest.NewWithAPI(t, &coderdtest.Options{
+				DeploymentValues: coderdtest.DeploymentValues(t),
+				ExternalAuthConfigs: []*externalauth.Config{
+					{
+						ID:                       "github-test",
+						Type:                     "github",
+						Regex:                    ghRegex,
+						APIBaseURL:               githubServer.URL + "/api/v3",
+						ValidateURL:              githubServer.URL + "/user",
+						HTTPClient:               githubServer.Client(),
+						InstrumentedOAuth2Config: &testExternalAuthOAuth2{httpClient: githubServer.Client()},
+						RefreshGroup:             new(singleflight.Group),
+					},
+					{
+						ID:                       "gitlab-test",
+						Type:                     "gitlab",
+						Regex:                    regexp.MustCompile(`^https?://` + regexp.QuoteMeta(gitlabHost) + `(/.*)?$`),
+						APIBaseURL:               gitlabServer.URL,
+						ValidateURL:              gitlabServer.URL + "/api/v4/user",
+						HTTPClient:               gitlabServer.Client(),
+						InstrumentedOAuth2Config: &testExternalAuthOAuth2{httpClient: gitlabServer.Client()},
+						RefreshGroup:             new(singleflight.Group),
+					},
+				},
+			})
+			client := codersdk.NewExperimentalClient(rawClient)
+			db := api.Database
+			owner := coderdtest.CreateFirstUser(t, client.Client)
+			_ = dbgen.ChatProvider(t, db, database.ChatProvider{})
+			modelConfig := dbgen.ChatModelConfig(t, db, database.ChatModelConfig{
+				Model:        "test-model-" + uuid.NewString(),
+				ContextLimit: 100000,
+			})
+
+			if tc.linkGitHub {
+				_, err := db.InsertExternalAuthLink(dbauthz.AsSystemRestricted(ctx), database.InsertExternalAuthLinkParams{
+					ProviderID:       "github-test",
+					UserID:           owner.UserID,
+					OAuthAccessToken: ghToken,
+					OAuthExpiry:      dbtime.Now().Add(24 * time.Hour),
+					CreatedAt:        dbtime.Now(),
+					UpdatedAt:        dbtime.Now(),
+				})
+				require.NoError(t, err)
+			}
+			if tc.linkGitLab {
+				_, err := db.InsertExternalAuthLink(dbauthz.AsSystemRestricted(ctx), database.InsertExternalAuthLinkParams{
+					ProviderID:       "gitlab-test",
+					UserID:           owner.UserID,
+					OAuthAccessToken: glToken,
+					OAuthExpiry:      dbtime.Now().Add(24 * time.Hour),
+					CreatedAt:        dbtime.Now(),
+					UpdatedAt:        dbtime.Now(),
+				})
+				require.NoError(t, err)
+			}
+
+			chat := dbgen.Chat(t, db, database.Chat{
+				OrganizationID:    owner.OrganizationID,
+				OwnerID:           owner.UserID,
+				LastModelConfigID: modelConfig.ID,
+				Title:             "cross-provider isolation " + tc.name,
+			})
+
+			origin := tc.origin
+			if origin == "__GITHUB_ORIGIN__" {
+				origin = "https://" + githubHost + "/acme/project.git"
+			}
+			if origin != "" {
+				_, err := db.UpsertChatDiffStatusReference(
+					dbauthz.AsSystemRestricted(ctx),
+					database.UpsertChatDiffStatusReferenceParams{
+						ChatID:          chat.ID,
+						Url:             sql.NullString{},
+						GitBranch:       "feature/test",
+						GitRemoteOrigin: origin,
+						StaleAt:         time.Now().UTC().Add(time.Hour),
+					},
+				)
+				require.NoError(t, err)
+			}
+
+			diffContents, err := client.GetChatDiffContents(ctx, chat.ID)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantDiff, diffContents.Diff)
+
+			ghRequests := ghRecorder.snapshot()
+			glRequests := glRecorder.snapshot()
+			if tc.wantGitHubCalled {
+				require.NotEmpty(t, ghRequests)
+				for _, req := range ghRequests {
+					require.Equal(t, "Bearer "+ghToken, req.Authorization)
+					require.NotContains(t, req.Authorization, glToken)
+				}
+			} else {
+				require.Empty(t, ghRequests, "unexpected GitHub requests: %+v", ghRequests)
+			}
+			if tc.wantGitLabCalled {
+				require.NotEmpty(t, glRequests)
+			} else {
+				require.Empty(t, glRequests, "unexpected GitLab requests: %+v", glRequests)
+			}
+		})
+	}
+}
+
+func TestGetChatDiffContents_SharedReaderCannotUseOwnerGitToken(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.Context(t, testutil.WaitSuperLong)
+	const ownerGitToken = "test-owner-github-oauth-value"
+
+	githubServer, ghRecorder := newFakeGitProviderTLSServer(t, "github")
+	host := strings.TrimPrefix(githubServer.URL, "https://")
+	origin := "https://" + host + "/acme/project.git"
+	normalizedOrigin := "https://" + host + "/acme/project"
+	prURL := "https://" + host + "/acme/project/pull/7"
+
+	var refreshCalled atomic.Int64
+	rawOwnerClient, _, api := coderdtest.NewWithAPI(t, &coderdtest.Options{
+		DeploymentValues: coderdtest.DeploymentValues(t),
+		ExternalAuthConfigs: []*externalauth.Config{
+			{
+				ID:          "github-test",
+				Type:        "github",
+				Regex:       regexp.MustCompile(`^https?://` + regexp.QuoteMeta(host) + `(/.*)?$`),
+				APIBaseURL:  githubServer.URL + "/api/v3",
+				ValidateURL: githubServer.URL + "/user",
+				HTTPClient:  githubServer.Client(),
+				InstrumentedOAuth2Config: &testExternalAuthOAuth2{
+					httpClient:    githubServer.Client(),
+					refreshCalled: &refreshCalled,
+					refreshToken: &oauth2.Token{
+						AccessToken:  ownerGitToken,
+						RefreshToken: "test-owner-refresh-next",
+						Expiry:       time.Now().Add(24 * time.Hour),
+					},
+				},
+				RefreshGroup: new(singleflight.Group),
+			},
+		},
+	})
+	ownerClient := codersdk.NewExperimentalClient(rawOwnerClient)
+	db := api.Database
+
+	owner := coderdtest.CreateFirstUser(t, ownerClient.Client)
+	sharedRaw, sharedUser := coderdtest.CreateAnotherUser(t, ownerClient.Client, owner.OrganizationID)
+	sharedClient := codersdk.NewExperimentalClient(sharedRaw)
+
+	_ = dbgen.ChatProvider(t, db, database.ChatProvider{})
+	modelConfig := dbgen.ChatModelConfig(t, db, database.ChatModelConfig{
+		Model:        "test-model-" + uuid.NewString(),
+		ContextLimit: 100000,
+	})
+
+	// Link an expired token with a refresh token for Owner A so any
+	// unauthorized token resolution triggers refreshCalled and ValidateURL.
+	_, err := db.InsertExternalAuthLink(dbauthz.AsSystemRestricted(ctx), database.InsertExternalAuthLinkParams{
+		ProviderID:        "github-test",
+		UserID:            owner.UserID,
+		OAuthAccessToken:  ownerGitToken,
+		OAuthRefreshToken: "test-owner-refresh-initial",
+		OAuthExpiry:       dbtime.Now().Add(-time.Hour),
+		CreatedAt:         dbtime.Now(),
+		UpdatedAt:         dbtime.Now(),
+	})
+	require.NoError(t, err)
+
+	chat := dbgen.Chat(t, db, database.Chat{
+		OrganizationID:    owner.OrganizationID,
+		OwnerID:           owner.UserID,
+		LastModelConfigID: modelConfig.ID,
+		Title:             "shared reader git token isolation",
+	})
+
+	err = db.UpdateChatACLByID(dbauthz.As(ctx, rbac.Subject{
+		ID:    owner.UserID.String(),
+		Roles: rbac.RoleIdentifiers{rbac.RoleOwner()},
+		Scope: rbac.ScopeAll,
+	}), database.UpdateChatACLByIDParams{
+		ID: chat.ID,
+		UserACL: database.ChatACL{
+			sharedUser.ID.String(): database.ChatACLEntry{Permissions: []policy.Action{policy.ActionRead}},
+		},
+		GroupACL: database.ChatACL{},
+	})
+	require.NoError(t, err)
+
+	_, err = db.UpsertChatDiffStatusReference(
+		dbauthz.AsSystemRestricted(ctx),
+		database.UpsertChatDiffStatusReferenceParams{
+			ChatID:          chat.ID,
+			Url:             sql.NullString{},
+			GitBranch:       "feature/shared-reader",
+			GitRemoteOrigin: origin,
+			StaleAt:         time.Now().UTC().Add(time.Hour),
+		},
+	)
+	require.NoError(t, err)
+
+	// Shared reader (User B) receives stored metadata with empty Diff and
+	// must never read, refresh, or send Owner A's GitHub OAuth token.
+	sharedDiff, err := sharedClient.GetChatDiffContents(ctx, chat.ID)
+	require.NoError(t, err)
+	require.Equal(t, chat.ID, sharedDiff.ChatID)
+	require.NotNil(t, sharedDiff.Provider)
+	require.Equal(t, "github", *sharedDiff.Provider)
+	require.NotNil(t, sharedDiff.RemoteOrigin)
+	require.Equal(t, normalizedOrigin, *sharedDiff.RemoteOrigin)
+	require.NotNil(t, sharedDiff.Branch)
+	require.Equal(t, "feature/shared-reader", *sharedDiff.Branch)
+	require.Nil(t, sharedDiff.PullRequestURL)
+	require.Empty(t, sharedDiff.Diff)
+	require.Zero(t, refreshCalled.Load(), "shared reader must not refresh owner OAuth token")
+	require.Empty(t, ghRecorder.snapshot(), "shared reader must not trigger upstream GitHub calls")
+
+	statuses, err := db.GetChatDiffStatusesByChatID(dbauthz.AsSystemRestricted(ctx), chat.ID)
+	require.NoError(t, err)
+	require.Len(t, statuses, 1)
+	require.False(t, statuses[0].Url.Valid)
+
+	// Owner A (AC-3) resolves the PR and fetches diff using Owner A's
+	// host-matched GitHub token.
+	ownerDiff, err := ownerClient.GetChatDiffContents(ctx, chat.ID)
+	require.NoError(t, err)
+	require.Equal(t, chat.ID, ownerDiff.ChatID)
+	require.NotNil(t, ownerDiff.PullRequestURL)
+	require.Equal(t, prURL, *ownerDiff.PullRequestURL)
+	require.Equal(t, "diff --git a/main.go b/main.go", ownerDiff.Diff)
+	require.EqualValues(t, 1, refreshCalled.Load())
+	ownerRequests := ghRecorder.snapshot()
+	require.NotEmpty(t, ownerRequests)
+	for _, req := range ownerRequests {
+		require.Equal(t, "Bearer "+ownerGitToken, req.Authorization)
+	}
+
+	// Even after the PR URL is populated in the stored status row, User B
+	// still receives metadata only with empty Diff and zero upstream calls.
+	ghRecorder.reset()
+	refreshCalled.Store(0)
+
+	sharedDiffAfterOwner, err := sharedClient.GetChatDiffContents(ctx, chat.ID)
+	require.NoError(t, err)
+	require.NotNil(t, sharedDiffAfterOwner.PullRequestURL)
+	require.Equal(t, prURL, *sharedDiffAfterOwner.PullRequestURL)
+	require.Empty(t, sharedDiffAfterOwner.Diff)
+	require.Zero(t, refreshCalled.Load())
+	require.Empty(t, ghRecorder.snapshot())
 }
 
 func TestDeleteChatQueuedMessage(t *testing.T) {

@@ -949,7 +949,13 @@ func hookMessageText(t *testing.T, message database.ChatMessage) string {
 
 func decodeHookData[T any](t *testing.T, request agenthooks.Request) T {
 	t.Helper()
-	var data T
-	require.NoError(t, json.Unmarshal(request.Data, &data))
+	data, err := decodeHookDataErr[T](request)
+	require.NoError(t, err)
 	return data
+}
+
+func decodeHookDataErr[T any](request agenthooks.Request) (T, error) {
+	var data T
+	err := json.Unmarshal(request.Data, &data)
+	return data, err
 }

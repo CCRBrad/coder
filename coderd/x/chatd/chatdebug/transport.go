@@ -296,9 +296,13 @@ func (r *recordingBody) Close() error {
 		!truncated &&
 		isCompleteUnknownLengthJSONBody(contentType, responseBody)
 
-	// Always close the inner reader first so that stalled chunked
-	// bodies cannot block drainToEOF indefinitely.  Once inner is
-	// closed, reads return immediately with an error or EOF.
+	// Drain remaining bytes before closing inner because real HTTP
+	// response bodies reject reads after Close. drainToEOF is bounded
+	// by maxDrainBytes.
+	if shouldDrainUnknownLengthJSON {
+		_ = r.drainToEOF()
+	}
+
 	var closeErr error
 	r.closeOnce.Do(func() {
 		closeErr = r.inner.Close()
@@ -326,14 +330,6 @@ func (r *recordingBody) Close() error {
 		}
 		r.mu.Unlock()
 		return closeErr
-	}
-
-	// Drain remaining bytes that may already be buffered inside the
-	// HTTP transport after close.  Because inner is closed, this
-	// finishes immediately rather than blocking on the network.
-	if shouldDrainUnknownLengthJSON {
-		// Best-effort drain; ignore errors since inner is closed.
-		_ = r.drainToEOF()
 	}
 
 	r.mu.Lock()
@@ -511,9 +507,10 @@ func (r *recordingBody) buildAttemptLocked(err error, decodedJSON *any) Attempt 
 		// diagnostic message.
 		base.ResponseBody = RedactJSONSecrets(responseBody)
 	default:
-		// Non-JSON content types (SSE, text/plain, HTML, etc.)
-		// are preserved as-is to avoid losing debug content.
-		base.ResponseBody = responseBody
+		// Redact credentials and API-key patterns from non-JSON
+		// bodies (SSE, text/plain, HTML, etc.) while preserving
+		// non-secret debug text.
+		base.ResponseBody = redactNonJSONBody(responseBody)
 	}
 	base.StartedAt = startedAt.UTC().Format(time.RFC3339Nano)
 	base.FinishedAt = finishedAt.UTC().Format(time.RFC3339Nano)
@@ -526,6 +523,23 @@ func (r *recordingBody) buildAttemptLocked(err error, decodedJSON *any) Attempt 
 		base.Status = attemptStatusCompleted
 	}
 	return base
+}
+
+var (
+	bearerPattern       = regexp.MustCompile(`(?i)\bbearer\s+[^\s"';,<>]+`)
+	apiKeyPrefixPattern = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{6,}`)
+	kvCredentialPattern = regexp.MustCompile(`(?i)\b(authorization|x-api-key|api[_-]?key|access[_-]?token|refresh[_-]?token|secret[_-]?key)(\s*[:=]\s*)([^\s"'&,;<>]+)`)
+)
+
+func redactNonJSONBody(body []byte) []byte {
+	if len(body) == 0 {
+		return body
+	}
+	redacted := sanitizeErrorString(string(body))
+	redacted = bearerPattern.ReplaceAllString(redacted, "Bearer "+RedactedValue)
+	redacted = apiKeyPrefixPattern.ReplaceAllString(redacted, RedactedValue)
+	redacted = kvCredentialPattern.ReplaceAllString(redacted, "${1}${2}"+RedactedValue)
+	return []byte(redacted)
 }
 
 // record acquires r.mu before entering recordOnce.Do so it shares a

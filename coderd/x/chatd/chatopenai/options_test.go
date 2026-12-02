@@ -120,6 +120,42 @@ func TestProviderOptionsFromChatConfigResponses(t *testing.T) {
 	require.Equal(t, "user-2", requireStringPointerValue(t, providerOptions.User))
 }
 
+func TestProviderOptionsFromChatConfigNilOptions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ChatCompletions", func(t *testing.T) {
+		t.Parallel()
+
+		got := chatopenai.ProviderOptionsFromChatConfig(
+			chatopenai.TransportChatCompletions,
+			nil,
+		)
+		providerOptions, ok := got.(*fantasyopenai.ProviderOptions)
+		require.True(t, ok)
+		require.Equal(t, true, requireBoolPointerValue(t, providerOptions.Store))
+		require.Nil(t, providerOptions.User)
+		require.Nil(t, providerOptions.Metadata)
+	})
+
+	t.Run("Responses", func(t *testing.T) {
+		t.Parallel()
+
+		got := chatopenai.ProviderOptionsFromChatConfig(
+			chatopenai.TransportResponses,
+			nil,
+		)
+		providerOptions, ok := got.(*fantasyopenai.ResponsesProviderOptions)
+		require.True(t, ok)
+		require.Equal(t, []fantasyopenai.IncludeType{
+			fantasyopenai.IncludeReasoningEncryptedContent,
+		}, providerOptions.Include)
+		require.Equal(t, true, requireBoolPointerValue(t, providerOptions.Store))
+		require.Nil(t, providerOptions.Instructions)
+		require.Nil(t, providerOptions.Logprobs)
+		require.Nil(t, providerOptions.User)
+	})
+}
+
 func TestTextVerbosityFromChat(t *testing.T) {
 	t.Parallel()
 

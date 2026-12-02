@@ -40,7 +40,6 @@ import (
 	"github.com/coder/coder/v2/coderd/database/dbtime"
 	dbpubsub "github.com/coder/coder/v2/coderd/database/pubsub"
 	"github.com/coder/coder/v2/coderd/dynamicparameters"
-	"github.com/coder/coder/v2/coderd/externalauth"
 	"github.com/coder/coder/v2/coderd/externalauth/gitprovider"
 	"github.com/coder/coder/v2/coderd/httpapi"
 	"github.com/coder/coder/v2/coderd/httpapi/httperror"
@@ -4376,6 +4375,7 @@ func (api *API) proposeChatTitle(rw http.ResponseWriter, r *http.Request) {
 func (api *API) getChatDiffContents(rw http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	chat := httpmw.ChatParam(r)
+	callerUserID := httpmw.APIKey(r).UserID
 
 	selector := codersdk.DiffStatusRef{
 		RemoteOrigin: strings.TrimSpace(r.URL.Query().Get("origin")),
@@ -4388,7 +4388,7 @@ func (api *API) getChatDiffContents(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	diff, err := api.resolveChatDiffContents(ctx, chat, selector)
+	diff, err := api.resolveChatDiffContents(ctx, chat, callerUserID, selector)
 	if err != nil {
 		if xerrors.Is(err, errNoDiffStatusForRef) {
 			httpapi.Write(ctx, rw, http.StatusNotFound, codersdk.Response{
@@ -4690,6 +4690,7 @@ func chatWorkspaceAuditStatus(err error) int {
 func (api *API) resolveChatDiffContents(
 	ctx context.Context,
 	chat database.Chat,
+	callerUserID uuid.UUID,
 	selector codersdk.DiffStatusRef,
 ) (codersdk.ChatDiffContents, error) {
 	result := codersdk.ChatDiffContents{ChatID: chat.ID}
@@ -4704,7 +4705,7 @@ func (api *API) resolveChatDiffContents(
 		return result, errNoDiffStatusForRef
 	}
 
-	reference, err := api.resolveChatDiffReference(ctx, chat, found, status)
+	reference, err := api.resolveChatDiffReference(ctx, chat, callerUserID, found, status)
 	if err != nil {
 		return result, err
 	}
@@ -4729,8 +4730,9 @@ func (api *API) resolveChatDiffContents(
 		pullRequestURL := strings.TrimSpace(reference.PullRequestURL)
 		result.PullRequestURL = &pullRequestURL
 		// The agent's report creates the row. Discovery only fills in
-		// the URL, so skip until the ref was reported.
-		if found && (!strings.EqualFold(strings.TrimSpace(status.Url.String), pullRequestURL)) {
+		// the URL, so skip until the ref was reported, and never mutate
+		// stored state on behalf of non-owner shared readers.
+		if callerUserID == chat.OwnerID && found && (!strings.EqualFold(strings.TrimSpace(status.Url.String), pullRequestURL)) {
 			err := api.Database.UpdateChatDiffStatusReferenceURL(
 				ctx,
 				database.UpdateChatDiffStatusReferenceURLParams{
@@ -4748,6 +4750,11 @@ func (api *API) resolveChatDiffContents(
 	}
 
 	if reference.RepositoryRef == nil {
+		return result, nil
+	}
+	if callerUserID != chat.OwnerID {
+		// Non-owner shared chat readers must not read or refresh the
+		// chat owner's external auth tokens. Return stored metadata only.
 		return result, nil
 	}
 
@@ -4797,6 +4804,7 @@ func (api *API) resolveChatDiffContents(
 func (api *API) resolveChatDiffReference(
 	ctx context.Context,
 	chat database.Chat,
+	callerUserID uuid.UUID,
 	found bool,
 	status database.ChatDiffStatus,
 ) (chatDiffReference, error) {
@@ -4811,10 +4819,11 @@ func (api *API) resolveChatDiffReference(
 	// that the agent reported.
 	reference.RepositoryRef = api.buildChatRepositoryRefFromStatus(ctx, status)
 
-	// If we have a repo ref with a branch, try to resolve the
-	// current open PR. This picks up new PRs after the previous
-	// one was closed.
-	if reference.RepositoryRef != nil && reference.RepositoryRef.Owner != "" {
+	// If we have a repo ref with a branch and the caller owns the chat,
+	// try to resolve the current open PR. This picks up new PRs after
+	// the previous one was closed without exposing the owner's external
+	// auth tokens to non-owner readers.
+	if callerUserID == chat.OwnerID && reference.RepositoryRef != nil && reference.RepositoryRef.Owner != "" {
 		gp := api.resolveGitProvider(ctx, reference.RepositoryRef.RemoteOrigin)
 		if gp != nil {
 			token, err := api.resolveChatGitAccessToken(ctx, chat.OwnerID, reference.RepositoryRef.RemoteOrigin)
@@ -4965,87 +4974,56 @@ func (api *API) resolveChatGitAccessToken(
 	origin string,
 ) (*string, error) {
 	origin = strings.TrimSpace(origin)
-
-	// If we have an origin, find the specific matching config first.
-	// This ensures multi-provider setups (github.com + GHE) get the
-	// correct token.
-	if origin != "" {
-		for _, config := range api.ExternalAuthConfigs {
-			if config.Regex == nil || !config.Regex.MatchString(origin) {
-				continue
-			}
-			//nolint:gocritic // System access needed to read external auth
-			// links when called from the gitsync worker (chatd context).
-			link, err := api.Database.GetExternalAuthLink(dbauthz.AsSystemRestricted(ctx),
-				database.GetExternalAuthLinkParams{
-					ProviderID: config.ID,
-					UserID:     userID,
-				},
-			)
-			if err != nil {
-				continue
-			}
-			//nolint:gocritic // System context carried through for token refresh.
-			refreshed, refreshErr := config.RefreshToken(dbauthz.AsSystemRestricted(ctx), api.Database, link)
-			if refreshErr == nil {
-				link = refreshed
-			}
-			token := strings.TrimSpace(link.OAuthAccessToken)
-			if token != "" {
-				return new(token), nil
-			}
-		}
+	if origin == "" {
+		return nil, gitsync.ErrNoTokenAvailable
 	}
 
-	// Fallback: iterate all external auth configs.
-	// Used when origin is empty (inline refresh from HTTP handler)
-	// or when the origin-specific lookup above failed.
-	configs := make(map[string]*externalauth.Config)
-	providerIDs := []string{}
 	for _, config := range api.ExternalAuthConfigs {
-		providerIDs = append(providerIDs, config.ID)
-		configs[config.ID] = config
-	}
-
-	seen := map[string]struct{}{}
-	for _, providerID := range providerIDs {
-		if _, ok := seen[providerID]; ok {
+		if config == nil || config.Regex == nil || !config.Regex.MatchString(origin) {
 			continue
 		}
-		seen[providerID] = struct{}{}
+		if !codersdk.EnhancedExternalAuthProvider(strings.ToLower(strings.TrimSpace(config.Type))).Git() {
+			continue
+		}
+		gp, err := config.Git()
+		if err != nil {
+			api.Logger.Debug(ctx, "failed to construct git provider for token lookup",
+				slog.F("provider_id", config.ID),
+				slog.F("provider_type", config.Type),
+				slog.Error(err),
+			)
+			continue
+		}
+		if gp != nil {
+			if _, _, _, ok := gp.ParseRepositoryOrigin(origin); !ok {
+				continue
+			}
+		}
 
 		//nolint:gocritic // System access needed to read external auth
 		// links when called from the gitsync worker (chatd context).
-		link, err := api.Database.GetExternalAuthLink(
-			dbauthz.AsSystemRestricted(ctx),
+		link, err := api.Database.GetExternalAuthLink(dbauthz.AsSystemRestricted(ctx),
 			database.GetExternalAuthLinkParams{
-				ProviderID: providerID,
+				ProviderID: config.ID,
 				UserID:     userID,
 			},
 		)
 		if err != nil {
 			continue
 		}
-
-		// Refresh the token if there is a matching config, mirroring
-		// the same code path used by provisionerdserver when handing
-		// tokens to provisioners.
-		if cfg, ok := configs[providerID]; ok {
-			//nolint:gocritic // System context carried through for token refresh.
-			refreshed, refreshErr := cfg.RefreshToken(dbauthz.AsSystemRestricted(ctx), api.Database, link)
-			if refreshErr != nil {
-				api.Logger.Debug(ctx, "failed to refresh external auth token for chat diff",
-					slog.F("provider_id", providerID),
-					slog.F("user_id", userID),
-					slog.Error(refreshErr),
-				)
-				// Fall through because the existing token may still work.
-				// (e.g. GitHub tokens with no expiry).
-			} else {
-				link = refreshed
-			}
+		//nolint:gocritic // System context carried through for token refresh.
+		refreshed, refreshErr := config.RefreshToken(dbauthz.AsSystemRestricted(ctx), api.Database, link)
+		if refreshErr != nil {
+			api.Logger.Debug(ctx, "failed to refresh external auth token for chat diff",
+				slog.F("provider_id", config.ID),
+				slog.F("user_id", userID),
+				slog.Error(refreshErr),
+			)
+			// Fall through because the existing token may still work
+			// (e.g. GitHub tokens with no expiry).
+		} else {
+			link = refreshed
 		}
-
 		token := strings.TrimSpace(link.OAuthAccessToken)
 		if token != "" {
 			return new(token), nil

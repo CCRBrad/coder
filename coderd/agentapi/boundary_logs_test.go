@@ -381,11 +381,10 @@ func TestReportBoundaryLogs(t *testing.T) {
 		t.Parallel()
 
 		// Given: two workspace agents in the same workspace, both reporting
-		// logs with the same session ID. A UUID collision across agents is
-		// negligible in practice; sessions are namespaced by agent_id at
-		// query time. The first agent creates the session; the second
-		// agent's ensureSession hits a unique constraint violation and
-		// treats it as success.
+		// logs with the same session ID. The first agent creates the session;
+		// the second agent's ensureSession hits a unique constraint violation,
+		// inspects the existing session's WorkspaceAgentID, and rejects the
+		// cross-agent write.
 		f := newBoundaryFixture(t)
 		agent2ID := f.addAgent(t)
 
@@ -424,7 +423,6 @@ func TestReportBoundaryLogs(t *testing.T) {
 		require.NoError(t, err)
 
 		// When: agent2 reports a batch with the same session ID.
-		// ensureSession should hit the unique violation and treat it as success.
 		resp, err := api2.ReportBoundaryLogs(context.Background(), &agentproto.ReportBoundaryLogsRequest{
 			SessionId:           sessionID.String(),
 			ConfinedProcessName: "claude-code",
@@ -443,9 +441,9 @@ func TestReportBoundaryLogs(t *testing.T) {
 			},
 		})
 
-		// Then: both agents' logs are persisted under the same session.
-		require.NoError(t, err)
-		require.NotNil(t, resp)
+		// Then: agent2 is rejected and only agent1's log is persisted.
+		require.Error(t, err)
+		require.Nil(t, resp)
 
 		sess, err := f.DB.GetBoundarySessionByID(context.Background(), sessionID)
 		require.NoError(t, err)
@@ -455,7 +453,8 @@ func TestReportBoundaryLogs(t *testing.T) {
 			SessionID: sessionID,
 		})
 		require.NoError(t, err)
-		require.Len(t, logs, 2, "logs from both agents must be persisted")
+		require.Len(t, logs, 1, "cross-agent log must not be persisted")
+		require.Equal(t, int32(0), logs[0].SequenceNumber)
 	})
 }
 
@@ -551,5 +550,69 @@ func TestReportBoundaryLogsSessionRetriedOnError(t *testing.T) {
 	_, err := api.ReportBoundaryLogs(context.Background(), httpLogRequest(sessionID, 0))
 	require.NoError(t, err)
 	_, err = api.ReportBoundaryLogs(context.Background(), httpLogRequest(sessionID, 1))
+	require.NoError(t, err)
+}
+
+// TestReportBoundaryLogsSessionCacheCap verifies that ensuredSessions is bounded
+// to 1,024 entries and evicts the oldest entry when a 1,025th session arrives.
+func TestReportBoundaryLogsSessionCacheCap(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	db := dbmock.NewMockStore(ctrl)
+
+	api := &agentapi.BoundaryLogsAPI{
+		Log:               testutil.Logger(t),
+		Database:          db,
+		AgentID:           uuid.New(),
+		WorkspaceID:       uuid.New(),
+		OwnerID:           uuid.New(),
+		TemplateID:        uuid.New(),
+		TemplateVersionID: uuid.New(),
+	}
+
+	const cacheCap = 1024
+	sessions := make([]uuid.UUID, cacheCap+1)
+	for i := range sessions {
+		sessions[i] = uuid.New()
+	}
+
+	// Each of the 1,024 initial sessions inserts once.
+	db.EXPECT().InsertBoundarySession(gomock.Any(), gomock.Any()).
+		Return(database.BoundarySession{}, nil).Times(cacheCap)
+	db.EXPECT().InsertBoundaryLogs(gomock.Any(), gomock.Any()).
+		Return([]database.BoundaryLog{}, nil).Times(cacheCap)
+
+	for i := 0; i < cacheCap; i++ {
+		_, err := api.ReportBoundaryLogs(context.Background(), httpLogRequest(sessions[i], 0))
+		require.NoError(t, err)
+	}
+
+	// Re-reporting session 0 while still within cap hits the cache (no InsertBoundarySession).
+	db.EXPECT().InsertBoundaryLogs(gomock.Any(), gomock.Any()).
+		Return([]database.BoundaryLog{}, nil).Times(1)
+	_, err := api.ReportBoundaryLogs(context.Background(), httpLogRequest(sessions[0], 1))
+	require.NoError(t, err)
+
+	// Reporting a 1,025th distinct session evicts the oldest (session 0).
+	db.EXPECT().InsertBoundarySession(gomock.Any(), gomock.Any()).
+		Return(database.BoundarySession{}, nil).Times(1)
+	db.EXPECT().InsertBoundaryLogs(gomock.Any(), gomock.Any()).
+		Return([]database.BoundaryLog{}, nil).Times(1)
+	_, err = api.ReportBoundaryLogs(context.Background(), httpLogRequest(sessions[cacheCap], 0))
+	require.NoError(t, err)
+
+	// Session 1 is still cached (no InsertBoundarySession).
+	db.EXPECT().InsertBoundaryLogs(gomock.Any(), gomock.Any()).
+		Return([]database.BoundaryLog{}, nil).Times(1)
+	_, err = api.ReportBoundaryLogs(context.Background(), httpLogRequest(sessions[1], 1))
+	require.NoError(t, err)
+
+	// Session 0 was evicted, so re-reporting it calls InsertBoundarySession again.
+	db.EXPECT().InsertBoundarySession(gomock.Any(), gomock.Any()).
+		Return(database.BoundarySession{}, nil).Times(1)
+	db.EXPECT().InsertBoundaryLogs(gomock.Any(), gomock.Any()).
+		Return([]database.BoundaryLog{}, nil).Times(1)
+	_, err = api.ReportBoundaryLogs(context.Background(), httpLogRequest(sessions[0], 2))
 	require.NoError(t, err)
 }
