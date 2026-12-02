@@ -23718,7 +23718,7 @@ WHERE
 			-- The query is ordered by the username field, so select all
 			-- rows after the cursor.
 			(LOWER(users.username)) > (
-				SELECT
+				SELECT DISTINCT
 					LOWER(users.username)
 				FROM
 					organization_members
@@ -23726,6 +23726,7 @@ WHERE
 					users ON organization_members.user_id = users.id
 				WHERE
 					organization_members.user_id = $1
+					AND ($2::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR organization_members.organization_id = $2)
 			)
 		)
 		ELSE true

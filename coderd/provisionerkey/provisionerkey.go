@@ -47,6 +47,7 @@ func HashSecret(secret string) []byte {
 	return apikey.HashSecret(secret)
 }
 
+// Compare reports whether two hashed secrets match in constant time.
 func Compare(a []byte, b []byte) bool {
-	return subtle.ConstantTimeCompare(a, b) != 1
+	return subtle.ConstantTimeCompare(a, b) == 1
 }

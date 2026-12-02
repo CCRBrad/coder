@@ -104,10 +104,19 @@ func ResolveIssuer(ctx context.Context, cli *http.Client, issuerURL string) (str
 		return "", xerrors.Errorf("OIDC discovery returned HTTP %d", resp.StatusCode)
 	}
 
+	const maxDiscoveryBodyBytes = 1 << 20 // 1 MiB
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDiscoveryBodyBytes+1))
+	if err != nil {
+		return "", xerrors.Errorf("read OIDC discovery document: %w", err)
+	}
+	if len(body) > maxDiscoveryBodyBytes {
+		return "", xerrors.Errorf("OIDC discovery document exceeds maximum size of %d bytes", maxDiscoveryBodyBytes)
+	}
+
 	var discovery struct {
 		Issuer string `json:"issuer"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&discovery); err != nil {
+	if err := json.Unmarshal(body, &discovery); err != nil {
 		return "", xerrors.Errorf("decode OIDC discovery document: %w", err)
 	}
 	if discovery.Issuer == "" {

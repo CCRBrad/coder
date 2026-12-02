@@ -271,6 +271,72 @@ func TestWorkspaceProxyCRUD(t *testing.T) {
 	})
 }
 
+func TestDeregisterWorkspaceProxy_CannotDeregisterOtherProxy(t *testing.T) {
+	t.Parallel()
+
+	db, pubsub := dbtestutil.NewDB(t)
+	client, _ := coderdenttest.New(t, &coderdenttest.Options{
+		Options: &coderdtest.Options{
+			Database:                 db,
+			Pubsub:                   pubsub,
+			IncludeProvisionerDaemon: true,
+		},
+		ReplicaSyncUpdateInterval: time.Minute,
+		LicenseOptions: &coderdenttest.LicenseOptions{
+			Features: license.Features{
+				codersdk.FeatureWorkspaceProxy: 1,
+			},
+		},
+	})
+
+	ctx := testutil.Context(t, testutil.WaitMedium)
+	//nolint:gocritic // Owner role is required to create workspace proxies.
+	proxy1Res, err := client.CreateWorkspaceProxy(ctx, codersdk.CreateWorkspaceProxyRequest{
+		Name: "proxy-one",
+	})
+	require.NoError(t, err)
+	//nolint:gocritic // Owner role is required to create workspace proxies.
+	proxy2Res, err := client.CreateWorkspaceProxy(ctx, codersdk.CreateWorkspaceProxyRequest{
+		Name: "proxy-two",
+	})
+	require.NoError(t, err)
+
+	proxy2Client := wsproxysdk.New(client.URL, proxy2Res.ProxyToken)
+	replica2ID := uuid.New()
+	_, err = proxy2Client.RegisterWorkspaceProxy(ctx, wsproxysdk.RegisterWorkspaceProxyRequest{
+		AccessURL:           "https://proxy2.coder.test",
+		WildcardHostname:    "*.proxy2.coder.test",
+		DerpEnabled:         true,
+		ReplicaID:           replica2ID,
+		ReplicaHostname:     "proxy2-host",
+		ReplicaRelayAddress: "http://127.0.0.1:8082",
+		Version:             buildinfo.Version(),
+	})
+	require.NoError(t, err)
+
+	// Proxy 1 must be denied when attempting to deregister Proxy 2's replica.
+	proxy1Client := wsproxysdk.New(client.URL, proxy1Res.ProxyToken)
+	err = proxy1Client.DeregisterWorkspaceProxy(ctx, wsproxysdk.DeregisterWorkspaceProxyRequest{
+		ReplicaID: replica2ID,
+	})
+	var sdkErr *codersdk.Error
+	require.ErrorAs(t, err, &sdkErr)
+	require.Contains(t, []int{http.StatusForbidden, http.StatusNotFound}, sdkErr.StatusCode())
+
+	// Verify Proxy 2's replica is still active in the database.
+	replica2, err := db.GetReplicaByID(ctx, replica2ID)
+	require.NoError(t, err)
+	require.False(t, replica2.StoppedAt.Valid, "proxy 2 replica must remain active")
+
+	// Proxy 2 can still deregister its own replica.
+	require.NoError(t, proxy2Client.DeregisterWorkspaceProxy(ctx, wsproxysdk.DeregisterWorkspaceProxyRequest{
+		ReplicaID: replica2ID,
+	}))
+	replica2, err = db.GetReplicaByID(ctx, replica2ID)
+	require.NoError(t, err)
+	require.True(t, replica2.StoppedAt.Valid, "proxy 2 replica should be marked stopped")
+}
+
 func TestProxyRegisterDeregister(t *testing.T) {
 	t.Parallel()
 

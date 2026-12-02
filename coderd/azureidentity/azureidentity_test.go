@@ -89,6 +89,8 @@ func TestIsAllowedCertificateURL(t *testing.T) {
 	}{
 		{"microsoft http", "http://www.microsoft.com/pki/mscorp/cert.crt", true},
 		{"microsoft https", "https://www.microsoft.com/pkiops/certs/cert.crt", true},
+		{"microsoft caissuers http", "http://caissuers.microsoft.com/pkiops/certs/cert.crt", true},
+		{"microsoft caissuers https", "https://caissuers.microsoft.com/pkiops/certs/cert.crt", true},
 		{"digicert http", "http://cacerts.digicert.com/DigiCertGlobalRootG2.crt", true},
 		{"digicert https", "https://cacerts.digicert.com/DigiCertGlobalRootG3.crt", true},
 		{"evil domain", "http://evil.example.com/cert.crt", false},
@@ -278,4 +280,18 @@ func TestValidate_UntrustedCertWithValidSignature(t *testing.T) {
 
 	_, err = azureidentity.Validate(context.Background(), signed, opts)
 	require.Error(t, err, "signature from untrusted CA must not pass validation")
+}
+
+//nolint:paralleltest // Mutates package-level azureidentity.Certificates.
+func TestParseCertificates_MalformedAndEmptyPEM(t *testing.T) {
+	orig := azureidentity.Certificates
+	t.Cleanup(func() {
+		azureidentity.Certificates = orig
+	})
+
+	for _, bad := range []string{"", "not-a-pem"} {
+		azureidentity.Certificates = []string{bad}
+		_, err := azureidentity.ParseCertificates()
+		require.Error(t, err)
+	}
 }

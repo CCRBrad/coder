@@ -166,6 +166,10 @@ func (h *HTTPAuthorizer) AuthorizeSQLFilterContext(ctx context.Context, action p
 // Prepare cost independent of the input size.
 const authcheckFilterThreshold = 50
 
+// maxAuthChecks caps the number of checks accepted in a single /api/v2/authcheck
+// request so large batches cannot monopolize CPU and memory.
+const maxAuthChecks = 256
+
 // authorizeCheck carries an authorization check's response key alongside its
 // resolved RBAC object. It implements rbac.Objecter so a batch of same-typed
 // checks can be run through rbac.Filter; because the key travels with the
@@ -182,6 +186,7 @@ func (c authorizeCheck) RBACObject() rbac.Object { return c.object }
 // permissions, factoring in the current user's roles and the API key scopes.
 //
 // @Summary Check authorization
+// @Description Submit up to 256 permission checks per request. At most 10 checks can specify a resource ID. Split larger sets of checks across requests.
 // @ID check-authorization
 // @Security CoderSessionToken
 // @Accept json
@@ -196,6 +201,15 @@ func (api *API) checkAuthorization(rw http.ResponseWriter, r *http.Request) {
 
 	var params codersdk.AuthorizationRequest
 	if !httpapi.Read(ctx, rw, r, &params) {
+		return
+	}
+	if len(params.Checks) > maxAuthChecks {
+		httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
+			Message: fmt.Sprintf(
+				"Endpoint only supports checking %d objects at once, found %d.",
+				maxAuthChecks, len(params.Checks),
+			),
+		})
 		return
 	}
 

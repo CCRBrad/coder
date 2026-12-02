@@ -369,10 +369,11 @@ func New(ctx context.Context, options *Options) (_ *API, err error) {
 	})
 
 	api.AGPL.APIHandler.Group(func(r chi.Router) {
-		r.Get("/entitlements", api.serveEntitlements)
-		// /regions overrides the AGPL /regions endpoint
+		// /regions and /entitlements require authentication.
 		r.Group(func(r chi.Router) {
 			r.Use(apiKeyMiddleware)
+			r.Get("/entitlements", api.serveEntitlements)
+			// /regions overrides the AGPL /regions endpoint
 			r.Get("/regions", api.regions)
 		})
 		r.Route("/replicas", func(r chi.Router) {
@@ -835,7 +836,7 @@ func New(ctx context.Context, options *Options) (_ *API, err error) {
 	if err != nil {
 		return nil, xerrors.Errorf("update entitlements: %w", err)
 	}
-	go api.runEntitlementsLoop(ctx)
+	go api.runEntitlementsLoop(ctx, quartz.NewReal())
 
 	api.BoundaryUsageTracker = boundaryusage.NewTracker()
 	// If there is no boundary usage nothing gets written to the database and
@@ -930,7 +931,7 @@ type API struct {
 	licenseMetricsCollector *license.MetricsCollector
 	tailnetService          *tailnet.ClientService
 
-	aibridgeproxydHandler http.Handler
+	aibridgeproxydHandler atomic.Pointer[http.Handler]
 	aiSeatTracker         *aiseats.SeatTracker
 }
 
@@ -1112,7 +1113,7 @@ func (api *API) updateEntitlements(ctx context.Context) error {
 
 				api.replicaManager.SetCallback("derp", func() {
 					// Only update DERP mesh if the built-in server is enabled.
-					if api.DeploymentValues.DERP.Server.Enable {
+					if api.DeploymentValues.DERP.Server.Enable && api.derpMesh != nil {
 						addresses := make([]string, 0)
 						for _, replica := range api.replicaManager.DERPReplicasThisRegion() {
 							// Don't add replicas with an empty relay address.
@@ -1127,7 +1128,7 @@ func (api *API) updateEntitlements(ctx context.Context) error {
 				})
 			} else {
 				coordinator = agpltailnet.NewCoordinator(api.Logger)
-				if api.DeploymentValues.DERP.Server.Enable {
+				if api.DeploymentValues.DERP.Server.Enable && api.derpMesh != nil {
 					api.derpMesh.SetAddresses([]string{}, false)
 				}
 				api.replicaManager.SetCallback("derp", func() {
@@ -1327,8 +1328,8 @@ func derpMapper(logger slog.Logger, proxyHealth *proxyhealth.ProxyHealth) func(*
 					slog.F("largest_region_id", largestRegionID),
 					slog.F("max_region_id", int64(1<<32-1)),
 				)
-				return derpMap
 			}
+			return derpMap
 		}
 
 		// Add all healthy proxies to the DERP map.
@@ -1433,7 +1434,18 @@ func (api *API) serveEntitlements(rw http.ResponseWriter, r *http.Request) {
 	httpapi.Write(ctx, rw, http.StatusOK, api.Entitlements.AsJSON())
 }
 
-func (api *API) runEntitlementsLoop(ctx context.Context) {
+func waitWithContext(ctx context.Context, clock quartz.Clock, d time.Duration, tags ...string) bool {
+	timer := clock.NewTimer(d, tags...)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func (api *API) runEntitlementsLoop(ctx context.Context, clock quartz.Clock) {
 	eb := backoff.NewExponentialBackOff()
 	eb.MaxElapsedTime = 0 // retry indefinitely
 	b := backoff.WithContext(eb, ctx)
@@ -1475,10 +1487,9 @@ func (api *API) runEntitlementsLoop(ctx context.Context) {
 			})
 			if err != nil {
 				api.Logger.Warn(ctx, "failed to subscribe to license updates", slog.Error(err))
-				select {
-				case <-ctx.Done():
+				next := b.NextBackOff()
+				if next == backoff.Stop || !waitWithContext(ctx, clock, next, "entitlements", "subscribe-backoff") {
 					return
-				case <-time.After(b.NextBackOff()):
 				}
 				continue
 			}
@@ -1492,18 +1503,24 @@ func (api *API) runEntitlementsLoop(ctx context.Context) {
 		err := api.updateEntitlements(ctx)
 		if err != nil {
 			api.Logger.Warn(ctx, "failed to get feature entitlements", slog.Error(err))
-			time.Sleep(b.NextBackOff())
+			next := b.NextBackOff()
+			if next == backoff.Stop || !waitWithContext(ctx, clock, next, "entitlements", "update-backoff") {
+				return
+			}
 			continue
 		}
 		b.Reset()
 		api.Logger.Debug(ctx, "synced licensed entitlements")
 
+		timer := clock.NewTimer(api.EntitlementsUpdateInterval, "entitlements", "update-interval")
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-time.After(api.EntitlementsUpdateInterval):
+		case <-timer.C:
 			continue
 		case <-updates:
+			timer.Stop()
 			api.Logger.Debug(ctx, "got pubsub update")
 			continue
 		}

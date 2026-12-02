@@ -12,6 +12,7 @@ const (
 type RBACAction string
 
 const (
+	ActionWildcard RBACAction = "*"
 	{{- range $element := actionsList }}
 	{{ $element.Enum }} RBACAction = "{{ $element.Value }}"
 	{{- end }}

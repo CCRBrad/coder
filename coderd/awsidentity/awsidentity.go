@@ -51,18 +51,19 @@ type awsInstanceIdentityDocument struct {
 // Validate ensures the document was signed by an AWS public key.
 // Regions that aren't provided in certificates will use defaults.
 func Validate(signature, document string, certificates Certificates) (Identity, error) {
-	if certificates == nil {
-		certificates = Certificates{}
+	resolved := make(Certificates, len(All)+len(certificates))
+	for region, certificate := range certificates {
+		resolved[region] = certificate
 	}
 	for _, region := range All {
-		if _, ok := certificates[region]; ok {
+		if _, ok := resolved[region]; ok {
 			continue
 		}
 		defaultCertificate, exists := defaultCertificates[region]
 		if !exists {
 			panic("dev error: no certificate exists for region " + region)
 		}
-		certificates[region] = defaultCertificate
+		resolved[region] = defaultCertificate
 	}
 
 	var instanceIdentity awsInstanceIdentityDocument
@@ -76,8 +77,11 @@ func Validate(signature, document string, certificates Certificates) (Identity, 
 	}
 	hashedDocument := sha256.Sum256([]byte(document))
 
-	for region, certificate := range certificates {
+	for region, certificate := range resolved {
 		regionBlock, rest := pem.Decode([]byte(certificate))
+		if regionBlock == nil {
+			return Identity{}, xerrors.Errorf("invalid certificate for %q: failed to decode PEM block", region)
+		}
 		if len(rest) != 0 {
 			return Identity{}, xerrors.Errorf("invalid certificate for %q. %d bytes remain", region, len(rest))
 		}

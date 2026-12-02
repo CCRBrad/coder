@@ -238,15 +238,18 @@ org_member := 1 if {
 	input.object.org_owner in allowed
 }
 
-# any_org: the highest member-level vote across every org. Org-level deny is
-# applied by the `not org = -1` gate in the allow rules rather than folded in
-# here, because `org` votes -1 in the any_org case.
-org_member := vote if {
+# any_org: allow when the subject owns the object and at least one
+# organization allows at the member level without an org-level deny in that
+# same organization. Pairing org deny and member allow per organization keeps
+# an org-level deny in one org plus an abstain in another from authorizing.
+org_member := 1 if {
 	# Object must be jointly owned by the user
 	input.object.owner != ""
 	input.subject.id = input.object.owner
 	input.object.any_org
-	vote := max({v | some v in role_member_votes})
+
+	allowed := org_ids_with_vote(role_member_votes, 1) - org_ids_with_vote(role_org_votes, -1)
+	count(allowed) > 0
 }
 
 default scope_org_member := 0
@@ -263,12 +266,14 @@ scope_org_member := 1 if {
 	input.object.org_owner in allowed
 }
 
-scope_org_member := vote if {
+scope_org_member := 1 if {
 	# Object must be jointly owned by the user
 	input.object.owner != ""
 	input.subject.id = input.object.owner
 	input.object.any_org
-	vote := max({v | some v in scope_member_votes})
+
+	allowed := org_ids_with_vote(scope_member_votes, 1) - org_ids_with_vote(scope_org_votes, -1)
+	count(allowed) > 0
 }
 
 #==============================================================================#

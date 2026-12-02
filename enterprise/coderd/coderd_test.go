@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
 	"go.uber.org/mock/gomock"
+	"tailscale.com/tailcfg"
 
 	"cdr.dev/slog/v3"
 	"cdr.dev/slog/v3/sloggers/slogtest"
@@ -266,6 +267,101 @@ func TestEntitlements(t *testing.T) {
 			assert.NoError(t, err)
 			return entitlements.HasLicense
 		}, testutil.WaitShort, testutil.IntervalFast)
+	})
+}
+
+func TestEntitlements_Unauthenticated401(t *testing.T) {
+	t.Parallel()
+
+	adminClient, adminUser := coderdenttest.New(t, &coderdenttest.Options{})
+	anotherClient, _ := coderdtest.CreateAnotherUser(t, adminClient, adminUser.OrganizationID)
+	ctx := testutil.Context(t, testutil.WaitMedium)
+
+	// Unauthenticated HTTP client (no Coder-Session-Token) must receive 401.
+	unauthClient := codersdk.New(adminClient.URL)
+	_, err := unauthClient.Entitlements(ctx)
+	var sdkErr *codersdk.Error
+	require.ErrorAs(t, err, &sdkErr)
+	require.Equal(t, http.StatusUnauthorized, sdkErr.StatusCode())
+
+	// Authenticated users still receive 200.
+	ents, err := anotherClient.Entitlements(ctx)
+	require.NoError(t, err)
+	require.True(t, ents.HasLicense)
+}
+
+func TestDERPMapper(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OverflowReturnsEarlyOnRepeatedCalls", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := testutil.Context(t, testutil.WaitLong)
+		client, _, api, _ := coderdenttest.NewWithAPI(t, &coderdenttest.Options{
+			LicenseOptions: &coderdenttest.LicenseOptions{
+				Features: license.Features{
+					codersdk.FeatureWorkspaceProxy: 1,
+				},
+			},
+		})
+
+		proxyHealthSrv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+			httpapi.Write(ctx, rw, http.StatusOK, codersdk.ProxyHealthReport{})
+		}))
+		defer proxyHealthSrv.Close()
+
+		//nolint:gocritic // Owner role is required to create workspace proxies.
+		createRes, err := client.CreateWorkspaceProxy(ctx, codersdk.CreateWorkspaceProxyRequest{
+			Name: "overflow-proxy",
+		})
+		require.NoError(t, err)
+
+		// Register the proxy directly via HTTP/DB or proxy SDK isn't imported here,
+		// so use the proxy token on /api/v2/workspaceproxies/me/register.
+		regBody, err := json.Marshal(map[string]any{
+			"access_url":            proxyHealthSrv.URL,
+			"wildcard_hostname":     "*.overflow.coder.test",
+			"derp_enabled":          true,
+			"derp_only":             false,
+			"replica_id":            uuid.New(),
+			"replica_hostname":      "overflow-host",
+			"replica_relay_address": proxyHealthSrv.URL,
+			"version":               "v0.0.0",
+		})
+		require.NoError(t, err)
+		regReq, err := http.NewRequestWithContext(ctx, http.MethodPost, client.URL.ResolveReference(&url.URL{Path: "/api/v2/workspaceproxies/me/register"}).String(), bytes.NewReader(regBody))
+		require.NoError(t, err)
+		regReq.Header.Set("Content-Type", "application/json")
+		regReq.Header.Set("Coder-External-Proxy-Token", createRes.ProxyToken)
+		regResp, err := client.HTTPClient.Do(regReq)
+		require.NoError(t, err)
+		defer regResp.Body.Close()
+		require.Equal(t, http.StatusCreated, regResp.StatusCode)
+
+		require.NoError(t, api.ProxyHealth.ForceUpdate(ctx))
+
+		mapperPtr := api.AGPL.DERPMapper.Load()
+		require.NotNil(t, mapperPtr)
+		mapper := *mapperPtr
+
+		const largeRegionID = 1 << 32
+		baseMap := &tailcfg.DERPMap{
+			Regions: map[int]*tailcfg.DERPRegion{
+				largeRegionID: {
+					RegionID:   largeRegionID,
+					RegionCode: "large",
+					RegionName: "Large",
+				},
+			},
+		}
+
+		// Call repeatedly within the same minute: every call must return early
+		// without adding any workspace proxy regions.
+		for i := range 3 {
+			got := mapper(baseMap)
+			require.Len(t, got.Regions, 1, "call %d should return early without populating proxy regions", i)
+			require.Contains(t, got.Regions, largeRegionID)
+		}
 	})
 }
 

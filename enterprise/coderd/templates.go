@@ -44,17 +44,9 @@ func (api *API) templateAvailablePermissions(rw http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// We have to use the system restricted context here because the caller
-	// might not have permission to read all users.
-	// nolint:gocritic
-	users, _, ok := api.AGPL.GetUsers(rw, r.WithContext(dbauthz.AsSystemRestricted(ctx)))
-	if !ok {
-		return
-	}
-
-	// Apply the same q/limit semantics to groups as the users half of this response.
-	// The query semantics are defined for the users, which is awkward. But we can
-	// just reuse the search part of the query which is a fuzzy match.
+	// Apply the same q/limit semantics to both users and groups in this response.
+	// The query semantics are defined for users, so groups reuse the fuzzy
+	// search substring.
 	userFilter, verr := searchquery.Users(r.URL.Query().Get("q"))
 	if len(verr) > 0 {
 		httpapi.Write(ctx, rw, http.StatusBadRequest, codersdk.Response{
@@ -63,9 +55,55 @@ func (api *API) templateAvailablePermissions(rw http.ResponseWriter, r *http.Req
 		})
 		return
 	}
-	groupPagination, ok := agpl.ParsePagination(rw, r)
+	paginationParams, ok := agpl.ParsePagination(rw, r)
 	if !ok {
 		return
+	}
+
+	// Scope available users strictly to members of template.OrganizationID.
+	//nolint:gocritic // Template admins may lack deployment-wide user read access.
+	memberRows, err := api.Database.PaginatedOrganizationMembers(dbauthz.AsSystemRestricted(ctx), database.PaginatedOrganizationMembersParams{
+		AfterID:          paginationParams.AfterID,
+		OrganizationID:   template.OrganizationID,
+		Search:           userFilter.Search,
+		Name:             userFilter.Name,
+		ExactUsername:    userFilter.ExactUsername,
+		ExactEmail:       userFilter.ExactEmail,
+		Status:           userFilter.Status,
+		RbacRole:         userFilter.RbacRole,
+		LastSeenBefore:   userFilter.LastSeenBefore,
+		LastSeenAfter:    userFilter.LastSeenAfter,
+		CreatedBefore:    userFilter.CreatedBefore,
+		CreatedAfter:     userFilter.CreatedAfter,
+		IncludeSystem:    false,
+		GithubComUserID:  userFilter.GithubComUserID,
+		LoginType:        userFilter.LoginType,
+		IsServiceAccount: userFilter.IsServiceAccount,
+		// #nosec G115 - Pagination offsets are small and fit in int32
+		OffsetOpt: int32(paginationParams.Offset),
+		// #nosec G115 - Pagination limits are small and fit in int32
+		LimitOpt: int32(paginationParams.Limit),
+	})
+	if err != nil {
+		httpapi.InternalServerError(rw, err)
+		return
+	}
+	users := make([]database.User, 0, len(memberRows))
+	for _, row := range memberRows {
+		users = append(users, database.User{
+			ID:               row.OrganizationMember.UserID,
+			Email:            row.Email,
+			Username:         row.Username,
+			Name:             row.Name,
+			AvatarURL:        row.AvatarURL,
+			Status:           row.Status,
+			LoginType:        row.LoginType,
+			RBACRoles:        row.GlobalRoles,
+			CreatedAt:        row.UserCreatedAt,
+			UpdatedAt:        row.UserUpdatedAt,
+			LastSeenAt:       row.LastSeenAt,
+			IsServiceAccount: row.IsServiceAccount,
+		})
 	}
 
 	// Perm check is the template update check.
@@ -74,7 +112,7 @@ func (api *API) templateAvailablePermissions(rw http.ResponseWriter, r *http.Req
 		OrganizationID: template.OrganizationID,
 		Search:         userFilter.Search,
 		// #nosec G115 - Pagination limits are small and fit in int32
-		LimitOpt: int32(groupPagination.Limit),
+		LimitOpt: int32(paginationParams.Limit),
 	})
 	if err != nil {
 		httpapi.InternalServerError(rw, err)

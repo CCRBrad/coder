@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 	"golang.org/x/xerrors"
 
 	"cdr.dev/slog/v3"
@@ -24,8 +26,10 @@ import (
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbauthz"
 	"github.com/coder/coder/v2/coderd/database/dbgen"
+	"github.com/coder/coder/v2/coderd/database/dbmock"
 	"github.com/coder/coder/v2/coderd/database/dbtestutil"
 	"github.com/coder/coder/v2/coderd/database/dbtime"
+	"github.com/coder/coder/v2/coderd/httpmw"
 	"github.com/coder/coder/v2/coderd/oauth2provider"
 	"github.com/coder/coder/v2/coderd/oauth2provider/oauth2providertest"
 	"github.com/coder/coder/v2/codersdk"
@@ -1572,4 +1576,172 @@ func TestOAuth2TokenRepeatedParameterRejected(t *testing.T) {
 			require.Equal(t, fmt.Sprintf("Parameter %s was provided more than once", tc.param), description)
 		})
 	}
+}
+
+func requireTokensOAuth2Error(t *testing.T, rw *httptest.ResponseRecorder, wantStatus int, wantCode codersdk.OAuth2ErrorCode) codersdk.OAuth2Error {
+	t.Helper()
+
+	require.Equal(t, wantStatus, rw.Code, "body: %s", rw.Body.String())
+	require.True(t, strings.HasPrefix(rw.Header().Get("Content-Type"), "application/json"),
+		"unexpected Content-Type: %q", rw.Header().Get("Content-Type"))
+	require.Equal(t, "no-store", rw.Header().Get("Cache-Control"))
+	require.Equal(t, "no-cache", rw.Header().Get("Pragma"))
+
+	var errResp codersdk.OAuth2Error
+	require.NoError(t, json.Unmarshal(rw.Body.Bytes(), &errResp), "body: %s", rw.Body.String())
+	require.Equal(t, wantCode, errResp.Error)
+	return errResp
+}
+
+// TestOAuth2TokenErrorFormatAndHeaders directly invokes Tokens without the
+// outer /oauth2 NoStore middleware to verify writeRefusal sets Cache-Control:
+// no-store and Pragma: no-cache itself, and that 500 internal errors emit
+// codersdk.OAuth2Error{Error: "server_error"} without leaking raw DB errors.
+func TestOAuth2TokenErrorFormatAndHeaders(t *testing.T) {
+	t.Parallel()
+
+	t.Run("InvalidRequestSetsNoStoreHeaders", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+
+		ctrl := gomock.NewController(t)
+		mDB := dbmock.NewMockStore(ctrl)
+		app := database.OAuth2ProviderApp{
+			ID:           uuid.New(),
+			CallbackURL:  appCallbackURL,
+			RedirectUris: []string{appCallbackURL},
+			ClientType:   database.OAuth2ProviderAppClientTypePublic,
+		}
+		mDB.EXPECT().GetOAuth2ProviderAppByID(gomock.Any(), app.ID).Return(app, nil).Times(1)
+
+		logger := slogtest.Make(t, nil)
+		handler := httpmw.ExtractOAuth2ProviderAppWithOAuth2Errors(mDB)(
+			oauth2provider.Tokens(mDB, codersdk.SessionLifetime{}, logger),
+		)
+
+		form := url.Values{}
+		form.Set("client_id", app.ID.String())
+		r := httptest.NewRequest(http.MethodPost, "/oauth2/tokens", strings.NewReader(form.Encode())).WithContext(ctx)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rw := httptest.NewRecorder()
+
+		handler.ServeHTTP(rw, r)
+		errResp := requireTokensOAuth2Error(t, rw, http.StatusBadRequest, codersdk.OAuth2ErrorCodeUnsupportedGrantType)
+		require.NotEmpty(t, errResp.ErrorDescription)
+	})
+
+	t.Run("InvalidClientSetsNoStoreAndWWWAuthenticate", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+
+		ctrl := gomock.NewController(t)
+		mDB := dbmock.NewMockStore(ctrl)
+		app := database.OAuth2ProviderApp{
+			ID:           uuid.New(),
+			CallbackURL:  appCallbackURL,
+			RedirectUris: []string{appCallbackURL},
+			ClientType:   database.OAuth2ProviderAppClientTypeConfidential,
+		}
+		mDB.EXPECT().GetOAuth2ProviderAppByID(gomock.Any(), app.ID).Return(app, nil).Times(1)
+
+		logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true})
+		handler := httpmw.ExtractOAuth2ProviderAppWithOAuth2Errors(mDB)(
+			oauth2provider.Tokens(mDB, codersdk.SessionLifetime{}, logger),
+		)
+
+		verifier, _ := oauth2providertest.GeneratePKCE(t)
+		form := url.Values{}
+		form.Set("grant_type", "authorization_code")
+		form.Set("client_id", app.ID.String())
+		form.Set("client_secret", "not-a-formatted-secret")
+		form.Set("code", "coder_abc_def")
+		form.Set("code_verifier", verifier)
+		r := httptest.NewRequest(http.MethodPost, "/oauth2/tokens", strings.NewReader(form.Encode())).WithContext(ctx)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rw := httptest.NewRecorder()
+
+		handler.ServeHTTP(rw, r)
+		require.Equal(t, `Basic realm="coder"`, rw.Header().Get("WWW-Authenticate"))
+		errResp := requireTokensOAuth2Error(t, rw, http.StatusUnauthorized, codersdk.OAuth2ErrorCodeInvalidClient)
+		require.NotEmpty(t, errResp.ErrorDescription)
+	})
+
+	t.Run("CorruptRegisteredRedirectURIsReturnsOAuth2ServerError", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+
+		ctrl := gomock.NewController(t)
+		mDB := dbmock.NewMockStore(ctrl)
+		app := database.OAuth2ProviderApp{
+			ID:           uuid.New(),
+			CallbackURL:  "://corrupt-redirect-uri",
+			RedirectUris: []string{"://corrupt-redirect-uri"},
+			ClientType:   database.OAuth2ProviderAppClientTypePublic,
+		}
+		mDB.EXPECT().GetOAuth2ProviderAppByID(gomock.Any(), app.ID).Return(app, nil).Times(1)
+
+		logs := &lockedBuffer{}
+		logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}).AppendSinks(slogjson.Sink(logs))
+		handler := httpmw.ExtractOAuth2ProviderAppWithOAuth2Errors(mDB)(
+			oauth2provider.Tokens(mDB, codersdk.SessionLifetime{}, logger),
+		)
+
+		form := url.Values{}
+		form.Set("grant_type", "authorization_code")
+		form.Set("client_id", app.ID.String())
+		r := httptest.NewRequest(http.MethodPost, "/oauth2/tokens", strings.NewReader(form.Encode())).WithContext(ctx)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rw := httptest.NewRecorder()
+
+		handler.ServeHTTP(rw, r)
+		errResp := requireTokensOAuth2Error(t, rw, http.StatusInternalServerError, codersdk.OAuth2ErrorCodeServerError)
+		require.NotContains(t, rw.Body.String(), "corrupt-redirect-uri")
+		require.NotContains(t, rw.Body.String(), "missing protocol scheme")
+		require.NotEmpty(t, errResp.ErrorDescription)
+		require.Contains(t, logs.String(), "corrupt-redirect-uri")
+	})
+
+	t.Run("GrantDBFailureReturnsOAuth2ServerErrorWithoutLeakingSQL", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.Context(t, testutil.WaitLong)
+
+		ctrl := gomock.NewController(t)
+		mDB := dbmock.NewMockStore(ctrl)
+		app := database.OAuth2ProviderApp{
+			ID:           uuid.New(),
+			CallbackURL:  appCallbackURL,
+			RedirectUris: []string{appCallbackURL},
+			ClientType:   database.OAuth2ProviderAppClientTypePublic,
+		}
+		mDB.EXPECT().GetOAuth2ProviderAppByID(gomock.Any(), app.ID).Return(app, nil).Times(1)
+		rawDBErr := xerrors.New(`pq: relation "oauth2_provider_app_codes" does not exist`)
+		mDB.EXPECT().GetOAuth2ProviderAppCodeByPrefix(gomock.Any(), gomock.Any()).
+			Return(database.OAuth2ProviderAppCode{}, rawDBErr).Times(1)
+
+		logs := &lockedBuffer{}
+		logger := slogtest.Make(t, &slogtest.Options{IgnoreErrors: true}).AppendSinks(slogjson.Sink(logs))
+		handler := httpmw.ExtractOAuth2ProviderAppWithOAuth2Errors(mDB)(
+			oauth2provider.Tokens(mDB, codersdk.SessionLifetime{}, logger),
+		)
+
+		code, err := oauth2provider.GenerateSecret()
+		require.NoError(t, err)
+		verifier, _ := oauth2providertest.GeneratePKCE(t)
+
+		form := url.Values{}
+		form.Set("grant_type", "authorization_code")
+		form.Set("client_id", app.ID.String())
+		form.Set("code", code.Formatted)
+		form.Set("code_verifier", verifier)
+		r := httptest.NewRequest(http.MethodPost, "/oauth2/tokens", strings.NewReader(form.Encode())).WithContext(ctx)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rw := httptest.NewRecorder()
+
+		handler.ServeHTTP(rw, r)
+		errResp := requireTokensOAuth2Error(t, rw, http.StatusInternalServerError, codersdk.OAuth2ErrorCodeServerError)
+		require.NotContains(t, rw.Body.String(), "oauth2_provider_app_codes")
+		require.NotContains(t, rw.Body.String(), "pq:")
+		require.NotEmpty(t, errResp.ErrorDescription)
+		require.Contains(t, logs.String(), "oauth2_provider_app_codes")
+	})
 }

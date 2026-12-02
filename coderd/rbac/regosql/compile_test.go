@@ -407,6 +407,58 @@ neq(input.object.owner, "");
 					"(false)"),
 			VariableConverter: regosql.ConnectionLogConverter(),
 		},
+		{
+			Name: "SingleQuoteEscaping",
+			Queries: []string{
+				`input.x = "o'hara"`,
+			},
+			ExpectedSQL: p("only_var = 'o''hara'"),
+			VariableConverter: sqltypes.NewVariableConverter().RegisterMatcher(
+				sqltypes.StringVarMatcher("only_var", []string{
+					"input", "x",
+				}),
+			),
+		},
+		{
+			Name: "SingleQuoteEscapingInArrayAndACL",
+			Queries: []string{
+				`input.object.org_owner in {"a'b", "c''d"}; "read'write" in input.object.acl_user_list["user'1"]`,
+			},
+			ExpectedSQL:       p(p("organization_id :: text = ANY(ARRAY ['a''b','c''''d'])") + " AND " + p("user_acl->'user''1' ? 'read''write'")),
+			VariableConverter: regosql.DefaultVariableConverter(),
+		},
+		{
+			Name: "AuditLogUUIDEmptyOnlyInArray",
+			Queries: []string{
+				`input.object.org_owner in {""}`,
+			},
+			ExpectedSQL:       p("audit_logs.organization_id IS NULL"),
+			VariableConverter: regosql.AuditLogConverter(),
+		},
+		{
+			Name: "AuditLogUUIDEmptyMixedInArray",
+			Queries: []string{
+				`input.object.org_owner in {"", "8c0b9bdc-a013-4b14-a49b-5747bc335708"}`,
+			},
+			ExpectedSQL:       p("(audit_logs.organization_id IS NULL OR audit_logs.organization_id = ANY(ARRAY ['8c0b9bdc-a013-4b14-a49b-5747bc335708'::uuid]))"),
+			VariableConverter: regosql.AuditLogConverter(),
+		},
+		{
+			Name: "AuditLogUUIDMalformedEquals",
+			Queries: []string{
+				`input.object.org_owner = "not-a-uuid"`,
+			},
+			ExpectedSQLGenError: true,
+			VariableConverter:   regosql.AuditLogConverter(),
+		},
+		{
+			Name: "AuditLogUUIDMalformedInArray",
+			Queries: []string{
+				`input.object.org_owner in {"", "'; DROP TABLE audit_logs;"}`,
+			},
+			ExpectedSQLGenError: true,
+			VariableConverter:   regosql.AuditLogConverter(),
+		},
 	}
 
 	for _, tc := range testCases {
@@ -425,6 +477,64 @@ neq(input.object.owner, "");
 				expectConvertError: tc.ExpectError,
 				expectSQLGenError:  tc.ExpectedSQLGenError,
 			})
+		})
+	}
+}
+
+func TestConvertRegoAst_NegatedFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		Name    string
+		Queries []string
+		Negate  bool
+	}{
+		{
+			Name:    "NegatedFlagOnEquality",
+			Queries: []string{`input.object.owner == "alice"`},
+			Negate:  true,
+		},
+		{
+			Name:    "NegatedFlagOnMembership",
+			Queries: []string{`"read" in input.object.acl_user_list.me`},
+			Negate:  true,
+		},
+		{
+			Name:    "NegatedFlagOnBooleanTerm",
+			Queries: []string{`true`},
+			Negate:  true,
+		},
+		{
+			Name:    "ParsedNotEquality",
+			Queries: []string{`not input.object.owner == "alice"`},
+		},
+		{
+			Name:    "ParsedNotMembership",
+			Queries: []string{`not "read" in input.object.acl_user_list.me`},
+		},
+		{
+			Name:    "ParsedNotBooleanTerm",
+			Queries: []string{`not true`},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.Name, func(t *testing.T) {
+			t.Parallel()
+			part := partialQueries(tc.Queries...)
+			if tc.Negate {
+				for _, q := range part.Queries {
+					for _, expr := range q {
+						expr.Negated = true
+					}
+				}
+			}
+			cfg := regosql.ConvertConfig{
+				VariableConverter: regosql.DefaultVariableConverter(),
+			}
+			node, err := regosql.ConvertRegoAst(cfg, part)
+			require.ErrorContains(t, err, "negated")
+			require.Nil(t, node)
 		})
 	}
 }
@@ -459,7 +569,7 @@ func requireConvert(t *testing.T, tc convertTestCase) {
 		if tc.expectSQLGenError {
 			require.True(t, len(gen.Errors()) > 0, "expected SQL generation error")
 		} else {
-			require.NoError(t, err, "sql gen")
+			require.Empty(t, gen.Errors(), "sql gen")
 			require.Equal(t, tc.expectSQL, sqlString, "sql match")
 		}
 	}
@@ -479,4 +589,18 @@ func partialQueries(queries ...string) *rego.PartialQueries {
 		Queries: astQueries,
 		Support: []*ast.Module{},
 	}
+}
+
+func TestACLMappingVarEscapesSubfieldQuotes(t *testing.T) {
+	t.Parallel()
+
+	gen := sqltypes.NewSQLGenerator()
+	node := regosql.ACLMappingVar{
+		SelectSQL: "workspaces.user_acl",
+		Subfield:  "perm'issions",
+		GroupNode: sqltypes.String("d5389ccc-57a4-4b13-8c3f-31747bcdc9f1"),
+	}
+	got := node.SQLString(gen)
+	require.Empty(t, gen.Errors())
+	require.Equal(t, "workspaces.user_acl#>array['d5389ccc-57a4-4b13-8c3f-31747bcdc9f1', 'perm''issions']", got)
 }

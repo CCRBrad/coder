@@ -37,11 +37,14 @@ func Register(ctx context.Context, parentName string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	defer func() {
+		_ = db.Close()
+	}()
 
 	// create a new aws iam rds driver
 	d := newDriver(db.Driver(), cfg)
 	name := fmt.Sprintf("%s-awsiamrds", parentName)
-	sql.Register(fmt.Sprintf("%s-awsiamrds", parentName), d)
+	sql.Register(name, d)
 
 	return name, nil
 }
@@ -57,15 +60,15 @@ func newDriver(parentDriver driver.Driver, cfg aws.Config) *awsIamRdsDriver {
 // Open creates a new connection to the database using the provided name.
 func (d *awsIamRdsDriver) Open(name string) (driver.Conn, error) {
 	// set password with signed aws authentication token for the rds instance
-	nURL, err := getAuthenticatedURL(d.cfg, name)
+	nURL, err := getAuthenticatedURL(context.Background(), d.cfg, name)
 	if err != nil {
 		return nil, xerrors.Errorf("assigning authentication token to url: %w", err)
 	}
 
 	// make connection
-	conn, err := d.parent.Open(nURL)
+	conn, err := d.parent.Open(nURL.String())
 	if err != nil {
-		return nil, xerrors.Errorf("opening connection with %s: %w", nURL, err)
+		return nil, xerrors.Errorf("opening connection with %s: %w", nURL.Redacted(), err)
 	}
 
 	return conn, nil
@@ -81,22 +84,28 @@ func (d *awsIamRdsDriver) Connector(name string) (driver.Connector, error) {
 	return connector, nil
 }
 
-func getAuthenticatedURL(cfg aws.Config, dbURL string) (string, error) {
+func getAuthenticatedURL(ctx context.Context, cfg aws.Config, dbURL string) (*url.URL, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	nURL, err := url.Parse(dbURL)
 	if err != nil {
-		return "", xerrors.Errorf("parsing dbURL: %w", err)
+		return nil, xerrors.Errorf("parsing dbURL: %w", err)
+	}
+	if nURL.User == nil || nURL.User.Username() == "" {
+		return nil, xerrors.New("dbURL must include a username")
 	}
 
 	// generate a new rds session auth tokenized URL
 	rdsEndpoint := fmt.Sprintf("%s:%s", nURL.Hostname(), nURL.Port())
-	token, err := auth.BuildAuthToken(context.Background(), rdsEndpoint, cfg.Region, nURL.User.Username(), cfg.Credentials)
+	token, err := auth.BuildAuthToken(ctx, rdsEndpoint, cfg.Region, nURL.User.Username(), cfg.Credentials)
 	if err != nil {
-		return "", xerrors.Errorf("building rds auth token: %w", err)
+		return nil, xerrors.Errorf("building rds auth token: %w", err)
 	}
 	// set token as user password
 	nURL.User = url.UserPassword(nURL.User.Username(), token)
 
-	return nURL.String(), nil
+	return nURL, nil
 }
 
 type connector struct {
@@ -108,12 +117,12 @@ type connector struct {
 var _ database.DialerConnector = &connector{}
 
 func (c *connector) Connect(ctx context.Context) (driver.Conn, error) {
-	nURL, err := getAuthenticatedURL(c.cfg, c.url)
+	nURL, err := getAuthenticatedURL(ctx, c.cfg, c.url)
 	if err != nil {
 		return nil, xerrors.Errorf("assigning authentication token to url: %w", err)
 	}
 
-	nc, err := pq.NewConnector(nURL)
+	nc, err := pq.NewConnector(nURL.String())
 	if err != nil {
 		return nil, xerrors.Errorf("creating new connector: %w", err)
 	}

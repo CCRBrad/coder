@@ -16,6 +16,37 @@ import type * as TypesGen from "./typesGenerated";
 const axiosInstance = API.getAxiosInstance();
 
 describe("api.ts", () => {
+	it("returns every permission when a request exceeds the authcheck batch limit", async () => {
+		const check = {
+			object: { resource_type: "organization" },
+			action: "read",
+		} as const;
+		const checks = Object.fromEntries(
+			Array.from({ length: 257 }, (_, i) => [String(i), check]),
+		);
+		const permissions = Object.fromEntries(
+			Object.keys(checks).map((key) => [key, key !== "256"]),
+		);
+		const first = Object.fromEntries(Object.entries(checks).slice(0, 256));
+		const post = vi
+			.spyOn(axiosInstance, "post")
+			.mockResolvedValueOnce({
+				data: Object.fromEntries(Object.keys(first).map((key) => [key, true])),
+			})
+			.mockResolvedValueOnce({ data: { "256": false } });
+		try {
+			expect(await API.checkAuthorization({ checks })).toEqual(permissions);
+			expect(post).toHaveBeenNthCalledWith(1, "/api/v2/authcheck", {
+				checks: first,
+			});
+			expect(post).toHaveBeenNthCalledWith(2, "/api/v2/authcheck", {
+				checks: { "256": check },
+			});
+		} finally {
+			post.mockRestore();
+		}
+	});
+
 	describe("login", () => {
 		it("should return LoginResponse", async () => {
 			// given
