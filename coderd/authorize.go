@@ -186,6 +186,7 @@ func (c authorizeCheck) RBACObject() rbac.Object { return c.object }
 // permissions, factoring in the current user's roles and the API key scopes.
 //
 // @Summary Check authorization
+// @Description Submit up to 256 permission checks per request. At most 10 checks can specify a resource ID. Split larger sets of checks across requests.
 // @ID check-authorization
 // @Security CoderSessionToken
 // @Accept json

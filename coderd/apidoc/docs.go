@@ -3039,6 +3039,7 @@ const docTemplate = `{
         },
         "/api/v2/authcheck": {
             "post": {
+                "description": "Submit up to 256 permission checks per request. At most 10 checks can specify a resource ID. Split larger sets of checks across requests.",
                 "consumes": [
                     "application/json"
                 ],
@@ -14484,6 +14485,12 @@ const docTemplate = `{
                     },
                     {
                         "type": "boolean",
+                        "description": "Include tokens for all users",
+                        "name": "include_all",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
                         "description": "Include expired tokens in the list",
                         "name": "include_expired",
                         "in": "query"
@@ -14495,8 +14502,38 @@ const docTemplate = `{
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/codersdk.APIKey"
+                                "$ref": "#/definitions/codersdk.APIKeyWithOwner"
                             }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/codersdk.Response"
                         }
                     }
                 },
@@ -21068,6 +21105,91 @@ const docTemplate = `{
                 "APIKeyScopeWorkspaceSecretReadSecret",
                 "APIKeyScopeWorkspaceSecretUpdate"
             ]
+        },
+        "codersdk.APIKeyWithOwner": {
+            "type": "object",
+            "required": [
+                "created_at",
+                "expires_at",
+                "id",
+                "last_used",
+                "lifetime_seconds",
+                "login_type",
+                "token_name",
+                "updated_at",
+                "user_id"
+            ],
+            "properties": {
+                "allow_list": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/codersdk.APIAllowListTarget"
+                    }
+                },
+                "created_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "last_used": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "lifetime_seconds": {
+                    "type": "integer"
+                },
+                "login_type": {
+                    "enum": [
+                        "password",
+                        "github",
+                        "oidc",
+                        "token"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.LoginType"
+                        }
+                    ]
+                },
+                "scope": {
+                    "description": "Deprecated: use Scopes instead.",
+                    "enum": [
+                        "all",
+                        "application_connect"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/codersdk.APIKeyScope"
+                        }
+                    ]
+                },
+                "scopes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/codersdk.APIKeyScope"
+                    }
+                },
+                "token_name": {
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "user_id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
         },
         "codersdk.AddLicenseRequest": {
             "type": "object",
@@ -30617,6 +30739,7 @@ const docTemplate = `{
         "codersdk.RBACAction": {
             "type": "string",
             "enum": [
+                "*",
                 "application_connect",
                 "assign",
                 "create",
@@ -30638,6 +30761,7 @@ const docTemplate = `{
                 "stop"
             ],
             "x-enum-varnames": [
+                "ActionWildcard",
                 "ActionApplicationConnect",
                 "ActionAssign",
                 "ActionCreate",

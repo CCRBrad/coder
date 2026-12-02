@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
 	"golang.org/x/xerrors"
@@ -116,7 +117,7 @@ func TestDriver_OpenRedactsToken(t *testing.T) {
 	setMockAWSEnv(t)
 
 	var capturedDSN string
-	parentName := "mock-awsiamrds-redact-" + t.Name()
+	parentName := "mock-awsiamrds-redact-" + uuid.NewString()
 	sql.Register(parentName, &mockRDSParentDriver{
 		onOpen: func(dsn string) (driver.Conn, error) {
 			capturedDSN = dsn
@@ -154,7 +155,7 @@ func TestDriver_OpenNilUserNoPanic(t *testing.T) {
 	setMockAWSEnv(t)
 
 	parentCalled := false
-	parentName := "mock-awsiamrds-niluser-" + t.Name()
+	parentName := "mock-awsiamrds-niluser-" + uuid.NewString()
 	sql.Register(parentName, &mockRDSParentDriver{
 		onOpen: func(string) (driver.Conn, error) {
 			parentCalled = true
@@ -187,7 +188,7 @@ func TestDriver_OpenNilUserNoPanic(t *testing.T) {
 func TestConnector_PropagatesContext(t *testing.T) {
 	setMockAWSEnv(t)
 
-	parentName := "mock-awsiamrds-ctx-" + t.Name()
+	parentName := "mock-awsiamrds-ctx-" + uuid.NewString()
 	sql.Register(parentName, &mockRDSParentDriver{
 		onOpen: func(string) (driver.Conn, error) {
 			return nil, xerrors.New("not used")
@@ -227,7 +228,7 @@ func TestRegister_ClosesTempDB(t *testing.T) {
 	setMockAWSEnv(t)
 	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
 
-	parentName := "mock-awsiamrds-closedb-" + t.Name()
+	parentName := "mock-awsiamrds-closedb-" + uuid.NewString()
 	sql.Register(parentName, &mockRDSParentDriver{
 		onOpen: func(string) (driver.Conn, error) {
 			return nil, xerrors.New("not used")

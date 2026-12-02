@@ -568,12 +568,23 @@ class ApiMethods {
 	checkAuthorization = async <TResponse extends TypesGen.AuthorizationResponse>(
 		params: TypesGen.AuthorizationRequest,
 	) => {
-		const response = await this.axios.post<TResponse>(
-			"/api/v2/authcheck",
-			params,
+		const send = async (request: TypesGen.AuthorizationRequest) => {
+			const response = await this.axios.post<TResponse>(
+				"/api/v2/authcheck",
+				request,
+			);
+			return response.data;
+		};
+		const checks = Object.entries(params.checks);
+		// The server accepts up to 256 checks per request.
+		const batchSize = 256;
+		if (checks.length <= batchSize) {
+			return send(params);
+		}
+		const responses = await fetchInBatches(checks, batchSize, (batch) =>
+			send({ checks: Object.fromEntries(batch) }),
 		);
-
-		return response.data;
+		return Object.fromEntries(responses.flatMap(Object.entries)) as TResponse;
 	};
 
 	getApiKey = async (): Promise<TypesGen.GenerateAPIKeyResponse> => {

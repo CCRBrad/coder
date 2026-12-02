@@ -49,6 +49,8 @@ curl -X POST http://coder-server:8080/api/v2/authcheck \
 
 `POST /api/v2/authcheck`
 
+Submit up to 256 permission checks per request. At most 10 checks can specify a resource ID. Split larger sets of checks across requests.
+
 > Body parameter
 
 ```json

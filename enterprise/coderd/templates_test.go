@@ -1386,6 +1386,16 @@ func TestTemplateAvailablePermissions_OrgScoped(t *testing.T) {
 	}
 	require.Contains(t, userIDs, orgAMember.ID)
 	require.NotContains(t, userIDs, orgBMember.ID, "Org B user must be excluded from Org A template available users")
+
+	_, err = client.PostOrganizationMember(ctx, orgB.ID, orgAMember.ID.String())
+	require.NoError(t, err)
+	page, err := orgAAdmin.TemplateACLAvailable(ctx, template.ID, codersdk.UsersRequest{
+		Pagination: codersdk.Pagination{AfterID: orgAMember.ID},
+	})
+	require.NoError(t, err)
+	cursor := slices.Index(userIDs, orgAMember.ID)
+	require.Equal(t, available.Users[cursor+1:], page.Users)
+
 }
 
 func TestUpdateTemplateACL(t *testing.T) {
