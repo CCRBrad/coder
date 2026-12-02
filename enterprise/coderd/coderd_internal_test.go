@@ -53,7 +53,6 @@ func TestRunEntitlementsLoop_CancelDuringBackoff(t *testing.T) {
 		Entitlements:      entitlements.New(),
 		ReplicaSyncPubsub: ps,
 		DeploymentValues:  &codersdk.DeploymentValues{},
-		Clock:             mClock,
 	}
 	api := &API{
 		AGPL: &agplcoderd.API{
@@ -79,7 +78,7 @@ func TestRunEntitlementsLoop_CancelDuringBackoff(t *testing.T) {
 
 	done := make(chan struct{}, 1)
 	go func() {
-		api.runEntitlementsLoop(loopCtx)
+		api.runEntitlementsLoop(loopCtx, mClock)
 		done <- struct{}{}
 	}()
 

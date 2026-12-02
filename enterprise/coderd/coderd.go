@@ -836,7 +836,7 @@ func New(ctx context.Context, options *Options) (_ *API, err error) {
 	if err != nil {
 		return nil, xerrors.Errorf("update entitlements: %w", err)
 	}
-	go api.runEntitlementsLoop(ctx)
+	go api.runEntitlementsLoop(ctx, quartz.NewReal())
 
 	api.BoundaryUsageTracker = boundaryusage.NewTracker()
 	// If there is no boundary usage nothing gets written to the database and
@@ -1434,16 +1434,6 @@ func (api *API) serveEntitlements(rw http.ResponseWriter, r *http.Request) {
 	httpapi.Write(ctx, rw, http.StatusOK, api.Entitlements.AsJSON())
 }
 
-func (api *API) clock() quartz.Clock {
-	if api.AGPL != nil && api.AGPL.Options != nil && api.AGPL.Clock != nil {
-		return api.AGPL.Clock
-	}
-	if api.Options != nil && api.Options.Options != nil && api.Clock != nil {
-		return api.Clock
-	}
-	return quartz.NewReal()
-}
-
 func waitWithContext(ctx context.Context, clock quartz.Clock, d time.Duration, tags ...string) bool {
 	timer := clock.NewTimer(d, tags...)
 	defer timer.Stop()
@@ -1455,11 +1445,10 @@ func waitWithContext(ctx context.Context, clock quartz.Clock, d time.Duration, t
 	}
 }
 
-func (api *API) runEntitlementsLoop(ctx context.Context) {
+func (api *API) runEntitlementsLoop(ctx context.Context, clock quartz.Clock) {
 	eb := backoff.NewExponentialBackOff()
 	eb.MaxElapsedTime = 0 // retry indefinitely
 	b := backoff.WithContext(eb, ctx)
-	clock := api.clock()
 	updates := make(chan struct{}, 1)
 	subscribed := false
 
