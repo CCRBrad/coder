@@ -1793,6 +1793,18 @@ func (q *querier) authorizeChatProjectMemory(ctx context.Context, action policy.
 	return q.authorizeContext(ctx, action, memory.RBACObject(project))
 }
 
+type workspaceJobTargetKey struct{}
+
+type workspaceJobTarget struct {
+	id         uuid.UUID
+	transition database.WorkspaceTransition
+}
+
+// WithWorkspaceJobTarget identifies the workspace and transition before the build row exists.
+func WithWorkspaceJobTarget(ctx context.Context, id uuid.UUID, transition database.WorkspaceTransition) context.Context {
+	return context.WithValue(ctx, workspaceJobTargetKey{}, workspaceJobTarget{id: id, transition: transition})
+}
+
 func (q *querier) authorizeInsertProvisionerJob(ctx context.Context, arg database.InsertProvisionerJobParams) error {
 	if _, ok := ActorFromContext(ctx); !ok {
 		return ErrNoActor
@@ -1805,31 +1817,22 @@ func (q *querier) authorizeInsertProvisionerJob(ctx context.Context, arg databas
 
 	switch arg.Type {
 	case database.ProvisionerJobTypeWorkspaceBuild:
-		wsObj := rbac.ResourceWorkspace.InOrg(arg.OrganizationID)
-		if arg.InitiatorID != uuid.Nil {
-			wsObj = wsObj.WithOwner(arg.InitiatorID.String())
+		target, ok := ctx.Value(workspaceJobTargetKey{}).(workspaceJobTarget)
+		if !ok || target.id == uuid.Nil {
+			return err
 		}
-		var lastErr error
-		for _, action := range []policy.Action{
-			policy.ActionCreate,
-			policy.ActionUpdate,
-			policy.ActionDelete,
-			policy.ActionWorkspaceStart,
-			policy.ActionWorkspaceStop,
-		} {
-			lastErr = q.authorizeContext(ctx, action, wsObj)
-			if lastErr == nil || errors.Is(lastErr, context.Canceled) {
-				return lastErr
-			}
+		workspace, lookupErr := q.db.GetWorkspaceByID(ctx, target.id)
+		if lookupErr != nil {
+			return xerrors.Errorf("get workspace for provisioner job: %w", lookupErr)
 		}
-		// Prebuilt workspaces may be deleted by template admins who hold
-		// prebuilt_workspace:delete rather than workspace:delete.
-		prebuiltObj := rbac.ResourcePrebuiltWorkspace.InOrg(arg.OrganizationID).
-			WithOwner(database.PrebuildsSystemUserID.String())
-		if prebuiltErr := q.authorizeContext(ctx, policy.ActionDelete, prebuiltObj); prebuiltErr == nil || errors.Is(prebuiltErr, context.Canceled) {
-			return prebuiltErr
+		if workspace.OrganizationID != arg.OrganizationID {
+			return err
 		}
-		return lastErr
+		action, err := workspaceTransitionAction(target.transition)
+		if err != nil {
+			return err
+		}
+		return q.authorizePrebuiltWorkspace(ctx, action, workspace)
 
 	case database.ProvisionerJobTypeTemplateVersionDryRun:
 		wsObj := rbac.ResourceWorkspace.InOrg(arg.OrganizationID)

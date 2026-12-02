@@ -449,7 +449,8 @@ func (b *Builder) buildTx(authFunc func(action policy.Action, object rbac.Object
 	}
 
 	now := dbtime.Now()
-	provisionerJob, err := b.store.InsertProvisionerJob(b.ctx, database.InsertProvisionerJobParams{
+	jobCtx := dbauthz.WithWorkspaceJobTarget(b.ctx, b.workspace.ID, b.trans)
+	provisionerJob, err := b.store.InsertProvisionerJob(jobCtx, database.InsertProvisionerJobParams{
 		ID:             uuid.New(),
 		CreatedAt:      now,
 		UpdatedAt:      now,

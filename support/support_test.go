@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,7 +24,7 @@ import (
 	"github.com/coder/coder/v2/coderd/coderdtest"
 	"github.com/coder/coder/v2/coderd/database"
 	"github.com/coder/coder/v2/coderd/database/dbfake"
-	"github.com/coder/coder/v2/coderd/database/dbtime"
+	"github.com/coder/coder/v2/coderd/database/dbgen"
 	"github.com/coder/coder/v2/codersdk"
 	"github.com/coder/coder/v2/codersdk/workspacesdk"
 	"github.com/coder/coder/v2/support"
@@ -281,26 +280,17 @@ func setupWorkspaceAndAgent(ctx context.Context, t *testing.T, client *codersdk.
 	require.NoError(t, err)
 	agt := ws.LatestBuild.Resources[0].Agents[0]
 
-	// Insert a provisioner job log
-	_, err = db.InsertProvisionerJobLogs(ctx, database.InsertProvisionerJobLogsParams{
-		JobID:     wbr.Build.JobID,
-		CreatedAt: []time.Time{dbtime.Now()},
-		Source:    []database.LogSource{database.LogSourceProvisionerDaemon},
-		Level:     []database.LogLevel{database.LogLevelInfo},
-		Stage:     []string{"The World"},
-		Output:    []string{"Players"},
+	dbgen.ProvisionerJobLog(t, db, database.ProvisionerJobLog{
+		JobID:  wbr.Build.JobID,
+		Source: database.LogSourceProvisionerDaemon,
+		Stage:  "The World",
+		Output: "Players",
 	})
-	require.NoError(t, err)
-	// Insert an agent log
-	_, err = db.InsertWorkspaceAgentLogs(ctx, database.InsertWorkspaceAgentLogsParams{
-		AgentID:      agt.ID,
-		CreatedAt:    dbtime.Now(),
-		Output:       []string{"Bond, James Bond"},
-		Level:        []database.LogLevel{database.LogLevelInfo},
-		LogSourceID:  wbr.Build.JobID,
-		OutputLength: 0o7,
+	dbgen.WorkspaceAgentLog(t, db, database.WorkspaceAgentLog{
+		AgentID:     agt.ID,
+		Output:      "Bond, James Bond",
+		LogSourceID: wbr.Build.JobID,
 	})
-	require.NoError(t, err)
 
 	tempDir := t.TempDir()
 	logPath := filepath.Join(tempDir, "coder-agent.log")

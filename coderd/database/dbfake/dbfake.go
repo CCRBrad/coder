@@ -519,7 +519,7 @@ func (b ProvisionerJobResourcesBuilder) Do() {
 	}
 	for _, resource := range b.resources {
 		//nolint:gocritic // This is only used by tests.
-		err := provisionerdserver.InsertWorkspaceResource(ownerCtx, b.db, b.jobID, transition, resource, &telemetry.Snapshot{})
+		err := provisionerdserver.InsertWorkspaceResource(dbauthz.AsProvisionerd(b.t.Context()), b.db, b.jobID, transition, resource, &telemetry.Snapshot{})
 		require.NoError(b.t, err)
 		b.logger.Debug(context.Background(), "created workspace resource",
 			slog.F("resource_name", resource.Name),
