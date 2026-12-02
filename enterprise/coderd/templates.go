@@ -61,9 +61,7 @@ func (api *API) templateAvailablePermissions(rw http.ResponseWriter, r *http.Req
 	}
 
 	// Scope available users strictly to members of template.OrganizationID.
-	// We use the system restricted context here because a template admin may
-	// not hold deployment-wide user read permissions.
-	// nolint:gocritic
+	//nolint:gocritic // Template admins may lack deployment-wide user read access.
 	memberRows, err := api.Database.PaginatedOrganizationMembers(dbauthz.AsSystemRestricted(ctx), database.PaginatedOrganizationMembersParams{
 		AfterID:          paginationParams.AfterID,
 		OrganizationID:   template.OrganizationID,

@@ -97,7 +97,7 @@ func NewOauth2PKIConfig(params ConfigParams) (*Config, error) {
 			return nil, xerrors.Errorf("failed to decode PEM certificate")
 		}
 		// Used as an identifier, not an actual cryptographic hash.
-		//nolint:gosec
+		//nolint:gosec // The x5t header identifies the certificate by its SHA-1 thumbprint.
 		hashed := sha1.Sum(block.Bytes)
 		x5t = base64.StdEncoding.EncodeToString(hashed[:])
 	}

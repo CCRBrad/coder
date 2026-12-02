@@ -1395,7 +1395,6 @@ func TestTemplateAvailablePermissions_OrgScoped(t *testing.T) {
 	require.NoError(t, err)
 	cursor := slices.Index(userIDs, orgAMember.ID)
 	require.Equal(t, available.Users[cursor+1:], page.Users)
-
 }
 
 func TestUpdateTemplateACL(t *testing.T) {
